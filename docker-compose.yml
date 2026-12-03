@@ -1,0 +1,25 @@
+# PostgreSQL for SecureChatApp (M2-T1 integration testing).
+# Usage: docker compose up -d
+# The server reads its connection string from the CHATAPP_DB environment
+# variable, e.g.:
+#   set CHATAPP_DB=Host=localhost;Port=5432;Database=chatapp;Username=chatapp;Password=chatapp
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: chatapp-postgres
+    environment:
+      POSTGRES_DB: chatapp
+      POSTGRES_USER: chatapp
+      POSTGRES_PASSWORD: chatapp
+    ports:
+      - "5432:5432"
+    volumes:
+      - chatapp-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U chatapp -d chatapp"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  chatapp-pgdata:
