@@ -8,7 +8,7 @@ using Chat.Protocol;
 
 namespace Chat.Server;
 
-public sealed class ClientSession : IDisposable
+public sealed class ClientSession : IChatSession
 {
     private readonly Channel<ChatMessage> _outgoing =
         Channel.CreateBounded<ChatMessage>(
@@ -23,7 +23,10 @@ public sealed class ClientSession : IDisposable
     public string Id { get; } = Guid.NewGuid().ToString("N");
 
     // Danh tính chỉ được đặt từ kết quả xác thực phía server.
-    public string Username { get; internal set; } = "";
+    public string Username { get; private set; } = "";
+
+    /// <inheritdoc />
+    public void BindUsername(string username) => Username = username;
 
     public TcpClient Client { get; }
 

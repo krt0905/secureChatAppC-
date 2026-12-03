@@ -34,6 +34,7 @@ public static class ServerServiceConfig
         // Domain services
         services.AddSingleton<PasswordHasher>();
         services.AddSingleton<AuthenticationService>();
+        services.AddSingleton<SessionManager>();
         services.AddSingleton<ChatHub>();
 
         // Protocol handlers (each maps one message type)

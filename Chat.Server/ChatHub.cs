@@ -4,21 +4,36 @@ using Chat.Protocol;
 
 namespace Chat.Server;
 
+/// <summary>
+/// Tracks online sessions and broadcasts to all of them.
+/// Join semantics follow AUTH-09: a new login for an account that is
+/// already online REPLACES the old session (the caller revokes and
+/// closes it) instead of rejecting the second login.
+/// </summary>
 public sealed class ChatHub
 {
-    private readonly ConcurrentDictionary<string, ClientSession> _sessions =
+    private readonly ConcurrentDictionary<string, IChatSession> _sessions =
         new(StringComparer.OrdinalIgnoreCase);
 
-    public bool TryJoin(ClientSession session, string username)
+    /// <summary>
+    /// Joins <paramref name="session"/> as <paramref name="username"/>.
+    /// When the account is already online, the previous session is
+    /// returned so the caller can revoke it; the new session is
+    /// registered either way.
+    /// </summary>
+    public IChatSession? TryJoin(IChatSession session, string username)
     {
-        if (!_sessions.TryAdd(username, session))
-            return false;
+        IChatSession previous = _sessions.AddOrUpdate(
+            username,
+            _ => session,
+            (_, _) => session);
 
-        session.Username = username;
-        return true;
+        session.BindUsername(username);
+
+        return ReferenceEquals(previous, session) ? null : previous;
     }
 
-    public bool Leave(ClientSession session)
+    public bool Leave(IChatSession session)
     {
         if (string.IsNullOrWhiteSpace(session.Username))
             return false;
@@ -41,12 +56,12 @@ public sealed class ChatHub
 
     public void Broadcast(ChatMessage message)
     {
-        foreach (ClientSession session in _sessions.Values)
+        foreach (IChatSession session in _sessions.Values)
         {
             if (!session.TrySend(message))
             {
                 // Hàng đợi đầy: đóng kết nối để giải phóng tài nguyên.
-                session.Client.Dispose();
+                session.Dispose();
             }
         }
     }

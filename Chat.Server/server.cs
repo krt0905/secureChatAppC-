@@ -42,6 +42,7 @@ await using var serviceProvider = services.BuildServiceProvider();
 var accounts = serviceProvider.GetRequiredService<IAccountRepository>();
 var hub = serviceProvider.GetRequiredService<ChatHub>();
 var dispatcher = serviceProvider.GetRequiredService<MessageDispatcher>();
+var sessions = serviceProvider.GetRequiredService<SessionManager>();
 
 using var shutdown = new CancellationTokenSource();
 using var listener = new TcpListener(IPAddress.Any, port);
@@ -76,7 +77,7 @@ try
         }
 
         _ = HandleClientAsync(
-            client, certificate, dispatcher, hub, shutdown.Token);
+            client, certificate, dispatcher, hub, sessions, shutdown.Token);
     }
 }
 catch (ObjectDisposedException) when (shutdown.IsCancellationRequested)
@@ -95,6 +96,7 @@ static async Task HandleClientAsync(
     X509Certificate2 certificate,
     MessageDispatcher dispatcher,
     ChatHub hub,
+    SessionManager sessions,
     CancellationToken serverToken)
 {
     string endpoint =
@@ -199,8 +201,15 @@ static async Task HandleClientAsync(
         {
             string? username = session.AuthenticatedUsername;
 
-            if (username is not null && hub.Leave(session))
+            // Chỉ phát hiện offline khi phiên này vẫn là phiên hoạt động
+            // của tài khoản; nếu đã bị thay thế bởi đăng nhập mới thì
+            // presence của tài khoản không đổi.
+            if (username is not null &&
+                sessions.IsActive(session, username) &&
+                hub.Leave(session))
             {
+                sessions.Remove(session, username);
+
                 Console.WriteLine($"[OFFLINE] {username}");
 
                 hub.Broadcast(ChatMessageExtensions.Create(

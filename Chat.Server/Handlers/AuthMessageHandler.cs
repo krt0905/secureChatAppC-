@@ -89,19 +89,15 @@ public sealed class AuthMessageHandler : MessageHandlerBase
             return;
         }
 
-        if (!_hub.TryJoin(ResolveSession(context), canonicalUsername))
+        // AUTH-09: đăng nhập mới THAY THẾ phiên cũ thay vì từ chối.
+        // TryJoin trả về phiên cũ (nếu có) để thu hồi và đóng.
+        IChatSession previousSession =
+            _hub.TryJoin(ResolveSession(context), canonicalUsername);
+
+        if (previousSession is not null)
         {
-            context.ClearAuthenticated();
-
-            SendAuthResult(
-                context, message.RequestId,
-                false, "already_online",
-                "This account is already connected.");
-            return;
+            RevokeSession(previousSession, canonicalUsername);
         }
-
-        // Username đến từ bản ghi PostgreSQL đã xác thực.
-        ResolveSession(context).Username = canonicalUsername;
 
         SendAuthResult(
             context, message.RequestId,
@@ -118,6 +114,30 @@ public sealed class AuthMessageHandler : MessageHandlerBase
         _hub.Broadcast(ChatMessageExtensions.Create(
             MessageTypes.PresenceChanged, "",
             new PresenceChangedBody(canonicalUsername, true)));
+    }
+
+    /// <summary>
+    /// Revokes a replaced session: clears its authenticated identity
+    /// (so the old connection can no longer perform authenticated
+    /// operations), notifies the client, then closes the transport.
+    /// Presence stays consistent: the account remains online under the
+    /// new session, so no offline broadcast is emitted here.
+    /// </summary>
+    private void RevokeSession(IChatSession session, string username)
+    {
+        session.ClearAuthenticated();
+
+        session.TrySend(ChatMessageExtensions.Create(
+            MessageTypes.ChatSystem, "",
+            new ReplacedBody(
+                "Your account signed in from another connection.")));
+
+        session.CompleteSending();
+        session.Dispose();
+
+        Logger.LogInformation(
+            "Previous session for {Username} revoked by a new login.",
+            username);
     }
 
     internal static void SendAuthResult(
@@ -150,4 +170,5 @@ public sealed class AuthMessageHandler : MessageHandlerBase
     private sealed record PresenceChangedBody(string Username, bool Online);
     private sealed record AuthResultBody(
         bool Success, string Code, string Message, string? Username);
+    private sealed record ReplacedBody(string Text);
 }
