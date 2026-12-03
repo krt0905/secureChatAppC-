@@ -1,0 +1,30 @@
+# Decision overrides and document consistency
+
+**This file overrides conflicting passages in SRS v1.1, SAD v1.0 and SDD v1.0.** Approved later in the conversation; these are NOT implemented merely because they are approved.
+
+| Topic | Current approved rule | Supersedes |
+|---|---|---|
+| Private chat | Any authenticated user may directly message another, except blocked sender; no friend requirement and no Message Request | SRS/SAD friends-only private messaging text |
+| Group roles | ADMIN and MEMBER only; equal admins; no OWNER or ownership transfer; last admin cannot leave without replacement | Earlier owner/admin/member designs |
+| Group invite | Any member may invite; invitee accepts; admin approves/rejects; admin chooses full history or from join | Earlier admin-direct-add and no-history-by-default descriptions |
+| Group membership | Each join is a separate interval; only active members access history from server; rejoin requires approval | Simplified membership models |
+| Group history | Admin may share all prior history on approval; otherwise from join; user who left cannot fetch more via server | Earlier unconditional no-prior-history rule |
+| Authentication | Server-side in-memory session; new login replaces old; no advanced resume token in Core | Earlier advanced session resume proposal |
+| Security | TLS, authentication, authorization; **no E2EE/MLS/DPAPI E2EE keys** | Original SRS v1.0 and early SAD draft |
+| Deployment | Self-hosted **Windows PC** (not VPS or Linux VM) | Earlier VPS proposals |
+| Data access | EF Core target, incremental migration from existing Npgsql | Existing direct SQL implementation |
+| Local settings | Theme, window geometry, sound local; privacy server-side | Earlier server-side theme storage |
+| Friend request | Opposite pending request requires explicit accept; rejected request 24-hour cooldown | Earlier friend workflow |
+| Messaging | TEXT/ATTACHMENT; 4000 chars; save then ACK then forward; unique operationId; keyset pagination | Earlier global chat behavior |
+| Group limits | 50 members/group; soft delete | Unspecified earlier limits |
+| Attachment | 100MB streaming, separate TLS channel, SHA-256 integrity, partitioned local storage | Earlier generic file transfer |
+| Reaction/read | One emoji per user/message; unread derived from last-read message cursor | Per-message read-state design |
+| Priority | P0 Core, P1 later, P2 deferred; auto reconnect P1; 50 concurrent users test target | Original all-P0/P1-mandatory scope |
+
+## Known unresolved design details
+- Confirm whether group invitation by a member who later leaves remains actionable; propose a consistent rule before coding.
+- Define history visibility for rejoin with `share_all_history=false` and precise timestamp/message-id boundary semantics.
+- Define unique private conversation pair enforcement and race handling.
+- Define upload staging/metadata cleanup transaction or compensating action.
+- Confirm how existing global-chat history migrates: retain legacy room, archive, or migrate only with explicit approval. Do not silently discard it.
+- SRS/SAD should be reconciled to these decisions in a later documentation maintenance task; do not silently rewrite approved historical docs during initial audit.
