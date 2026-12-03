@@ -1,0 +1,155 @@
+using System.Text.Json;
+
+namespace Chat.Protocol;
+
+/// <summary>
+/// Strongly typed DTOs for the existing wire payloads.
+/// Property names serialize to the exact camelCase field names already
+/// exchanged by the legacy client and server (verified against
+/// server.cs, client.cs, ChatConnection.cs and ChatWindow.xaml.cs).
+/// These DTOs are additive: nothing existing reads them yet.
+/// </summary>
+public static class Contracts
+{
+    // ------------------------------------------------------------------
+    // Authentication
+    // ------------------------------------------------------------------
+
+    /// <summary>Payload for "auth.register" / "auth.login".</summary>
+    public sealed record AuthRequest(string Username, string Password);
+
+    /// <summary>Payload for "auth.result".</summary>
+    public sealed record AuthResult(
+        bool Success,
+        string Code,
+        string Message,
+        string? Username);
+
+    // ------------------------------------------------------------------
+    // Chat
+    // ------------------------------------------------------------------
+
+    /// <summary>Payload for "chat.send".</summary>
+    public sealed record ChatSend(string Text);
+
+    /// <summary>Payload for "chat.receive".</summary>
+    public sealed record ChatReceived(
+        long MessageId,
+        string Sender,
+        string Text,
+        DateTimeOffset SentAtUtc);
+
+    /// <summary>Payload for "chat.system".</summary>
+    public sealed record ChatSystem(string Text);
+
+    // ------------------------------------------------------------------
+    // History
+    // ------------------------------------------------------------------
+
+    /// <summary>Payload for "history.get".</summary>
+    public sealed record HistoryGet(int Limit, long? BeforeId);
+
+    /// <summary>One message row inside "history.result".</summary>
+    public sealed record HistoryItem(
+        long MessageId,
+        string Sender,
+        string Text,
+        DateTimeOffset SentAtUtc);
+
+    /// <summary>Payload for "history.result".</summary>
+    public sealed record HistoryResult(
+        IReadOnlyList<HistoryItem> Messages,
+        bool HasMore);
+
+    // ------------------------------------------------------------------
+    // Presence
+    // ------------------------------------------------------------------
+
+    /// <summary>Payload for "presence.list".</summary>
+    public sealed record PresenceList(IReadOnlyList<string> Users);
+
+    /// <summary>Payload for "presence.changed".</summary>
+    public sealed record PresenceChanged(string Username, bool Online);
+
+    // ------------------------------------------------------------------
+    // Errors
+    // ------------------------------------------------------------------
+
+    /// <summary>Payload for "error".</summary>
+    public sealed record ErrorPayload(string Message);
+}
+
+/// <summary>
+/// Helpers to build and read typed payloads on <see cref="ChatMessage"/>
+/// envelopes without changing the wire format.
+/// </summary>
+public static class ChatMessageExtensions
+{
+    /// <summary>
+    /// JSON options matching MessageFraming: camelCase property names,
+    /// case-insensitive when reading.
+    /// </summary>
+    /// <remarks>
+    /// Note: System.Text.Json in .NET 8 binds missing JSON properties to
+    /// default values for record positional parameters without throwing.
+    /// Callers that need strict shape validation should use
+    /// <see cref="ChatMessageExtensions.TryGetPayload{T}"/> plus explicit
+    /// field checks, or wait for .NET 9's RespectNullableAnnotations.
+    /// </remarks>
+    public static readonly JsonSerializerOptions SerializerOptions = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        PropertyNameCaseInsensitive = true
+    };
+
+    /// <summary>
+    /// Creates an envelope with a typed payload serialized to the same
+    /// camelCase JSON the legacy anonymous-object payloads produce.
+    /// </summary>
+    public static ChatMessage Create<T>(
+        string type,
+        string requestId,
+        T payload,
+        int version = ProtocolVersion.Current)
+    {
+        return new ChatMessage
+        {
+            Version = version,
+            Type = type,
+            RequestId = requestId,
+            Payload = JsonSerializer.SerializeToElement(payload, SerializerOptions)
+        };
+    }
+
+    /// <summary>
+    /// Deserializes the envelope payload into a typed DTO.
+    /// Returns null when the payload is absent or null.
+    /// Throws JsonException when the payload shape does not match.
+    /// </summary>
+    public static T? GetPayload<T>(this ChatMessage message)
+        where T : class
+    {
+        if (message.Payload.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined)
+            return null;
+
+        return JsonSerializer.Deserialize<T>(message.Payload.GetRawText(), SerializerOptions);
+    }
+
+    /// <summary>
+    /// Attempts to deserialize the payload into a typed DTO without throwing.
+    /// </summary>
+    public static bool TryGetPayload<T>(this ChatMessage message, out T? payload)
+        where T : class
+    {
+        try
+        {
+            payload = message.GetPayload<T>();
+            return payload is not null;
+        }
+        catch (JsonException)
+        {
+            payload = null;
+            return false;
+        }
+    }
+}
