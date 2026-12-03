@@ -51,12 +51,14 @@ using System.IO;
 using System.Net.Sockets;
 using System.Security.Authentication;
 using System.Windows;
+using Chat.Client.Core;
+using Chat.Client.Infrastructure;
 
 namespace Chat.Client.Wpf;
 
 public partial class MainWindow : Window
 {
-    private ChatConnection? _connection;
+    private IChatTransport? _connection;
     private bool _connectionTransferred;
 
     public MainWindow()
@@ -81,10 +83,10 @@ public partial class MainWindow : Window
 
         try
         {
-            ChatConnection connection = await GetConnectionAsync();
+            IChatTransport connection = await GetConnectionAsync();
 
-            AuthResponse result = await connection.LoginAsync(
-                username, password);
+            AuthResponse result = await connection.AuthenticateAsync(
+                "auth.login", username, password);
 
             if (!result.Success)
             {
@@ -158,10 +160,10 @@ public partial class MainWindow : Window
 
         try
         {
-            ChatConnection connection = await GetConnectionAsync();
+            IChatTransport connection = await GetConnectionAsync();
 
-            AuthResponse result = await connection.RegisterAsync(
-                username, password);
+            AuthResponse result = await connection.AuthenticateAsync(
+                "auth.register", username, password);
 
             if (!result.Success)
             {
@@ -174,8 +176,8 @@ public partial class MainWindow : Window
                 isError: false);
 
             // Server cho phép đăng nhập tiếp trên cùng kết nối.
-            AuthResponse login = await connection.LoginAsync(
-                username, password);
+            AuthResponse login = await connection.AuthenticateAsync(
+                "auth.login", username, password);
 
             if (!login.Success)
             {
@@ -215,14 +217,14 @@ public partial class MainWindow : Window
         }
     }
 
-    private async Task<ChatConnection> GetConnectionAsync()
+    private async Task<IChatTransport> GetConnectionAsync()
     {
         if (_connection is { IsConnected: true })
             return _connection;
 
         await ResetConnectionAsync();
 
-        var connection = new ChatConnection();
+        IChatTransport connection = new TlsChatConnection();
 
         try
         {
@@ -245,7 +247,7 @@ public partial class MainWindow : Window
         if (_connection is null)
             return;
 
-        ChatConnection oldConnection = _connection;
+        IChatTransport oldConnection = _connection;
         _connection = null;
 
         await oldConnection.DisposeAsync();

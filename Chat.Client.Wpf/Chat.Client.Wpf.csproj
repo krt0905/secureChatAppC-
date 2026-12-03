@@ -1,8 +1,9 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <ItemGroup>
-    <ProjectReference Include="..\Chat.Client.Core\Chat.Client.Core.csproj" />
     <ProjectReference Include="..\Chat.Protocol\Chat.Protocol.csproj" />
+    <ProjectReference Include="..\Chat.Client.Core\Chat.Client.Core.csproj" />
+    <ProjectReference Include="..\Chat.Client.Infrastructure\Chat.Client.Infrastructure.csproj" />
   </ItemGroup>
 
   <PropertyGroup>

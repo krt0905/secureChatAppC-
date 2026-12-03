@@ -1,21 +1,22 @@
-﻿
 using System.Collections.Concurrent;
 using System.IO;
 using System.Net.Security;
 using System.Net.Sockets;
 using System.Security.Authentication;
-using System.Text.Json;
+using Chat.Client.Core;
 using Chat.Protocol;
 
-namespace Chat.Client.Wpf;
+namespace Chat.Client.Infrastructure;
 
-public sealed record AuthResponse(
-    bool Success,
-    string Code,
-    string Message,
-    string? Username);
-
-public sealed class ChatConnection : IAsyncDisposable
+/// <summary>
+/// TLS-over-TCP implementation of <see cref="IChatTransport"/>
+/// (moved verbatim from Chat.Client.Wpf/ChatConnection.cs in M1-T5).
+///
+/// Security invariants preserved:
+/// - TLS 1.2/1.3 only, OS certificate validation (no bypass).
+/// - Single receive loop; writes serialized by a semaphore.
+/// </summary>
+public sealed class TlsChatConnection : IChatTransport
 {
     private readonly TcpClient _client = new();
     private readonly SemaphoreSlim _writeLock = new(1, 1);
@@ -75,22 +76,14 @@ public sealed class ChatConnection : IAsyncDisposable
         }
     }
 
-    public Task<AuthResponse> LoginAsync(
+    public Task<AuthResponse> AuthenticateAsync(
+        string requestType,
         string username,
         string password,
         CancellationToken cancellationToken = default)
     {
         return SendAuthRequestAsync(
-            "auth.login", username, password, cancellationToken);
-    }
-
-    public Task<AuthResponse> RegisterAsync(
-        string username,
-        string password,
-        CancellationToken cancellationToken = default)
-    {
-        return SendAuthRequestAsync(
-            "auth.register", username, password, cancellationToken);
+            requestType, username, password, cancellationToken);
     }
 
     private async Task<AuthResponse> SendAuthRequestAsync(
@@ -111,9 +104,8 @@ public sealed class ChatConnection : IAsyncDisposable
         try
         {
             await SendAsync(
-                CreateMessage(
+                ChatPayload.Create(
                     type,
-                    requestId,
                     new { username, password }),
                 cancellationToken);
 
@@ -170,11 +162,12 @@ public sealed class ChatConnection : IAsyncDisposable
                 if (message.Type == "auth.result")
                 {
                     var response = new AuthResponse(
-                        ReadBool(message.Payload, "success"),
-                        ReadString(message.Payload, "code") ?? "unknown",
-                        ReadString(message.Payload, "message")
+                        ChatPayload.ReadBool(message.Payload, "success"),
+                        ChatPayload.ReadString(message.Payload, "code")
+                            ?? "unknown",
+                        ChatPayload.ReadString(message.Payload, "message")
                             ?? "No message from server.",
-                        ReadString(message.Payload, "username"));
+                        ChatPayload.ReadString(message.Payload, "username"));
 
                     if (_pendingAuth.TryGetValue(
                             message.RequestId, out var waiter))
@@ -218,38 +211,6 @@ public sealed class ChatConnection : IAsyncDisposable
         }
     }
 
-    private static ChatMessage CreateMessage<T>(
-        string type,
-        string requestId,
-        T payload)
-    {
-        using JsonDocument document =
-            JsonDocument.Parse(JsonSerializer.Serialize(payload));
-
-        return new ChatMessage
-        {
-            Type = type,
-            RequestId = requestId,
-            Payload = document.RootElement.Clone()
-        };
-    }
-
-    private static string? ReadString(
-        JsonElement payload, string name)
-    {
-        return payload.TryGetProperty(name, out var element) &&
-               element.ValueKind == JsonValueKind.String
-            ? element.GetString()
-            : null;
-    }
-
-    private static bool ReadBool(
-        JsonElement payload, string name)
-    {
-        return payload.TryGetProperty(name, out var element) &&
-               element.ValueKind == JsonValueKind.True;
-    }
-
     public async ValueTask DisposeAsync()
     {
         if (_disposed)
@@ -258,8 +219,6 @@ public sealed class ChatConnection : IAsyncDisposable
         _disposed = true;
 
         _receiveCts?.Cancel();
-        _client.Dispose();
-        _tlsStream?.Dispose();
 
         if (_receiveTask is not null)
         {
@@ -269,9 +228,12 @@ public sealed class ChatConnection : IAsyncDisposable
             }
             catch (OperationCanceledException) { }
             catch (IOException) { }
+            catch (SocketException) { }
             catch (ObjectDisposedException) { }
         }
 
+        _tlsStream?.Dispose();
+        _client.Dispose();
         _receiveCts?.Dispose();
         _writeLock.Dispose();
     }

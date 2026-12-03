@@ -8,6 +8,7 @@ using System.Text.Json;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Input;
+using Chat.Client.Core;
 using Chat.Protocol;
 
 namespace Chat.Client.Wpf;
@@ -16,7 +17,7 @@ public sealed record ChatLine(long? Id, string Text);
 
 public partial class ChatWindow : Window
 {
-    private readonly ChatConnection _connection;
+    private readonly IChatTransport _connection;
     private readonly ObservableCollection<ChatLine> _messages = new();
     private readonly ObservableCollection<string> _onlineUsers = new();
     private readonly HashSet<long> _knownMessageIds = new();
@@ -27,7 +28,7 @@ public partial class ChatWindow : Window
     private bool _initialHistoryLoaded;
     private bool _closing;
 
-    public ChatWindow(ChatConnection connection, string username)
+    public ChatWindow(IChatTransport connection, string username)
     {
         InitializeComponent();
 
