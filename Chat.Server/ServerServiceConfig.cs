@@ -1,0 +1,53 @@
+using Chat.Server.Auth;
+using Chat.Server.Handlers;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+
+namespace Chat.Server;
+
+/// <summary>
+/// Composition root for the server. Builds the DI container with
+/// repositories, services, hub and protocol message handlers.
+/// </summary>
+public static class ServerServiceConfig
+{
+    public static IServiceCollection AddServerServices(
+        this IServiceCollection services,
+        string dbConnectionString)
+    {
+        services.AddLogging(builder =>
+        {
+            builder.AddSimpleConsole(options =>
+            {
+                options.SingleLine = true;
+                options.TimestampFormat = "HH:mm:ss ";
+            });
+            builder.SetMinimumLevel(LogLevel.Information);
+        });
+
+        // Infrastructure
+        services.AddSingleton<IAccountRepository>(sp =>
+            new AccountRepository(dbConnectionString));
+        services.AddSingleton<IMessageRepository>(sp =>
+            new MessageRepository(dbConnectionString));
+
+        // Domain services
+        services.AddSingleton<PasswordHasher>();
+        services.AddSingleton<AuthenticationService>();
+        services.AddSingleton<ChatHub>();
+
+        // Protocol handlers (each maps one message type)
+        services.AddSingleton<AuthMessageHandler>();
+        services.AddSingleton<RegisterMessageHandler>();
+        services.AddSingleton<ChatMessageHandler>();
+        services.AddSingleton<HistoryMessageHandler>();
+        services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<AuthMessageHandler>());
+        services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<RegisterMessageHandler>());
+        services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<ChatMessageHandler>());
+        services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<HistoryMessageHandler>());
+
+        services.AddSingleton<MessageDispatcher>();
+
+        return services;
+    }
+}

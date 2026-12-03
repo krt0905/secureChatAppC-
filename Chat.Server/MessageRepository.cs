@@ -10,7 +10,7 @@ public sealed record SavedMessage(
     string Text,
     DateTimeOffset CreatedAt);
 
-public sealed class MessageRepository : IAsyncDisposable
+public sealed class MessageRepository : IMessageRepository, IAsyncDisposable
 {
     private readonly NpgsqlDataSource _dataSource;
 

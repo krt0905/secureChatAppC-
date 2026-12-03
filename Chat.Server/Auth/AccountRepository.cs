@@ -11,7 +11,7 @@ public sealed record AccountRecord(
     byte[] PasswordSalt,
     int PasswordIterations);
 
-public sealed class AccountRepository
+public sealed class AccountRepository : IAccountRepository
 {
     private readonly NpgsqlDataSource _dataSource;
 

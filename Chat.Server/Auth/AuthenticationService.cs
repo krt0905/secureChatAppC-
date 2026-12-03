@@ -6,11 +6,11 @@ namespace Chat.Server.Auth;
 
 public sealed class AuthenticationService
 {
-    private readonly AccountRepository _accounts;
+    private readonly IAccountRepository _accounts;
     private readonly PasswordHasher _hasher;
 
     public AuthenticationService(
-        AccountRepository accounts,
+        IAccountRepository accounts,
         PasswordHasher hasher)
     {
         _accounts = accounts;
