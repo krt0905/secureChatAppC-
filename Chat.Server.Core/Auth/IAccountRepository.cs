@@ -1,9 +1,10 @@
-namespace Chat.Server.Auth;
+namespace Chat.Server.Core.Auth;
 
 /// <summary>
 /// Account persistence contract used by <see cref="AuthenticationService"/>.
-/// Implemented by <see cref="AccountRepository"/> (Npgsql) today; a future
-/// EF Core implementation (M2) will replace it without touching callers.
+/// Implemented by the Npgsql <c>AccountRepository</c> (Chat.Server) today;
+/// the EF Core implementation (M2, Chat.Server.Infrastructure) replaces it
+/// without touching callers.
 /// </summary>
 public interface IAccountRepository
 {

@@ -1,5 +1,7 @@
-using Chat.Server.Auth;
+using Chat.Server.Core;
+using Chat.Server.Core.Auth;
 using Chat.Server.Handlers;
+using Chat.Server.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
@@ -25,11 +27,10 @@ public static class ServerServiceConfig
             builder.SetMinimumLevel(LogLevel.Information);
         });
 
-        // Infrastructure
-        services.AddSingleton<IAccountRepository>(sp =>
-            new AccountRepository(dbConnectionString));
-        services.AddSingleton<IMessageRepository>(sp =>
-            new MessageRepository(dbConnectionString));
+        // Infrastructure (EF Core — M2-T1; replaces direct Npgsql
+        // repositories behind the same IAccountRepository/
+        // IMessageRepository contracts).
+        services.AddEfInfrastructure(dbConnectionString);
 
         // Domain services
         services.AddSingleton<PasswordHasher>();

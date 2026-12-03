@@ -1,5 +1,5 @@
 using Chat.Protocol;
-using Chat.Server.Auth;
+using Chat.Server.Core.Auth;
 using Microsoft.Extensions.Logging;
 
 namespace Chat.Server.Handlers;

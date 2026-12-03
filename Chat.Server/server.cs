@@ -7,7 +7,8 @@ using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
 using Chat.Protocol;
 using Chat.Server;
-using Chat.Server.Auth;
+using Chat.Server.Core;
+using Chat.Server.Core.Auth;
 using Chat.Server.Handlers;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
@@ -86,7 +87,10 @@ catch (ObjectDisposedException) when (shutdown.IsCancellationRequested)
 finally
 {
     listener.Stop();
-    await ((AccountRepository)accounts).DisposeAsync();
+    if (accounts is IAsyncDisposable disposable)
+    {
+        await disposable.DisposeAsync();
+    }
 }
 
 Console.WriteLine("[SERVER] Stopped.");

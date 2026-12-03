@@ -1,5 +1,5 @@
 
-using Chat.Server.Auth;
+using Chat.Server.Core.Auth;
 
 namespace Tests;
 

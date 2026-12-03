@@ -1,9 +1,10 @@
-namespace Chat.Server;
+namespace Chat.Server.Core;
 
 /// <summary>
 /// Message persistence contract used by the chat and history handlers.
-/// Implemented by <see cref="MessageRepository"/> (Npgsql) today; a future
-/// EF Core implementation (M2) will replace it without touching callers.
+/// Implemented by the Npgsql <c>MessageRepository</c> (Chat.Server) today;
+/// the EF Core implementation (M2, Chat.Server.Infrastructure) replaces it
+/// without touching callers.
 /// </summary>
 public interface IMessageRepository
 {

@@ -1,5 +1,4 @@
-﻿
-namespace Chat.Server.Auth;
+namespace Chat.Server.Core.Auth;
 
 public static class AuthValidation
 {

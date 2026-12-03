@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Chat.Protocol;
+using Chat.Server.Core;
 using Microsoft.Extensions.Logging;
 using Npgsql;
 

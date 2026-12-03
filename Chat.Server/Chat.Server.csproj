@@ -2,6 +2,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Chat.Protocol\Chat.Protocol.csproj" />
+    <ProjectReference Include="..\Chat.Server.Core\Chat.Server.Core.csproj" />
+    <ProjectReference Include="..\Chat.Server.Infrastructure\Chat.Server.Infrastructure.csproj" />
   </ItemGroup>
 
   <ItemGroup>

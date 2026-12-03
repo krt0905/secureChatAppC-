@@ -1,0 +1,34 @@
+using Chat.Server.Core;
+using Chat.Server.Core.Auth;
+using Chat.Server.Infrastructure;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Chat.Server.Infrastructure;
+
+/// <summary>
+/// Composition-root helpers for the EF Core infrastructure layer.
+/// Replaces the Npgsql repository registrations without changing
+/// the <see cref="IAccountRepository"/>/<see cref="IMessageRepository"/>
+/// contracts consumed by handlers.
+/// </summary>
+public static class InfrastructureServiceConfig
+{
+    /// <summary>
+    /// Registers a pooled <see cref="ChatDbContext"/> factory and the
+    /// EF Core repository implementations. Call instead of registering
+    /// <see cref="AccountRepository"/>/<see cref="MessageRepository"/> directly.
+    /// </summary>
+    public static IServiceCollection AddEfInfrastructure(
+        this IServiceCollection services,
+        string dbConnectionString)
+    {
+        services.AddPooledDbContextFactory<ChatDbContext>(options =>
+            options.UseNpgsql(dbConnectionString));
+
+        services.AddSingleton<IAccountRepository, EfAccountRepository>();
+        services.AddSingleton<IMessageRepository, EfMessageRepository>();
+
+        return services;
+    }
+}

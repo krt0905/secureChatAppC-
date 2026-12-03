@@ -1,8 +1,4 @@
-﻿
-using System.Text.Json;
-using Chat.Protocol;
-
-namespace Chat.Server.Auth;
+namespace Chat.Server.Core.Auth;
 
 public sealed class AuthenticationService
 {

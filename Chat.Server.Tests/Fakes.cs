@@ -1,6 +1,7 @@
 using Chat.Protocol;
 using Chat.Server;
-using Chat.Server.Auth;
+using Chat.Server.Core;
+using Chat.Server.Core.Auth;
 using Chat.Server.Handlers;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
