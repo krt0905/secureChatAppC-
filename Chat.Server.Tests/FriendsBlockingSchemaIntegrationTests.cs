@@ -165,13 +165,15 @@ public sealed class FriendsBlockingSchemaIntegrationTests : IAsyncLifetime
         var bob = await CreateAccountAsync($"{_tag}_i");
 
         // Pending a→b exists; a pending b→a must also be blocked.
-        // The application writes pending pairs canonically, so the
-        // reverse request is stored as (min, max) and collides with
-        // the existing pending row in the partial unique index.
-        await CreateRequestAsync(Math.Min(alice, bob), Math.Max(alice, bob));
+        // The partial unique EXPRESSION index on
+        // (LEAST(sender_id, receiver_id), GREATEST(sender_id,
+        // receiver_id)) maps both directions to the same tuple, so
+        // the reverse request violates it without any canonical-write
+        // rule. sender_id/receiver_id keep their directional semantics.
+        await CreateRequestAsync(alice, bob);
 
         await Assert.ThrowsAsync<DbUpdateException>(
-            () => CreateRequestAsync(Math.Min(alice, bob), Math.Max(alice, bob)));
+            () => CreateRequestAsync(bob, alice));
     }
 
     [Fact]
