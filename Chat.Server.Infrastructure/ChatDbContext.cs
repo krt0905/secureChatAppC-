@@ -88,6 +88,58 @@ public sealed class ConversationMemberEntity
     public AccountEntity Account { get; set; } = null!;
 }
 
+/// <summary>
+/// Friend request (M2-T3). Directional from sender to receiver.
+/// Status lifecycle: PENDING → ACCEPTED / REJECTED, or CANCELLED by
+/// the sender. Rejected rows are preserved for a 24-hour cooldown.
+/// </summary>
+public sealed class FriendRequestEntity
+{
+    public long Id { get; set; }
+    public long SenderId { get; set; }
+    public long ReceiverId { get; set; }
+
+    /// <summary>PENDING, ACCEPTED, REJECTED or CANCELLED.</summary>
+    public string Status { get; set; } = "PENDING";
+
+    public DateTimeOffset CreatedAt { get; set; }
+    public DateTimeOffset UpdatedAt { get; set; }
+
+    /// <summary>Null until the request is reviewed (accepted/rejected).</summary>
+    public DateTimeOffset? ReviewedAt { get; set; }
+
+    public AccountEntity Sender { get; set; } = null!;
+    public AccountEntity Receiver { get; set; } = null!;
+}
+
+/// <summary>
+/// Established friendship (M2-T3). One row per unordered pair,
+/// stored canonically: user_id_1 &lt; user_id_2. Composite PK.
+/// </summary>
+public sealed class FriendshipEntity
+{
+    public long UserId1 { get; set; }
+    public long UserId2 { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+
+    public AccountEntity User1 { get; set; } = null!;
+    public AccountEntity User2 { get; set; } = null!;
+}
+
+/// <summary>
+/// Directional block (M2-T3). blocker_id blocks blocked_id; the
+/// reverse direction is a separate row. Composite PK, no self-block.
+/// </summary>
+public sealed class BlockedUserEntity
+{
+    public long BlockerId { get; set; }
+    public long BlockedId { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+
+    public AccountEntity Blocker { get; set; } = null!;
+    public AccountEntity Blocked { get; set; } = null!;
+}
+
 public sealed class ChatDbContext : DbContext
 {
     public ChatDbContext(DbContextOptions<ChatDbContext> options)
@@ -99,6 +151,9 @@ public sealed class ChatDbContext : DbContext
     public DbSet<MessageEntity> Messages => Set<MessageEntity>();
     public DbSet<ConversationEntity> Conversations => Set<ConversationEntity>();
     public DbSet<ConversationMemberEntity> ConversationMembers => Set<ConversationMemberEntity>();
+    public DbSet<FriendRequestEntity> FriendRequests => Set<FriendRequestEntity>();
+    public DbSet<FriendshipEntity> Friendships => Set<FriendshipEntity>();
+    public DbSet<BlockedUserEntity> BlockedUsers => Set<BlockedUserEntity>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -237,21 +292,23 @@ public sealed class ChatDbContext : DbContext
             entity.ToTable(t => t.HasCheckConstraint(
                 "CK_conversations_type", "type IN ('PRIVATE', 'GROUP')"));
 
-            // Canonical-pair uniqueness for private conversations:
-            // user_low < user_high, one row per unordered pair. A CHECK
-            // constraint forces the canonical order (min, max) and a
-            // single unique index on (user_low_id, user_high_id) then
+            // Canonical-pair columns for private conversations: nullable
+            // so GROUP conversations carry no pair values. A CHECK
+            // constraint forces PRIVATE rows into canonical order
+            // (min, max) with both values present, and GROUP rows to
+            // have both NULL; a single unique index on
+            // (user_low_id, user_high_id) filtered to PRIVATE then
             // guarantees one PRIVATE conversation per unordered pair.
-            entity.Property<long>("UserLowId")
+            entity.Property<long?>("UserLowId")
                 .HasColumnName("user_low_id")
                 .HasColumnType("bigint");
-            entity.Property<long>("UserHighId")
+            entity.Property<long?>("UserHighId")
                 .HasColumnName("user_high_id")
                 .HasColumnType("bigint");
 
             entity.ToTable(t => t.HasCheckConstraint(
                 "CK_conversations_canonical_pair",
-                "type != 'PRIVATE' OR (user_low_id IS NOT NULL AND user_high_id IS NOT NULL AND user_low_id < user_high_id)"));
+                "(type = 'PRIVATE' AND user_low_id IS NOT NULL AND user_high_id IS NOT NULL AND user_low_id < user_high_id) OR (type = 'GROUP' AND user_low_id IS NULL AND user_high_id IS NULL)"));
 
             entity.HasIndex("UserLowId", "UserHighId")
                 .HasFilter("type = 'PRIVATE'")
@@ -328,6 +385,163 @@ public sealed class ChatDbContext : DbContext
             // composite FK to messages(id, conversation_id) added in migration.
             entity.HasIndex(cm => cm.LastReadMessageId)
                 .HasDatabaseName("IX_conversation_members_last_read_message_id");
+        });
+
+        modelBuilder.Entity<FriendRequestEntity>(entity =>
+        {
+            entity.ToTable("friend_requests", "public");
+            entity.HasKey(fr => fr.Id);
+
+            entity.Property(fr => fr.Id)
+                .UseIdentityByDefaultColumn()
+                .ValueGeneratedOnAdd();
+
+            entity.Property(fr => fr.SenderId)
+                .HasColumnName("sender_id")
+                .HasColumnType("bigint")
+                .IsRequired();
+
+            entity.Property(fr => fr.ReceiverId)
+                .HasColumnName("receiver_id")
+                .HasColumnType("bigint")
+                .IsRequired();
+
+            entity.Property(fr => fr.Status)
+                .HasColumnName("status")
+                .HasColumnType("varchar(16)")
+                .IsRequired();
+
+            entity.Property(fr => fr.CreatedAt)
+                .HasColumnName("created_at")
+                .HasColumnType("timestamptz")
+                .IsRequired()
+                .HasDefaultValueSql("NOW()");
+
+            entity.Property(fr => fr.UpdatedAt)
+                .HasColumnName("updated_at")
+                .HasColumnType("timestamptz")
+                .IsRequired()
+                .HasDefaultValueSql("NOW()");
+
+            entity.Property(fr => fr.ReviewedAt)
+                .HasColumnName("reviewed_at")
+                .HasColumnType("timestamptz");
+
+            entity.HasOne(fr => fr.Sender)
+                .WithMany()
+                .HasForeignKey(fr => fr.SenderId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            entity.HasOne(fr => fr.Receiver)
+                .WithMany()
+                .HasForeignKey(fr => fr.ReceiverId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            entity.ToTable(t => t.HasCheckConstraint(
+                "CK_friend_requests_status", "status IN ('PENDING', 'ACCEPTED', 'REJECTED', 'CANCELLED')"));
+
+            // No self-request.
+            entity.ToTable(t => t.HasCheckConstraint(
+                "CK_friend_requests_no_self", "sender_id <> receiver_id"));
+
+            // Only one PENDING request per unordered user pair. The
+            // application writes the pair canonically (min, max) into
+            // (sender_id, receiver_id) for the pending-row lookup; the
+            // partial unique index then blocks a second pending row in
+            // either direction.
+            entity.HasIndex(fr => new { fr.SenderId, fr.ReceiverId })
+                .HasFilter("status = 'PENDING'")
+                .IsUnique()
+                .HasDatabaseName("UX_friend_requests_pending_pair");
+
+            // Reverse-direction pending lookup (a→b pending blocks b→a
+            // pending via the canonical-write rule above).
+            entity.HasIndex(fr => fr.ReceiverId)
+                .HasDatabaseName("IX_friend_requests_receiver_id");
+
+            // Inbox/sent-list queries.
+            entity.HasIndex(fr => fr.SenderId)
+                .HasDatabaseName("IX_friend_requests_sender_id");
+        });
+
+        modelBuilder.Entity<FriendshipEntity>(entity =>
+        {
+            entity.ToTable("friendships", "public");
+            entity.HasKey(f => new { f.UserId1, f.UserId2 });
+
+            entity.Property(f => f.UserId1)
+                .HasColumnName("user_id_1")
+                .HasColumnType("bigint")
+                .IsRequired();
+
+            entity.Property(f => f.UserId2)
+                .HasColumnName("user_id_2")
+                .HasColumnType("bigint")
+                .IsRequired();
+
+            entity.Property(f => f.CreatedAt)
+                .HasColumnName("created_at")
+                .HasColumnType("timestamptz")
+                .IsRequired()
+                .HasDefaultValueSql("NOW()");
+
+            entity.HasOne(f => f.User1)
+                .WithMany()
+                .HasForeignKey(f => f.UserId1)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            entity.HasOne(f => f.User2)
+                .WithMany()
+                .HasForeignKey(f => f.UserId2)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            // Canonical order: user_id_1 < user_id_2 (no self-friendship).
+            entity.ToTable(t => t.HasCheckConstraint(
+                "CK_friendships_canonical", "user_id_1 < user_id_2"));
+
+            // Friend-list lookups by the larger id of the pair.
+            entity.HasIndex(f => f.UserId2)
+                .HasDatabaseName("IX_friendships_user_id_2");
+        });
+
+        modelBuilder.Entity<BlockedUserEntity>(entity =>
+        {
+            entity.ToTable("blocked_users", "public");
+            entity.HasKey(b => new { b.BlockerId, b.BlockedId });
+
+            entity.Property(b => b.BlockerId)
+                .HasColumnName("blocker_id")
+                .HasColumnType("bigint")
+                .IsRequired();
+
+            entity.Property(b => b.BlockedId)
+                .HasColumnName("blocked_id")
+                .HasColumnType("bigint")
+                .IsRequired();
+
+            entity.Property(b => b.CreatedAt)
+                .HasColumnName("created_at")
+                .HasColumnType("timestamptz")
+                .IsRequired()
+                .HasDefaultValueSql("NOW()");
+
+            entity.HasOne(b => b.Blocker)
+                .WithMany()
+                .HasForeignKey(b => b.BlockerId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            entity.HasOne(b => b.Blocked)
+                .WithMany()
+                .HasForeignKey(b => b.BlockedId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            // No self-block.
+            entity.ToTable(t => t.HasCheckConstraint(
+                "CK_blocked_users_no_self", "blocker_id <> blocked_id"));
+
+            // Reverse lookup: who has blocked me.
+            entity.HasIndex(b => b.BlockedId)
+                .HasDatabaseName("IX_blocked_users_blocked_id");
         });
     }
 }

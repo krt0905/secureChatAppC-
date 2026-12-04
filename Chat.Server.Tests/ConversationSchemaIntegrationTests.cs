@@ -103,8 +103,8 @@ public sealed class ConversationSchemaIntegrationTests : IAsyncLifetime
             CreatedByAccountId = creatorId,
             CreatedAt = DateTimeOffset.UtcNow
         };
-        context.Entry(conversation).Property("UserLowId").CurrentValue = userLow ?? 0;
-        context.Entry(conversation).Property("UserHighId").CurrentValue = userHigh ?? 0;
+        context.Entry(conversation).Property("UserLowId").CurrentValue = userLow;
+        context.Entry(conversation).Property("UserHighId").CurrentValue = userHigh;
         context.Conversations.Add(conversation);
         await context.SaveChangesAsync();
         _conversationIds.Add(conversation.Id);
@@ -200,10 +200,10 @@ public sealed class ConversationSchemaIntegrationTests : IAsyncLifetime
         var alice = await CreateAccountAsync($"{_tag}_e");
         var bob = await CreateAccountAsync($"{_tag}_f");
 
-        // Two GROUP conversations with identical pair columns are fine —
+        // Two GROUP conversations with NULL pair columns are fine —
         // the unique index filters on type = 'PRIVATE' only.
-        var g1 = await CreateConversationAsync("GROUP", alice, userLow: alice, userHigh: bob, name: "group-1");
-        var g2 = await CreateConversationAsync("GROUP", bob, userLow: alice, userHigh: bob, name: "group-2");
+        var g1 = await CreateConversationAsync("GROUP", alice, userLow: null, userHigh: null, name: $"group-1-{_tag}");
+        var g2 = await CreateConversationAsync("GROUP", bob, userLow: null, userHigh: null, name: $"group-2-{_tag}");
 
         Assert.NotEqual(g1.Id, g2.Id);
     }
@@ -221,8 +221,8 @@ public sealed class ConversationSchemaIntegrationTests : IAsyncLifetime
             CreatedByAccountId = alice,
             CreatedAt = DateTimeOffset.UtcNow
         };
-        context.Entry(bad).Property("UserLowId").CurrentValue = alice;
-        context.Entry(bad).Property("UserHighId").CurrentValue = alice;
+        context.Entry(bad).Property("UserLowId").CurrentValue = (long?)null;
+        context.Entry(bad).Property("UserHighId").CurrentValue = (long?)null;
         context.Conversations.Add(bad);
 
         await Assert.ThrowsAsync<DbUpdateException>(() => context.SaveChangesAsync());
@@ -233,7 +233,8 @@ public sealed class ConversationSchemaIntegrationTests : IAsyncLifetime
     {
         SkipIfNoDatabase();
         var alice = await CreateAccountAsync($"{_tag}_h");
-        var conversation = await CreateConversationAsync("GROUP", alice, userLow: 0, userHigh: 0, name: "active-test");
+        var bob = await CreateAccountAsync($"{_tag}_h2");
+        var conversation = await CreateConversationAsync("GROUP", alice, userLow: null, userHigh: null, name: "active-test");
 
         await AddMemberAsync(conversation.Id, alice, "ADMIN");
 
@@ -247,7 +248,7 @@ public sealed class ConversationSchemaIntegrationTests : IAsyncLifetime
     {
         SkipIfNoDatabase();
         var alice = await CreateAccountAsync($"{_tag}_i");
-        var conversation = await CreateConversationAsync("GROUP", alice, userLow: 0, userHigh: 0, name: "history-test");
+        var conversation = await CreateConversationAsync("GROUP", alice, userLow: null, userHigh: null, name: "history-test");
 
         // Join, leave, re-join: three rows, only the last one active.
         await AddMemberAsync(conversation.Id, alice, "MEMBER", leftAt: DateTimeOffset.UtcNow.AddMinutes(-10));
@@ -271,7 +272,7 @@ public sealed class ConversationSchemaIntegrationTests : IAsyncLifetime
     {
         SkipIfNoDatabase();
         var alice = await CreateAccountAsync($"{_tag}_j");
-        var conversation = await CreateConversationAsync("GROUP", alice, userLow: 0, userHigh: 0, name: "role-test");
+        var conversation = await CreateConversationAsync("GROUP", alice, userLow: null, userHigh: null, name: "role-test");
 
         await Assert.ThrowsAsync<DbUpdateException>(
             () => AddMemberAsync(conversation.Id, alice, "OWNER"));
@@ -283,7 +284,7 @@ public sealed class ConversationSchemaIntegrationTests : IAsyncLifetime
         SkipIfNoDatabase();
         var alice = await CreateAccountAsync($"{_tag}_k");
         var bob = await CreateAccountAsync($"{_tag}_l");
-        var conversation = await CreateConversationAsync("GROUP", alice, userLow: 0, userHigh: 0, name: "fields-test");
+        var conversation = await CreateConversationAsync("GROUP", alice, userLow: null, userHigh: null, name: "fields-test");
 
         await AddMemberAsync(conversation.Id, alice, "ADMIN");
         await AddMemberAsync(conversation.Id, bob, "MEMBER", lastReadMessageId: 42);
@@ -360,7 +361,7 @@ public sealed class ConversationSchemaIntegrationTests : IAsyncLifetime
     {
         SkipIfNoDatabase();
         var alice = await CreateAccountAsync($"{_tag}_o");
-        var conversation = await CreateConversationAsync("GROUP", alice, userLow: 0, userHigh: 0, name: "acct-fk-test");
+        var conversation = await CreateConversationAsync("GROUP", alice, userLow: null, userHigh: null, name: "acct-fk-test");
         await AddMemberAsync(conversation.Id, alice, "ADMIN");
 
         await using var context = _factory.CreateDbContext();
@@ -375,7 +376,7 @@ public sealed class ConversationSchemaIntegrationTests : IAsyncLifetime
         SkipIfNoDatabase();
         var alice = await CreateAccountAsync($"{_tag}_p");
         var bob = await CreateAccountAsync($"{_tag}_q");
-        var conversation = await CreateConversationAsync("GROUP", alice, userLow: 0, userHigh: 0, name: "cascade-test");
+        var conversation = await CreateConversationAsync("GROUP", alice, userLow: null, userHigh: null, name: "cascade-test");
         await AddMemberAsync(conversation.Id, alice, "ADMIN");
         await AddMemberAsync(conversation.Id, bob, "MEMBER");
 
@@ -387,6 +388,75 @@ public sealed class ConversationSchemaIntegrationTests : IAsyncLifetime
         var remaining = await context.ConversationMembers
             .CountAsync(cm => cm.ConversationId == conversation.Id);
         Assert.Equal(0, remaining);
+    }
+
+    [Fact]
+    public async Task PrivatePair_CanonicalPair_Succeeds()
+    {
+        SkipIfNoDatabase();
+        var alice = await CreateAccountAsync($"{_tag}_r");
+        var bob = await CreateAccountAsync($"{_tag}_s");
+
+        var conversation = await CreateConversationAsync("PRIVATE", alice,
+            userLow: Math.Min(alice, bob), userHigh: Math.Max(alice, bob));
+
+        Assert.NotEqual(0, conversation.Id);
+    }
+
+    [Fact]
+    public async Task GroupConversation_NullPair_Succeeds()
+    {
+        SkipIfNoDatabase();
+        var alice = await CreateAccountAsync($"{_tag}_t");
+
+        var conversation = await CreateConversationAsync("GROUP", alice,
+            userLow: null, userHigh: null, name: $"null-pair-{_tag}");
+
+        Assert.NotEqual(0, conversation.Id);
+    }
+
+    [Fact]
+    public async Task GroupConversation_NonNullPair_Rejected()
+    {
+        SkipIfNoDatabase();
+        var alice = await CreateAccountAsync($"{_tag}_u");
+        var bob = await CreateAccountAsync($"{_tag}_v");
+
+        // GROUP rows must carry NULL pair columns (canonical check).
+        await using var context = _factory.CreateDbContext();
+        var group = new ConversationEntity
+        {
+            Type = "GROUP",
+            Name = $"bad-pair-{_tag}",
+            CreatedByAccountId = alice,
+            CreatedAt = DateTimeOffset.UtcNow
+        };
+        context.Entry(group).Property("UserLowId").CurrentValue = Math.Min(alice, bob);
+        context.Entry(group).Property("UserHighId").CurrentValue = Math.Max(alice, bob);
+        context.Conversations.Add(group);
+
+        await Assert.ThrowsAsync<DbUpdateException>(() => context.SaveChangesAsync());
+    }
+
+    [Fact]
+    public async Task PrivateConversation_NullPair_Rejected()
+    {
+        SkipIfNoDatabase();
+        var alice = await CreateAccountAsync($"{_tag}_w");
+
+        // PRIVATE rows require both pair columns (canonical check).
+        await using var context = _factory.CreateDbContext();
+        var priv = new ConversationEntity
+        {
+            Type = "PRIVATE",
+            CreatedByAccountId = alice,
+            CreatedAt = DateTimeOffset.UtcNow
+        };
+        context.Entry(priv).Property("UserLowId").CurrentValue = (long?)null;
+        context.Entry(priv).Property("UserHighId").CurrentValue = (long?)null;
+        context.Conversations.Add(priv);
+
+        await Assert.ThrowsAsync<DbUpdateException>(() => context.SaveChangesAsync());
     }
 
     private sealed class DbContextFactoryStub : IDbContextFactory<ChatDbContext>

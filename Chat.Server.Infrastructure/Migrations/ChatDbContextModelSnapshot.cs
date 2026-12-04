@@ -68,6 +68,33 @@ namespace Chat.Server.Infrastructure.Migrations
                     b.ToTable("accounts", "public");
                 });
 
+            modelBuilder.Entity("Chat.Server.Infrastructure.BlockedUserEntity", b =>
+                {
+                    b.Property<long>("BlockerId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("blocker_id");
+
+                    b.Property<long>("BlockedId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("blocked_id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("created_at")
+                        .HasDefaultValueSql("NOW()");
+
+                    b.HasKey("BlockerId", "BlockedId");
+
+                    b.HasIndex("BlockedId")
+                        .HasDatabaseName("IX_blocked_users_blocked_id");
+
+                    b.ToTable("blocked_users", "public", t =>
+                        {
+                            t.HasCheckConstraint("CK_blocked_users_no_self", "blocker_id <> blocked_id");
+                        });
+                });
+
             modelBuilder.Entity("Chat.Server.Infrastructure.ConversationEntity", b =>
                 {
                     b.Property<long>("Id")
@@ -99,11 +126,11 @@ namespace Chat.Server.Infrastructure.Migrations
                         .HasColumnType("varchar(16)")
                         .HasColumnName("type");
 
-                    b.Property<long>("UserHighId")
+                    b.Property<long?>("UserHighId")
                         .HasColumnType("bigint")
                         .HasColumnName("user_high_id");
 
-                    b.Property<long>("UserLowId")
+                    b.Property<long?>("UserLowId")
                         .HasColumnType("bigint")
                         .HasColumnName("user_low_id");
 
@@ -118,7 +145,7 @@ namespace Chat.Server.Infrastructure.Migrations
 
                     b.ToTable("conversations", "public", t =>
                         {
-                            t.HasCheckConstraint("CK_conversations_canonical_pair", "type != 'PRIVATE' OR (user_low_id IS NOT NULL AND user_high_id IS NOT NULL AND user_low_id < user_high_id)");
+                            t.HasCheckConstraint("CK_conversations_canonical_pair", "(type = 'PRIVATE' AND user_low_id IS NOT NULL AND user_high_id IS NOT NULL AND user_low_id < user_high_id) OR (type = 'GROUP' AND user_low_id IS NULL AND user_high_id IS NULL)");
 
                             t.HasCheckConstraint("CK_conversations_type", "type IN ('PRIVATE', 'GROUP')");
                         });
@@ -182,6 +209,91 @@ namespace Chat.Server.Infrastructure.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Chat.Server.Infrastructure.FriendRequestEntity", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("created_at")
+                        .HasDefaultValueSql("NOW()");
+
+                    b.Property<long>("ReceiverId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("receiver_id");
+
+                    b.Property<DateTimeOffset?>("ReviewedAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("reviewed_at");
+
+                    b.Property<long>("SenderId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("sender_id");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasColumnType("varchar(16)")
+                        .HasColumnName("status");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("updated_at")
+                        .HasDefaultValueSql("NOW()");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ReceiverId")
+                        .HasDatabaseName("IX_friend_requests_receiver_id");
+
+                    b.HasIndex("SenderId")
+                        .HasDatabaseName("IX_friend_requests_sender_id");
+
+                    b.HasIndex("SenderId", "ReceiverId")
+                        .IsUnique()
+                        .HasDatabaseName("UX_friend_requests_pending_pair")
+                        .HasFilter("status = 'PENDING'");
+
+                    b.ToTable("friend_requests", "public", t =>
+                        {
+                            t.HasCheckConstraint("CK_friend_requests_no_self", "sender_id <> receiver_id");
+
+                            t.HasCheckConstraint("CK_friend_requests_status", "status IN ('PENDING', 'ACCEPTED', 'REJECTED', 'CANCELLED')");
+                        });
+                });
+
+            modelBuilder.Entity("Chat.Server.Infrastructure.FriendshipEntity", b =>
+                {
+                    b.Property<long>("UserId1")
+                        .HasColumnType("bigint")
+                        .HasColumnName("user_id_1");
+
+                    b.Property<long>("UserId2")
+                        .HasColumnType("bigint")
+                        .HasColumnName("user_id_2");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("created_at")
+                        .HasDefaultValueSql("NOW()");
+
+                    b.HasKey("UserId1", "UserId2");
+
+                    b.HasIndex("UserId2")
+                        .HasDatabaseName("IX_friendships_user_id_2");
+
+                    b.ToTable("friendships", "public", t =>
+                        {
+                            t.HasCheckConstraint("CK_friendships_canonical", "user_id_1 < user_id_2");
+                        });
+                });
+
             modelBuilder.Entity("Chat.Server.Infrastructure.MessageEntity", b =>
                 {
                     b.Property<long>("Id")
@@ -220,6 +332,25 @@ namespace Chat.Server.Infrastructure.Migrations
                     b.ToTable("messages", "public");
                 });
 
+            modelBuilder.Entity("Chat.Server.Infrastructure.BlockedUserEntity", b =>
+                {
+                    b.HasOne("Chat.Server.Infrastructure.AccountEntity", "Blocked")
+                        .WithMany()
+                        .HasForeignKey("BlockedId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Chat.Server.Infrastructure.AccountEntity", "Blocker")
+                        .WithMany()
+                        .HasForeignKey("BlockerId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Blocked");
+
+                    b.Navigation("Blocker");
+                });
+
             modelBuilder.Entity("Chat.Server.Infrastructure.ConversationEntity", b =>
                 {
                     b.HasOne("Chat.Server.Infrastructure.AccountEntity", "CreatedBy")
@@ -247,6 +378,44 @@ namespace Chat.Server.Infrastructure.Migrations
                     b.Navigation("Account");
 
                     b.Navigation("Conversation");
+                });
+
+            modelBuilder.Entity("Chat.Server.Infrastructure.FriendRequestEntity", b =>
+                {
+                    b.HasOne("Chat.Server.Infrastructure.AccountEntity", "Receiver")
+                        .WithMany()
+                        .HasForeignKey("ReceiverId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Chat.Server.Infrastructure.AccountEntity", "Sender")
+                        .WithMany()
+                        .HasForeignKey("SenderId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Receiver");
+
+                    b.Navigation("Sender");
+                });
+
+            modelBuilder.Entity("Chat.Server.Infrastructure.FriendshipEntity", b =>
+                {
+                    b.HasOne("Chat.Server.Infrastructure.AccountEntity", "User1")
+                        .WithMany()
+                        .HasForeignKey("UserId1")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Chat.Server.Infrastructure.AccountEntity", "User2")
+                        .WithMany()
+                        .HasForeignKey("UserId2")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("User1");
+
+                    b.Navigation("User2");
                 });
 
             modelBuilder.Entity("Chat.Server.Infrastructure.MessageEntity", b =>
