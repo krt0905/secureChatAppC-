@@ -15,8 +15,14 @@ public sealed class ChatDbContextFactory : IDesignTimeDbContextFactory<ChatDbCon
     {
         var optionsBuilder = new DbContextOptionsBuilder<ChatDbContext>();
 
-        // Never connects at design time; migrations are generated offline.
-        optionsBuilder.UseNpgsql("Host=localhost;Database=design_time;Username=postgres;Password=placeholder");
+        // `dotnet ef database update` connects using CHATAPP_DB when set;
+        // the fallback below is only a placeholder for offline migration
+        // generation (`dotnet ef migrations add`), which never connects.
+        var connectionString =
+            Environment.GetEnvironmentVariable("CHATAPP_DB")
+            ?? "Host=localhost;Database=design_time;Username=postgres;Password=placeholder";
+
+        optionsBuilder.UseNpgsql(connectionString);
 
         return new ChatDbContext(optionsBuilder.Options);
     }
