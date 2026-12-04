@@ -68,6 +68,120 @@ namespace Chat.Server.Infrastructure.Migrations
                     b.ToTable("accounts", "public");
                 });
 
+            modelBuilder.Entity("Chat.Server.Infrastructure.ConversationEntity", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("created_at")
+                        .HasDefaultValueSql("NOW()");
+
+                    b.Property<long?>("CreatedByAccountId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("created_by");
+
+                    b.Property<DateTimeOffset?>("DeletedAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("deleted_at");
+
+                    b.Property<string>("Name")
+                        .HasColumnType("varchar(100)")
+                        .HasColumnName("name");
+
+                    b.Property<string>("Type")
+                        .IsRequired()
+                        .HasColumnType("varchar(16)")
+                        .HasColumnName("type");
+
+                    b.Property<long>("UserHighId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("user_high_id");
+
+                    b.Property<long>("UserLowId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("user_low_id");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CreatedByAccountId");
+
+                    b.HasIndex("UserLowId", "UserHighId")
+                        .IsUnique()
+                        .HasDatabaseName("UX_conversations_private_pair")
+                        .HasFilter("type = 'PRIVATE'");
+
+                    b.ToTable("conversations", "public", t =>
+                        {
+                            t.HasCheckConstraint("CK_conversations_canonical_pair", "type != 'PRIVATE' OR (user_low_id IS NOT NULL AND user_high_id IS NOT NULL AND user_low_id < user_high_id)");
+
+                            t.HasCheckConstraint("CK_conversations_type", "type IN ('PRIVATE', 'GROUP')");
+                        });
+                });
+
+            modelBuilder.Entity("Chat.Server.Infrastructure.ConversationMemberEntity", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<long>("AccountId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("account_id");
+
+                    b.Property<long>("ConversationId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("conversation_id");
+
+                    b.Property<DateTimeOffset?>("HistoryAccessFrom")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("history_access_from");
+
+                    b.Property<DateTimeOffset>("JoinedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("joined_at")
+                        .HasDefaultValueSql("NOW()");
+
+                    b.Property<long?>("LastReadMessageId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("last_read_message_id");
+
+                    b.Property<DateTimeOffset?>("LeftAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("left_at");
+
+                    b.Property<string>("Role")
+                        .IsRequired()
+                        .HasColumnType("varchar(16)")
+                        .HasColumnName("role");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AccountId")
+                        .HasDatabaseName("IX_conversation_members_account_id");
+
+                    b.HasIndex("LastReadMessageId")
+                        .HasDatabaseName("IX_conversation_members_last_read_message_id");
+
+                    b.HasIndex("ConversationId", "AccountId")
+                        .IsUnique()
+                        .HasDatabaseName("UX_conversation_members_active")
+                        .HasFilter("left_at IS NULL");
+
+                    b.ToTable("conversation_members", "public", t =>
+                        {
+                            t.HasCheckConstraint("CK_conversation_members_role", "role IN ('ADMIN', 'MEMBER')");
+                        });
+                });
+
             modelBuilder.Entity("Chat.Server.Infrastructure.MessageEntity", b =>
                 {
                     b.Property<long>("Id")
@@ -80,6 +194,10 @@ namespace Chat.Server.Infrastructure.Migrations
                         .IsRequired()
                         .HasColumnType("text")
                         .HasColumnName("content");
+
+                    b.Property<long?>("ConversationId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("conversation_id");
 
                     b.Property<DateTimeOffset>("CreatedAt")
                         .ValueGeneratedOnAdd()
@@ -95,20 +213,63 @@ namespace Chat.Server.Infrastructure.Migrations
 
                     b.HasIndex("SenderAccountId");
 
+                    b.HasIndex("ConversationId", "Id");
+
                     b.HasIndex("Id", "SenderAccountId");
 
                     b.ToTable("messages", "public");
                 });
 
+            modelBuilder.Entity("Chat.Server.Infrastructure.ConversationEntity", b =>
+                {
+                    b.HasOne("Chat.Server.Infrastructure.AccountEntity", "CreatedBy")
+                        .WithMany()
+                        .HasForeignKey("CreatedByAccountId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.Navigation("CreatedBy");
+                });
+
+            modelBuilder.Entity("Chat.Server.Infrastructure.ConversationMemberEntity", b =>
+                {
+                    b.HasOne("Chat.Server.Infrastructure.AccountEntity", "Account")
+                        .WithMany()
+                        .HasForeignKey("AccountId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Chat.Server.Infrastructure.ConversationEntity", "Conversation")
+                        .WithMany("Members")
+                        .HasForeignKey("ConversationId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Account");
+
+                    b.Navigation("Conversation");
+                });
+
             modelBuilder.Entity("Chat.Server.Infrastructure.MessageEntity", b =>
                 {
+                    b.HasOne("Chat.Server.Infrastructure.ConversationEntity", "Conversation")
+                        .WithMany()
+                        .HasForeignKey("ConversationId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("Chat.Server.Infrastructure.AccountEntity", "Sender")
                         .WithMany()
                         .HasForeignKey("SenderAccountId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
+                    b.Navigation("Conversation");
+
                     b.Navigation("Sender");
+                });
+
+            modelBuilder.Entity("Chat.Server.Infrastructure.ConversationEntity", b =>
+                {
+                    b.Navigation("Members");
                 });
 #pragma warning restore 612, 618
         }
