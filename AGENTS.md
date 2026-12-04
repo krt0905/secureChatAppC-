@@ -21,13 +21,17 @@ Read in order: `docs/PROJECT_CONTEXT.md`, `docs/DECISION_OVERRIDES.md`, `docs/IM
 4. Build/test evidence and brief changelog.
 
 ## Git rules (permanent)
-- Commit all task-related source changes before reporting the task complete.
-- Stage only files belonging to the current task; never use `git add .` or `git add -A`.
-- Verify staged content with `git status --short` and `git diff --cached --stat` before committing.
-- One logical change per commit; use short English commit messages (imperative mood, e.g. "Add server handler registry").
-- Never commit secrets, credentials, certificates, `bin/`, `obj/`, or local test output files.
+- **One file per commit (mandatory)**: every created, modified, renamed, or deleted file must be committed separately. Exactly ONE changed file per commit; never combine multiple files into one commit.
+- Stage files explicitly with `git add <file-path>`. For deleted files, stage only the specific path (`git rm <file-path>` or `git add <deleted-path>`).
+- Never use `git add .`, `git add -A`, or `git commit -am`.
+- Complete implementation and testing before creating the final commits. If multiple files are required for one feature, verify the complete change set first (build + tests green), then commit each file separately.
+- Before every commit: inspect `git status --short`, inspect the staged diff (`git diff --cached`), and verify exactly one file is staged.
+- Use short English commit messages (imperative mood, e.g. "Add server handler registry").
 - Do not push automatically.
-- Include commit hashes in the final report.
+- Do not amend, squash, rebase, or rewrite existing commits without explicit user approval. Never rewrite previous Git history.
+- Reports must list every commit hash and its corresponding file.
+- Agent reports are stored in `AgentReport/` and committed separately (one report file = one commit).
+- Never commit secrets, credentials, certificates, `bin/`, `obj/`, build artifacts, or temporary files.
 - Do not include unrelated existing changes; leave them unstaged and mention them in the report if relevant.
 - If a task is incomplete or blocked, do not commit half-verified changes; report the blocker instead.
 
@@ -42,5 +46,5 @@ Read in order: `docs/PROJECT_CONTEXT.md`, `docs/DECISION_OVERRIDES.md`, `docs/IM
 ## Report rules (permanent)
 - Store every task report in `AgentReport/`.
 - Naming convention: `M1_T3_REPORT.md` (milestone_task format).
-- Reports must include changed files, implementation, build results, tests, commit hashes and remaining risks.
-- Commit the report together with the completed task or in a separate documentation commit.
+- Reports must include changed files, implementation, build results, tests, every commit hash with its corresponding file, and remaining risks.
+- Commit the report as its own separate commit (one file per commit).
