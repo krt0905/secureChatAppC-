@@ -18,14 +18,19 @@ Run baseline tests before edits; prefer xUnit for new tests but preserve old fra
 - Keep documentation and migration risks current.
 
 ## Git rules (permanent)
-- Commit all task-related source changes.
-- Stage only files belonging to the current task; never use `git add .`.
-- Use short English commit messages.
+- **One file per commit (mandatory)**: every created, modified, renamed, or deleted file must be committed separately. Exactly ONE changed file per commit; never combine multiple files into one commit.
+- Stage files explicitly with `git add <file-path>`. For deleted files, stage only the specific path.
+- Never use `git add .`, `git add -A`, or `git commit -am`.
+- Complete implementation and testing before creating the final commits; verify the complete change set first (build + tests green), then commit each file separately.
+- Before every commit: inspect `git status --short`, inspect the staged diff, and verify exactly one file is staged.
+- Use short English commit messages (imperative mood).
 - Do not push automatically.
-- Include commit hashes in the final report.
+- Do not amend, squash, rebase, or rewrite existing commits without explicit user approval.
+- Reports must list every commit hash and its corresponding file.
+- Never commit secrets, credentials, certificates, `bin/`, `obj/`, build artifacts, or temporary files.
 - Do not include unrelated existing changes.
 
 ## Report rules (permanent)
 - Store every task report in `AgentReport/` as `M{milestone}_T{task}_REPORT.md`.
-- Reports must include changed files, implementation, build results, tests, commit hashes and remaining risks.
-- Commit the report together with the completed task or in a separate documentation commit.
+- Reports must include changed files, implementation, build results, tests, every commit hash with its corresponding file, and remaining risks.
+- Commit the report as its own separate commit (one file per commit).
