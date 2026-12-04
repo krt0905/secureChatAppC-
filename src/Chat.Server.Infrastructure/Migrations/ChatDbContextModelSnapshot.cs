@@ -518,22 +518,21 @@ namespace Chat.Server.Infrastructure.Migrations
                         .HasColumnType("bigint")
                         .HasColumnName("user_id");
 
-                    b.Property<string>("Emoji")
-                        .HasColumnType("varchar(16)")
-                        .HasColumnName("emoji");
-
                     b.Property<DateTimeOffset>("CreatedAt")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("timestamptz")
                         .HasColumnName("created_at")
                         .HasDefaultValueSql("NOW()");
 
-                    b.HasKey("MessageId", "UserId", "Emoji");
+                    b.Property<string>("Emoji")
+                        .IsRequired()
+                        .HasColumnType("varchar(32)")
+                        .HasColumnName("emoji");
 
-                    b.HasIndex("MessageId")
-                        .HasDatabaseName("IX_message_reactions_message_id");
+                    b.HasKey("MessageId", "UserId");
 
-                    b.HasIndex("UserId");
+                    b.HasIndex("UserId")
+                        .HasDatabaseName("IX_message_reactions_user_id");
 
                     b.ToTable("message_reactions", "public", t =>
                         {
