@@ -140,6 +140,54 @@ public sealed class BlockedUserEntity
     public AccountEntity Blocked { get; set; } = null!;
 }
 
+/// <summary>
+/// Group join request / invitation (M2-T4). One row per invite or
+/// join-approval workflow for a GROUP conversation.
+/// Status lifecycle:
+///   INVITED          — an active member invited target_user_id;
+///                      the target must accept first (responded_at).
+///   WAITING_APPROVAL — target accepted; an admin must now approve.
+///   APPROVED         — an admin approved; membership is created by
+///                      the application (never by this table).
+///   REJECTED         — an admin refused.
+///   DECLINED         — the target refused the invitation.
+///   CANCELLED        — the inviter (or an admin) withdrew it.
+/// share_all_history records the admin's choice whether the new
+/// member may read all previous group history (true → membership
+/// history_access_from NULL; false → membership history_access_from
+/// = approval time). At most one ACTIVE request (INVITED or
+/// WAITING_APPROVAL) per (conversation, target user) is enforced by
+/// a partial unique index; terminal rows are preserved as history.
+/// </summary>
+public sealed class GroupJoinRequestEntity
+{
+    public long Id { get; set; }
+    public long ConversationId { get; set; }
+    public long TargetUserId { get; set; }
+    public long RequestedBy { get; set; }
+
+    /// <summary>INVITED, WAITING_APPROVAL, APPROVED, REJECTED, DECLINED or CANCELLED.</summary>
+    public string Status { get; set; } = "INVITED";
+
+    /// <summary>When the target accepted (→ WAITING_APPROVAL) or declined.</summary>
+    public DateTimeOffset? RespondedAt { get; set; }
+
+    /// <summary>Admin who approved/rejected; null until (and unless) reviewed.</summary>
+    public long? ReviewedBy { get; set; }
+
+    public DateTimeOffset? ReviewedAt { get; set; }
+
+    /// <summary>Admin's choice: may the new member read all previous group history.</summary>
+    public bool ShareAllHistory { get; set; }
+
+    public DateTimeOffset CreatedAt { get; set; }
+
+    public ConversationEntity Conversation { get; set; } = null!;
+    public AccountEntity TargetUser { get; set; } = null!;
+    public AccountEntity Requester { get; set; } = null!;
+    public AccountEntity? Reviewer { get; set; }
+}
+
 public sealed class ChatDbContext : DbContext
 {
     public ChatDbContext(DbContextOptions<ChatDbContext> options)
@@ -154,6 +202,7 @@ public sealed class ChatDbContext : DbContext
     public DbSet<FriendRequestEntity> FriendRequests => Set<FriendRequestEntity>();
     public DbSet<FriendshipEntity> Friendships => Set<FriendshipEntity>();
     public DbSet<BlockedUserEntity> BlockedUsers => Set<BlockedUserEntity>();
+    public DbSet<GroupJoinRequestEntity> GroupJoinRequests => Set<GroupJoinRequestEntity>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -545,6 +594,118 @@ public sealed class ChatDbContext : DbContext
             // Reverse lookup: who has blocked me.
             entity.HasIndex(b => b.BlockedId)
                 .HasDatabaseName("IX_blocked_users_blocked_id");
+        });
+
+        modelBuilder.Entity<GroupJoinRequestEntity>(entity =>
+        {
+            entity.ToTable("group_join_requests", "public");
+            entity.HasKey(g => g.Id);
+
+            entity.Property(g => g.Id)
+                .UseIdentityByDefaultColumn()
+                .ValueGeneratedOnAdd();
+
+            entity.Property(g => g.ConversationId)
+                .HasColumnName("conversation_id")
+                .HasColumnType("bigint")
+                .IsRequired();
+
+            entity.Property(g => g.TargetUserId)
+                .HasColumnName("target_user_id")
+                .HasColumnType("bigint")
+                .IsRequired();
+
+            entity.Property(g => g.RequestedBy)
+                .HasColumnName("requested_by")
+                .HasColumnType("bigint")
+                .IsRequired();
+
+            entity.Property(g => g.Status)
+                .HasColumnName("status")
+                .HasColumnType("varchar(16)")
+                .IsRequired();
+
+            entity.Property(g => g.RespondedAt)
+                .HasColumnName("responded_at")
+                .HasColumnType("timestamptz");
+
+            entity.Property(g => g.ReviewedBy)
+                .HasColumnName("reviewed_by")
+                .HasColumnType("bigint");
+
+            entity.Property(g => g.ReviewedAt)
+                .HasColumnName("reviewed_at")
+                .HasColumnType("timestamptz");
+
+            entity.Property(g => g.ShareAllHistory)
+                .HasColumnName("share_all_history")
+                .HasColumnType("boolean")
+                .IsRequired()
+                .HasDefaultValue(false);
+
+            entity.Property(g => g.CreatedAt)
+                .HasColumnName("created_at")
+                .HasColumnType("timestamptz")
+                .IsRequired()
+                .HasDefaultValueSql("NOW()");
+
+            // Join requests die with their conversation.
+            entity.HasOne(g => g.Conversation)
+                .WithMany()
+                .HasForeignKey(g => g.ConversationId)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            entity.HasOne(g => g.TargetUser)
+                .WithMany()
+                .HasForeignKey(g => g.TargetUserId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            entity.HasOne(g => g.Requester)
+                .WithMany()
+                .HasForeignKey(g => g.RequestedBy)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            entity.HasOne(g => g.Reviewer)
+                .WithMany()
+                .HasForeignKey(g => g.ReviewedBy)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            entity.ToTable(t => t.HasCheckConstraint(
+                "CK_group_join_requests_status",
+                "status IN ('INVITED', 'WAITING_APPROVAL', 'APPROVED', 'REJECTED', 'DECLINED', 'CANCELLED')"));
+
+            // Nobody invites themselves.
+            entity.ToTable(t => t.HasCheckConstraint(
+                "CK_group_join_requests_no_self", "requested_by <> target_user_id"));
+
+            // Review fields must match the terminal admin decision:
+            // APPROVED/REJECTED carry reviewer + timestamp; every other
+            // status (including DECLINED, which is the target's own
+            // decision) must have them NULL.
+            entity.ToTable(t => t.HasCheckConstraint(
+                "CK_group_join_requests_review",
+                "(status IN ('APPROVED', 'REJECTED') AND reviewed_by IS NOT NULL AND reviewed_at IS NOT NULL) OR (status NOT IN ('APPROVED', 'REJECTED') AND reviewed_by IS NULL AND reviewed_at IS NULL)"));
+
+            // At most one ACTIVE request (INVITED or WAITING_APPROVAL)
+            // per (conversation, target user). Terminal rows are kept
+            // as history and do not block a new invitation.
+            entity.HasIndex(g => new { g.ConversationId, g.TargetUserId })
+                .HasFilter("status IN ('INVITED', 'WAITING_APPROVAL')")
+                .IsUnique()
+                .HasDatabaseName("UX_group_join_requests_active");
+
+            // Invitation inbox for the target user.
+            entity.HasIndex(g => g.TargetUserId)
+                .HasDatabaseName("IX_group_join_requests_target_user_id");
+
+            // Sent-request lookups by the inviter.
+            entity.HasIndex(g => g.RequestedBy)
+                .HasDatabaseName("IX_group_join_requests_requested_by");
+
+            // Full per-group request history (the partial unique index
+            // above only covers active rows).
+            entity.HasIndex(g => g.ConversationId)
+                .HasDatabaseName("IX_group_join_requests_conversation_id");
         });
     }
 }
