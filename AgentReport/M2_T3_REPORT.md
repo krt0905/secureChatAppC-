@@ -49,7 +49,7 @@ Existing GROUP-based tests were updated to use NULL pair columns (previously the
 - `20261204053527_AddFriendshipsAndBlocking` — additive: 3 CreateTable operations + the Part-1 conversation column fix. No DropTable, no data loss. Verified: legacy messages (2 rows) preserved with `conversation_id = NULL` after apply; re-running `dotnet ef database update` is idempotent ("Done.", no re-apply).
 - `securechat_dev` was not touched.
 
-### Tests (`FriendsBlockingSchemaIntegrationTests.cs`, 20 tests)
+### Tests (`FriendsBlockingSchemaIntegrationTests.cs`, 16 tests)
 - Friend requests: pending succeeds; self-request rejected; invalid status rejected; second pending same direction rejected; reverse pending rejected; rejected request preserved + new pending allowed after leaving PENDING state; review fields persist; account FK restrict prevents account deletion.
 - Friendships: canonical pair succeeds; non-canonical order rejected; self-friendship rejected; duplicate pair rejected by composite PK.
 - Blocked users: directional block succeeds; reverse direction is a separate row; self-block rejected; duplicate block rejected by composite PK.
@@ -57,13 +57,14 @@ Existing GROUP-based tests were updated to use NULL pair columns (previously the
 
 ## Build / Test Evidence
 - `dotnet build ChatApp.sln -p:EnableWindowsTargeting=true` → **Build succeeded, 0 Error(s)** (2 transient NU1900 NuGet-network warnings only).
-- `dotnet test Chat.Server.Tests` (with `CHATAPP_TEST_DB`) → **94/94 passed** (61 prior + 17 conversation schema + 20 friends/blocking − 4 net restructure; totals: 33 schema tests + 61 prior).
+- `dotnet test Chat.Server.Tests` (with `CHATAPP_TEST_DB`) → **94/94 passed** (61 prior + 33 schema integration tests: 17 in `ConversationSchemaIntegrationTests` + 16 in `FriendsBlockingSchemaIntegrationTests`).
 - `dotnet test Chat.Protocol.Tests` → **30/30 passed**.
 - `dotnet test Chat.Client.Tests` → **14/14 passed**.
 - Migration idempotency: second `dotnet ef database update` → "Done." with no operations.
 
 ## Commits
 - `852888d` — Add friends and blocking schema with nullable conversation pair
+- `232a5db` — Add M2-T3 report
 
 ## Remaining Risks / Notes
 - Pending friend-request uniqueness relies on the application writing pending pairs canonically (min, max) into `(sender_id, receiver_id)`; the DB cannot express an unordered-pair partial unique index directly. This rule must be implemented in FriendService (next milestone, out of scope here).
