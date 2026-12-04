@@ -30,6 +30,14 @@ Find SRS requirement IDs and latest overrides, inspect existing code, define acc
 - Never commit secrets, credentials, certificates, `bin/`, `obj/`, build artifacts, or temporary files.
 - Do not include unrelated existing changes.
 
+## Milestone Freeze & Branching Rules (permanent)
+- Frozen milestones get a dedicated branch named `milestoneX` (e.g. `milestone0`, `milestone1`, `milestone2`) pointing to the exact approved final commit of that milestone.
+- Milestone branches are immutable snapshots: never develop on, merge into, force-push, rebase, reset, or delete a milestone branch without explicit user approval.
+- Continue development on the active development branch (currently `userGUIdev`), never on a milestone branch.
+- Before freezing a milestone, verify: all milestone tasks approved, build and tests pass, all reports committed, working tree clean, and record the final commit hash.
+- Record every frozen milestone in `docs/MILESTONE_HISTORY.md` with: Milestone, Status, Branch, Commit hash, Freeze date, Build/test results.
+- Do not automatically push milestone branches to remote.
+
 ## Report rules (permanent)
 - Store every task report in `AgentReport/` as `M{milestone}_T{task}_REPORT.md`.
 - Reports must include changed files, implementation, build results, tests, every commit hash with its corresponding file, and remaining risks.
