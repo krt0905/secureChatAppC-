@@ -289,6 +289,83 @@ namespace Chat.Server.Infrastructure.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Chat.Server.Infrastructure.GroupJoinRequestEntity", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<long>("ConversationId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("conversation_id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("created_at")
+                        .HasDefaultValueSql("NOW()");
+
+                    b.Property<long>("RequestedBy")
+                        .HasColumnType("bigint")
+                        .HasColumnName("requested_by");
+
+                    b.Property<DateTimeOffset?>("RespondedAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("responded_at");
+
+                    b.Property<DateTimeOffset?>("ReviewedAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("reviewed_at");
+
+                    b.Property<long?>("ReviewedBy")
+                        .HasColumnType("bigint")
+                        .HasColumnName("reviewed_by");
+
+                    b.Property<bool>("ShareAllHistory")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("share_all_history");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasColumnType("varchar(16)")
+                        .HasColumnName("status");
+
+                    b.Property<long>("TargetUserId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("target_user_id");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ConversationId")
+                        .HasDatabaseName("IX_group_join_requests_conversation_id");
+
+                    b.HasIndex("RequestedBy")
+                        .HasDatabaseName("IX_group_join_requests_requested_by");
+
+                    b.HasIndex("ReviewedBy");
+
+                    b.HasIndex("TargetUserId")
+                        .HasDatabaseName("IX_group_join_requests_target_user_id");
+
+                    b.HasIndex("ConversationId", "TargetUserId")
+                        .IsUnique()
+                        .HasDatabaseName("UX_group_join_requests_active")
+                        .HasFilter("status IN ('INVITED', 'WAITING_APPROVAL')");
+
+                    b.ToTable("group_join_requests", "public", t =>
+                        {
+                            t.HasCheckConstraint("CK_group_join_requests_no_self", "requested_by <> target_user_id");
+
+                            t.HasCheckConstraint("CK_group_join_requests_review", "(status IN ('APPROVED', 'REJECTED') AND reviewed_by IS NOT NULL AND reviewed_at IS NOT NULL) OR (status NOT IN ('APPROVED', 'REJECTED') AND reviewed_by IS NULL AND reviewed_at IS NULL)");
+
+                            t.HasCheckConstraint("CK_group_join_requests_status", "status IN ('INVITED', 'WAITING_APPROVAL', 'APPROVED', 'REJECTED', 'DECLINED', 'CANCELLED')");
+                        });
+                });
+
             modelBuilder.Entity("Chat.Server.Infrastructure.MessageEntity", b =>
                 {
                     b.Property<long>("Id")
@@ -411,6 +488,40 @@ namespace Chat.Server.Infrastructure.Migrations
                     b.Navigation("User1");
 
                     b.Navigation("User2");
+                });
+
+            modelBuilder.Entity("Chat.Server.Infrastructure.GroupJoinRequestEntity", b =>
+                {
+                    b.HasOne("Chat.Server.Infrastructure.ConversationEntity", "Conversation")
+                        .WithMany()
+                        .HasForeignKey("ConversationId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Chat.Server.Infrastructure.AccountEntity", "Requester")
+                        .WithMany()
+                        .HasForeignKey("RequestedBy")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Chat.Server.Infrastructure.AccountEntity", "Reviewer")
+                        .WithMany()
+                        .HasForeignKey("ReviewedBy")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Chat.Server.Infrastructure.AccountEntity", "TargetUser")
+                        .WithMany()
+                        .HasForeignKey("TargetUserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Conversation");
+
+                    b.Navigation("Requester");
+
+                    b.Navigation("Reviewer");
+
+                    b.Navigation("TargetUser");
                 });
 
             modelBuilder.Entity("Chat.Server.Infrastructure.MessageEntity", b =>
