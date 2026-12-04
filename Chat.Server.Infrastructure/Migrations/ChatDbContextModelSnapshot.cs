@@ -254,11 +254,6 @@ namespace Chat.Server.Infrastructure.Migrations
                     b.HasIndex("SenderId")
                         .HasDatabaseName("IX_friend_requests_sender_id");
 
-                    b.HasIndex("SenderId", "ReceiverId")
-                        .IsUnique()
-                        .HasDatabaseName("UX_friend_requests_pending_pair")
-                        .HasFilter("status = 'PENDING'");
-
                     b.ToTable("friend_requests", "public", t =>
                         {
                             t.HasCheckConstraint("CK_friend_requests_no_self", "sender_id <> receiver_id");
