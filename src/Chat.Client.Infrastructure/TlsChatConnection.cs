@@ -28,7 +28,8 @@ public sealed class TlsChatConnection : IChatTransport
     private readonly TcpClient _client = new();
     private readonly SemaphoreSlim _writeLock = new(1, 1);
 
-    private readonly DevCertificatePinning? _pinning;
+    private readonly string? _pinnedFingerprint;
+    private DevCertificatePinning? _pinning;
 
     private readonly ConcurrentDictionary<
         string,
@@ -52,16 +53,13 @@ public sealed class TlsChatConnection : IChatTransport
 
     /// <summary>
     /// Creates a connection with an explicit pinned fingerprint (mainly
-    /// for tests). Pass null to use plain OS validation.
+    /// for tests). Pass null to use plain OS validation. The expected host
+    /// is taken from the actual ConnectAsync target, so the pin applies to
+    /// whichever host the client really connects to.
     /// </summary>
     public TlsChatConnection(string? pinnedFingerprint)
     {
-        if (!string.IsNullOrWhiteSpace(pinnedFingerprint))
-        {
-            _pinning = new DevCertificatePinning(
-                expectedHost: "localhost",
-                expectedFingerprint: pinnedFingerprint);
-        }
+        _pinnedFingerprint = pinnedFingerprint;
     }
 
     public async Task ConnectAsync(
@@ -72,6 +70,16 @@ public sealed class TlsChatConnection : IChatTransport
         ObjectDisposedException.ThrowIf(_disposed, this);
 
         await _client.ConnectAsync(host, port, cancellationToken);
+
+        // The pin is bound to the actual connection target so that the
+        // hostname check reflects the host the client really dialed.
+        if (_pinning is null &&
+            !string.IsNullOrWhiteSpace(_pinnedFingerprint))
+        {
+            _pinning = new DevCertificatePinning(
+                expectedHost: host,
+                expectedFingerprint: _pinnedFingerprint);
+        }
 
         var tls = new SslStream(
             _client.GetStream(),
@@ -137,11 +145,17 @@ public sealed class TlsChatConnection : IChatTransport
 
         try
         {
-            await SendAsync(
-                ChatPayload.Create(
-                    type,
-                    new { username, password }),
-                cancellationToken);
+            ChatMessage request = ChatPayload.Create(
+                type,
+                new { username, password });
+
+            // The server echoes the envelope's RequestId in auth.result,
+            // so the outgoing message must carry the same id the waiter
+            // is registered under, otherwise the response can never be
+            // correlated and every auth request would time out.
+            request.RequestId = requestId;
+
+            await SendAsync(request, cancellationToken);
 
             return await waiter.Task.WaitAsync(
                 TimeSpan.FromSeconds(15),
