@@ -3,6 +3,7 @@ using System.IO;
 using System.Net.Security;
 using System.Net.Sockets;
 using System.Security.Authentication;
+using System.Security.Cryptography.X509Certificates;
 using Chat.Client.Core;
 using Chat.Protocol;
 
@@ -14,12 +15,20 @@ namespace Chat.Client.Infrastructure;
 ///
 /// Security invariants preserved:
 /// - TLS 1.2/1.3 only, OS certificate validation (no bypass).
+/// - Optional development-only certificate pinning: when the environment
+///   variable CHATAPP_TLS_PIN_SHA256 is set, the remote certificate must
+///   additionally match the pinned SHA-256 fingerprint, the expected host,
+///   the validity period and the Server Authentication EKU. Any mismatch
+///   rejects the connection. When the variable is absent, validation is
+///   exactly the OS default — production behavior is unchanged.
 /// - Single receive loop; writes serialized by a semaphore.
 /// </summary>
 public sealed class TlsChatConnection : IChatTransport
 {
     private readonly TcpClient _client = new();
     private readonly SemaphoreSlim _writeLock = new(1, 1);
+
+    private readonly DevCertificatePinning? _pinning;
 
     private readonly ConcurrentDictionary<
         string,
@@ -35,6 +44,25 @@ public sealed class TlsChatConnection : IChatTransport
 
     public bool IsConnected =>
         _tlsStream is not null && _client.Connected;
+
+    public TlsChatConnection()
+        : this(DevCertificatePinning.ReadPinnedFingerprintFromEnvironment())
+    {
+    }
+
+    /// <summary>
+    /// Creates a connection with an explicit pinned fingerprint (mainly
+    /// for tests). Pass null to use plain OS validation.
+    /// </summary>
+    public TlsChatConnection(string? pinnedFingerprint)
+    {
+        if (!string.IsNullOrWhiteSpace(pinnedFingerprint))
+        {
+            _pinning = new DevCertificatePinning(
+                expectedHost: "localhost",
+                expectedFingerprint: pinnedFingerprint);
+        }
+    }
 
     public async Task ConnectAsync(
         string host,
@@ -56,7 +84,13 @@ public sealed class TlsChatConnection : IChatTransport
                 {
                     TargetHost = host,
                     EnabledSslProtocols =
-                        SslProtocols.Tls12 | SslProtocols.Tls13
+                        SslProtocols.Tls12 | SslProtocols.Tls13,
+                    RemoteCertificateValidationCallback =
+                        _pinning is null
+                            ? null
+                            : (sender, cert, chain, errors) =>
+                                _pinning.Validate(cert, host, errors)
+                                    == CertificatePinResult.Accepted
                 },
                 cancellationToken);
 
