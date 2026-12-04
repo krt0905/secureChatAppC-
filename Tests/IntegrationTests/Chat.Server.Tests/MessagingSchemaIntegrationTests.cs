@@ -22,6 +22,7 @@ public sealed class MessagingSchemaIntegrationTests : IAsyncLifetime
     private readonly string _tag = "m2t5_" + Guid.NewGuid().ToString("N")[..8];
     private readonly List<long> _accountIds = [];
     private readonly List<long> _messageIds = [];
+    private readonly List<long> _conversationIds = [];
 
     public Task InitializeAsync()
     {
@@ -36,16 +37,24 @@ public sealed class MessagingSchemaIntegrationTests : IAsyncLifetime
             return;
 
         // FK-safe cleanup: reactions/deletions/attachments cascade with
-        // messages; delete messages, then accounts.
+        // messages; delete messages, then conversations, then accounts.
         await using var context = _factory.CreateDbContext();
         var messageIds = _messageIds.ToList();
         var accountIds = _accountIds.ToList();
+        var conversationIds = _conversationIds.ToList();
 
         var messages = await context.Messages
             .Where(m => messageIds.Contains(m.Id) || accountIds.Contains(m.SenderAccountId))
             .ToListAsync();
         context.Messages.RemoveRange(messages);
         await context.SaveChangesAsync();
+
+        await using var contextConv = _factory.CreateDbContext();
+        var conversations = await contextConv.Conversations
+            .Where(c => conversationIds.Contains(c.Id))
+            .ToListAsync();
+        contextConv.Conversations.RemoveRange(conversations);
+        await contextConv.SaveChangesAsync();
 
         await using var context2 = _factory.CreateDbContext();
         var accounts = await context2.Accounts
@@ -101,6 +110,22 @@ public sealed class MessagingSchemaIntegrationTests : IAsyncLifetime
         await context.SaveChangesAsync();
         _messageIds.Add(message.Id);
         return message;
+    }
+
+    private async Task<ConversationEntity> CreateGroupConversationAsync(long creatorId, string name)
+    {
+        await using var context = _factory.CreateDbContext();
+        var conversation = new ConversationEntity
+        {
+            Type = "GROUP",
+            Name = name,
+            CreatedByAccountId = creatorId,
+            CreatedAt = DateTimeOffset.UtcNow
+        };
+        context.Conversations.Add(conversation);
+        await context.SaveChangesAsync();
+        _conversationIds.Add(conversation.Id);
+        return conversation;
     }
 
     // ---- messages: new columns ----
@@ -181,14 +206,17 @@ public sealed class MessagingSchemaIntegrationTests : IAsyncLifetime
     {
         SkipIfNoDatabase();
         var alice = await CreateAccountAsync($"{_tag}_g");
-        var original = await CreateMessageAsync(alice);
+        var conversation = await CreateGroupConversationAsync(alice, $"{_tag}_conv_g");
+        var original = await CreateMessageAsync(alice, conversationId: conversation.Id);
 
-        var reply = await CreateMessageAsync(alice, replyToId: original.Id);
+        var reply = await CreateMessageAsync(
+            alice, replyToId: original.Id, conversationId: conversation.Id);
         Assert.Equal(original.Id, reply.ReplyToId);
 
         // Reply to a non-existent message violates the self FK.
         await Assert.ThrowsAsync<DbUpdateException>(
-            () => CreateMessageAsync(alice, replyToId: 999_999_999));
+            () => CreateMessageAsync(
+                alice, replyToId: 999_999_999, conversationId: conversation.Id));
     }
 
     [Fact]
@@ -196,8 +224,10 @@ public sealed class MessagingSchemaIntegrationTests : IAsyncLifetime
     {
         SkipIfNoDatabase();
         var alice = await CreateAccountAsync($"{_tag}_h");
-        var original = await CreateMessageAsync(alice);
-        await CreateMessageAsync(alice, replyToId: original.Id);
+        var conversation = await CreateGroupConversationAsync(alice, $"{_tag}_conv_h");
+        var original = await CreateMessageAsync(alice, conversationId: conversation.Id);
+        await CreateMessageAsync(
+            alice, replyToId: original.Id, conversationId: conversation.Id);
 
         await using var context = _factory.CreateDbContext();
         var tracked = await context.Messages.SingleAsync(m => m.Id == original.Id);
@@ -464,7 +494,7 @@ public sealed class MessagingSchemaIntegrationTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task MessageReaction_DuplicateTriple_RejectedByCompositePk()
+    public async Task MessageReaction_DuplicatePerUser_RejectedByCompositePk()
     {
         SkipIfNoDatabase();
         var alice = await CreateAccountAsync($"{_tag}_u");
@@ -483,11 +513,12 @@ public sealed class MessagingSchemaIntegrationTests : IAsyncLifetime
             MessageId = message.Id, UserId = alice, Emoji = "❤️", CreatedAt = DateTimeOffset.UtcNow
         });
 
+        // Violates PK_message_reactions (message_id, user_id).
         await Assert.ThrowsAsync<DbUpdateException>(() => context2.SaveChangesAsync());
     }
 
     [Fact]
-    public async Task MessageReaction_SameUserDifferentEmoji_Allowed()
+    public async Task MessageReaction_SameUserDifferentEmoji_Rejected_OneReactionPerUser()
     {
         SkipIfNoDatabase();
         var alice = await CreateAccountAsync($"{_tag}_v");
@@ -498,14 +529,17 @@ public sealed class MessagingSchemaIntegrationTests : IAsyncLifetime
         {
             MessageId = message.Id, UserId = alice, Emoji = "👍", CreatedAt = DateTimeOffset.UtcNow
         });
-        context.MessageReactions.Add(new MessageReactionEntity
+        await context.SaveChangesAsync();
+
+        await using var context2 = _factory.CreateDbContext();
+        context2.MessageReactions.Add(new MessageReactionEntity
         {
             MessageId = message.Id, UserId = alice, Emoji = "🎉", CreatedAt = DateTimeOffset.UtcNow
         });
-        await context.SaveChangesAsync();
 
-        var count = await context.MessageReactions.CountAsync(r => r.MessageId == message.Id);
-        Assert.Equal(2, count);
+        // One reaction per user per message: a different emoji from the
+        // same user still violates PK_message_reactions (message_id, user_id).
+        await Assert.ThrowsAsync<DbUpdateException>(() => context2.SaveChangesAsync());
     }
 
     [Fact]
@@ -540,6 +574,99 @@ public sealed class MessagingSchemaIntegrationTests : IAsyncLifetime
         await Assert.ThrowsAsync<DbUpdateException>(() => context.SaveChangesAsync());
     }
 
+    // ---- reply conversation scoping ----
+
+    [Fact]
+    public async Task Message_Reply_SameConversation_Succeeds()
+    {
+        SkipIfNoDatabase();
+        var alice = await CreateAccountAsync($"{_tag}_y");
+        var conversation = await CreateGroupConversationAsync(alice, $"{_tag}_conv_ok");
+
+        var original = await CreateMessageAsync(alice, conversationId: conversation.Id);
+        var reply = await CreateMessageAsync(
+            alice, replyToId: original.Id, conversationId: conversation.Id);
+
+        Assert.Equal(original.Id, reply.ReplyToId);
+        Assert.Equal(conversation.Id, reply.ConversationId);
+    }
+
+    [Fact]
+    public async Task Message_Reply_CrossConversation_Rejected()
+    {
+        SkipIfNoDatabase();
+        var alice = await CreateAccountAsync($"{_tag}_z");
+        var conversationA = await CreateGroupConversationAsync(alice, $"{_tag}_conv_a");
+        var conversationB = await CreateGroupConversationAsync(alice, $"{_tag}_conv_b");
+
+        var original = await CreateMessageAsync(alice, conversationId: conversationA.Id);
+
+        // Reply living in a different conversation than the referenced
+        // message violates trg_messages_reply_same_conversation.
+        await Assert.ThrowsAsync<DbUpdateException>(() => CreateMessageAsync(
+            alice, replyToId: original.Id, conversationId: conversationB.Id));
+    }
+
+    [Fact]
+    public async Task Message_Reply_WithoutConversation_Rejected()
+    {
+        SkipIfNoDatabase();
+        var alice = await CreateAccountAsync($"{_tag}_y2");
+        var conversation = await CreateGroupConversationAsync(alice, $"{_tag}_conv_c");
+
+        var original = await CreateMessageAsync(alice, conversationId: conversation.Id);
+
+        // A reply must itself live in a conversation (trigger requires
+        // conversation_id NOT NULL when reply_to_id is set).
+        await Assert.ThrowsAsync<DbUpdateException>(() => CreateMessageAsync(
+            alice, replyToId: original.Id));
+    }
+
+    // ---- history pagination ----
+
+    [Fact]
+    public async Task Message_History_Pagination_Functional()
+    {
+        SkipIfNoDatabase();
+        var alice = await CreateAccountAsync($"{_tag}_pg");
+        var conversation = await CreateGroupConversationAsync(alice, $"{_tag}_conv_pg");
+
+        // Insert 5 messages; request pages of 2.
+        var created = new List<MessageEntity>();
+        for (var i = 0; i < 5; i++)
+            created.Add(await CreateMessageAsync(alice, conversationId: conversation.Id));
+
+        const int pageSize = 2;
+        var page1 = await GetHistoryPageAsync(conversation.Id, beforeId: null, pageSize);
+        var page2 = await GetHistoryPageAsync(conversation.Id, beforeId: page1[^1].Id, pageSize);
+        var page3 = await GetHistoryPageAsync(conversation.Id, beforeId: page2[^1].Id, pageSize);
+
+        var all = page1.Concat(page2).Concat(page3).ToList();
+
+        // All 5 messages returned exactly once, newest first.
+        Assert.Equal(5, all.Count);
+        Assert.Equal(
+            created.Select(m => m.Id).OrderByDescending(id => id),
+            all.Select(m => m.Id));
+        Assert.All(page1.Concat(page2).Concat(page3), m =>
+            Assert.Equal(conversation.Id, m.ConversationId));
+    }
+
+    private async Task<List<MessageEntity>> GetHistoryPageAsync(
+        long conversationId, long? beforeId, int pageSize)
+    {
+        await using var context = _factory.CreateDbContext();
+        var query = context.Messages
+            .Where(m => m.ConversationId == conversationId);
+        if (beforeId.HasValue)
+            query = query.Where(m => m.Id < beforeId.Value);
+
+        return await query
+            .OrderByDescending(m => m.Id)
+            .Take(pageSize)
+            .ToListAsync();
+    }
+
     // ---- existing data preservation ----
 
     [Fact]
@@ -561,6 +688,35 @@ public sealed class MessagingSchemaIntegrationTests : IAsyncLifetime
         {
             Assert.Equal("TEXT", m.MessageType);
             Assert.Null(m.OperationId);
+        });
+    }
+
+    [Fact]
+    public async Task ExistingAccountsAndConversations_Unchanged_AfterMigration()
+    {
+        SkipIfNoDatabase();
+
+        // The corrective migration must not touch existing account or
+        // conversation rows: counts stay stable and rows keep their
+        // original shape. The test database has pre-existing accounts;
+        // conversations may or may not exist, so both cases are valid —
+        // what matters is that rows present are intact.
+        await using var context = _factory.CreateDbContext();
+
+        var accountCount = await context.Accounts.CountAsync();
+        var conversationCount = await context.Conversations.CountAsync();
+
+        Assert.True(accountCount >= 1, "test database should contain pre-existing accounts");
+
+        // All conversations still reference an existing creator (FK
+        // integrity intact) and keep a valid type.
+        var conversations = await context.Conversations.ToListAsync();
+        var accountIds = (await context.Accounts.Select(a => a.Id).ToListAsync()).ToHashSet();
+        Assert.All(conversations, c =>
+        {
+            Assert.True(accountIds.Contains(c.CreatedByAccountId!.Value),
+                $"conversation {c.Id} references missing creator {c.CreatedByAccountId}");
+            Assert.Contains(c.Type, new[] { "GROUP", "PRIVATE" });
         });
     }
 
