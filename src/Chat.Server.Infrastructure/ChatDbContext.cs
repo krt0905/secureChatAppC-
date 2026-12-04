@@ -109,16 +109,16 @@ public sealed class MessageDeletionEntity
 }
 
 /// <summary>
-/// Emoji reaction (M2-T5). One row per (message, user, emoji); a user
-/// may add several different emoji to the same message but each
-/// (message, user, emoji) triple only once. Composite PK.
+/// Emoji reaction (M2-T5). One reaction per user per message —
+/// composite PK (message_id, user_id); adding a different emoji
+/// replaces the previous one (application logic deletes + inserts).
 /// </summary>
 public sealed class MessageReactionEntity
 {
     public long MessageId { get; set; }
     public long UserId { get; set; }
 
-    /// <summary>Single emoji glyph; must not be empty.</summary>
+    /// <summary>Current reaction emoji; one per (message, user).</summary>
     public string Emoji { get; set; } = "";
 
     public DateTimeOffset CreatedAt { get; set; }
@@ -412,7 +412,12 @@ public sealed class ChatDbContext : DbContext
                 .HasColumnName("reply_to_id")
                 .HasColumnType("bigint");
 
-            // Reply must reference an existing message (self FK).
+            // Reply must reference an existing message (self FK). The
+            // same-conversation rule (reply and target share
+            // conversation_id, treating NULL as its own bucket) is
+            // enforced by CK_messages_reply_same_conversation, created as
+            // raw SQL in the migration — EF cannot express a constraint
+            // comparing two columns of the same row.
             entity.HasOne(m => m.ReplyTo)
                 .WithMany()
                 .HasForeignKey(m => m.ReplyToId)
@@ -935,7 +940,7 @@ public sealed class ChatDbContext : DbContext
         modelBuilder.Entity<MessageReactionEntity>(entity =>
         {
             entity.ToTable("message_reactions", "public");
-            entity.HasKey(r => new { r.MessageId, r.UserId, r.Emoji });
+            entity.HasKey(r => new { r.MessageId, r.UserId });
 
             entity.Property(r => r.MessageId)
                 .HasColumnName("message_id")
@@ -949,7 +954,7 @@ public sealed class ChatDbContext : DbContext
 
             entity.Property(r => r.Emoji)
                 .HasColumnName("emoji")
-                .HasColumnType("varchar(16)")
+                .HasColumnType("varchar(32)")
                 .IsRequired();
 
             entity.Property(r => r.CreatedAt)
@@ -969,9 +974,10 @@ public sealed class ChatDbContext : DbContext
                 .HasForeignKey(r => r.UserId)
                 .OnDelete(DeleteBehavior.Restrict);
 
-            // Reaction lookups per message.
-            entity.HasIndex(r => r.MessageId)
-                .HasDatabaseName("IX_message_reactions_message_id");
+            // Reaction lookups per message (the PK already covers
+            // (message_id, user_id) lookups).
+            entity.HasIndex(r => r.UserId)
+                .HasDatabaseName("IX_message_reactions_user_id");
 
             // Non-empty emoji.
             entity.ToTable(t => t.HasCheckConstraint(
