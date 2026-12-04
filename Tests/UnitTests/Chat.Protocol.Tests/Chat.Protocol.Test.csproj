@@ -21,7 +21,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\Chat.Protocol\Chat.Protocol.csproj" />
+    <ProjectReference Include="..\..\..\src\Chat.Protocol\Chat.Protocol.csproj" />
   </ItemGroup>
 
 </Project>

@@ -3,7 +3,7 @@
 Read in order: `docs/PROJECT_CONTEXT.md`, `docs/DECISION_OVERRIDES.md`, `docs/IMPLEMENTATION_PLAN.md`, `docs/MIGRATION_GUIDE.md`, then relevant `docs/SRS.md`, `docs/SAD.md`, `docs/SDD.md`. Use skills in `.agents/skills/` for relevant work.
 
 ## Milestone status
-- **M0 Audit: COMPLETED and APPROVED** (see `docs/M0_AUDIT_REPORT.md`). The audit-only approval gate no longer applies; subsequent tasks proceed on explicit user instruction.
+- **M0 Audit: COMPLETED and APPROVED** (see `AgentReport/M0_AUDIT_REPORT.md`). The audit-only approval gate no longer applies; subsequent tasks proceed on explicit user instruction.
 
 ## Hard rules
 - P0 before P1; P2 deferred. No E2EE, MLS, mobile/web, voice/video, microservices or VPS.

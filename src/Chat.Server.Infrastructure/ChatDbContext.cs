@@ -6,7 +6,7 @@ namespace Chat.Server.Infrastructure;
 
 /// <summary>
 /// EF Core mapping of the existing accounts table
-/// (Chat.Server/Database/schema.sql). Column names, types and the
+/// (src/Chat.Server/Database/schema.sql). Column names, types and the
 /// identity column are mapped explicitly so the model matches the
 /// production schema byte-for-byte — no destructive initialization.
 /// </summary>

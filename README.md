@@ -181,26 +181,26 @@ flowchart TB
 
 | File | Role |
 |---|---|
-| `Chat.Protocol/chatMessage.cs` | Message envelope: `Type`, `RequestId`, `Payload` (raw JSON). |
-| `Chat.Protocol/MessageFraming.cs` | Reads/writes length-prefixed frames; size validation, partial-read handling. |
-| `Chat.Server/server.cs` | Entry point: config from env vars, TLS setup, accept loop, per-connection protocol state machine. |
-| `Chat.Server/ClientSession.cs` | One connected client: set-once identity, bounded send queue, send-loop task, disposal. |
-| `Chat.Server/ChatHub.cs` | Online-user registry; join/leave, broadcast, presence list, slow-client eviction. |
-| `Chat.Server/MessageRepository.cs` | Message persistence and keyset-paginated history queries (Npgsql). |
-| `Chat.Server/Auth/AuthenticationService.cs` | Register/login orchestration: validation, hashing, uniform error codes. |
-| `Chat.Server/Auth/AccountRepository.cs` | Account CRUD: insert with unique-username handling, lookup by normalized username. |
-| `Chat.Server/Auth/PasswordHasher.cs` | PBKDF2-SHA256 hashing/verification (600k iterations, salted, constant-time compare). |
-| `Chat.Server/Auth/AuthValidation.cs` | Username (3–32 ASCII `[_-]`) and password (12–128) policy checks. |
-| `Chat.Server/Auth/AuthMessages.cs` | Auth request/result record types (`RegisterRequest`, `LoginRequest`, `AuthResult`). |
-| `Chat.Server/Auth/AuthMessageHandler.cs` | Auth message dispatch (currently unused — logic inlined in `server.cs`). |
-| `Chat.Client.Wpf/App.xaml.cs` | WPF application entry point. |
-| `Chat.Client.Wpf/AssemblyInfo.cs` | Theme/resource assembly metadata. |
-| `Chat.Client.Wpf/MainWindow.xaml.cs` | Login window: TLS connect, register/login, transfers connection to chat window. |
-| `Chat.Client.Wpf/ChatConnection.cs` | Client network core: TLS, receive loop, write lock, request/response correlation. |
-| `Chat.Client.Wpf/ChatWindow.xaml.cs` | Chat UI: live messages, history paging, online-user list, disconnect handling. |
-| `Chat.Client.Core/ChatClient.cs` | Headless client library (legacy — plain TCP `chat.join`, no TLS/auth). |
-| `Chat.Client/client.cs` | Console client (legacy — plain TCP `chat.join`, no TLS/auth). |
-| `PfxDiagnostic/Program.cs` | Utility to inspect/validate the TLS certificate (PFX). |
+| `src/Chat.Protocol/chatMessage.cs` | Message envelope: `Type`, `RequestId`, `Payload` (raw JSON). |
+| `src/Chat.Protocol/MessageFraming.cs` | Reads/writes length-prefixed frames; size validation, partial-read handling. |
+| `src/Chat.Server/server.cs` | Entry point: config from env vars, TLS setup, accept loop, per-connection protocol state machine. |
+| `src/Chat.Server/ClientSession.cs` | One connected client: set-once identity, bounded send queue, send-loop task, disposal. |
+| `src/Chat.Server/ChatHub.cs` | Online-user registry; join/leave, broadcast, presence list, slow-client eviction. |
+| `src/Chat.Server/MessageRepository.cs` | Message persistence and keyset-paginated history queries (Npgsql). |
+| `src/Chat.Server.Core/Auth/AuthenticationService.cs` | Register/login orchestration: validation, hashing, uniform error codes. |
+| `src/Chat.Server.Core/Auth/AccountRepository.cs` | Account CRUD: insert with unique-username handling, lookup by normalized username. |
+| `src/Chat.Server.Core/Auth/PasswordHasher.cs` | PBKDF2-SHA256 hashing/verification (600k iterations, salted, constant-time compare). |
+| `src/Chat.Server.Core/Auth/AuthValidation.cs` | Username (3–32 ASCII `[_-]`) and password (12–128) policy checks. |
+| `src/Chat.Server.Core/Auth/AuthMessages.cs` | Auth request/result record types (`RegisterRequest`, `LoginRequest`, `AuthResult`). |
+| `src/Chat.Server/Handlers/AuthMessageHandler.cs` | Auth message dispatch (currently unused — logic inlined in `server.cs`). |
+| `src/Chat.Client.Wpf/App.xaml.cs` | WPF application entry point. |
+| `src/Chat.Client.Wpf/AssemblyInfo.cs` | Theme/resource assembly metadata. |
+| `src/Chat.Client.Wpf/MainWindow.xaml.cs` | Login window: TLS connect, register/login, transfers connection to chat window. |
+| `src/Chat.Client.Wpf/ChatConnection.cs` | Client network core: TLS, receive loop, write lock, request/response correlation. |
+| `src/Chat.Client.Wpf/ChatWindow.xaml.cs` | Chat UI: live messages, history paging, online-user list, disconnect handling. |
+| `src/Chat.Client.Core/ChatClient.cs` | Headless client library (legacy — plain TCP `chat.join`, no TLS/auth). |
+| `src/Chat.Client/client.cs` | Console client (legacy — plain TCP `chat.join`, no TLS/auth). |
+| `src/PfxDiagnostic/Program.cs` | Utility to inspect/validate the TLS certificate (PFX). |
 
 *(Test projects excluded: `Chat.Protocol.Tests`, `Chat.Server.Tests`.)*
 
@@ -220,5 +220,5 @@ flowchart TB
 
 - `AuthMessageHandler` is dead code — auth dispatch is inlined in `server.cs`.
 - Legacy clients (`Chat.Client`, `Chat.Client.Core`) speak the old plaintext `chat.join` protocol and are rejected by the server.
-- The `messages` table DDL is missing from `Database/schema.sql` (only `accounts` is defined).
+- The `messages` table DDL is missing from `src/Chat.Server/Database/schema.sql` (only `accounts` is defined).
 - No rate limiting on registration or login attempts (online brute-force is possible in principle).

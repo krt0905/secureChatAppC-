@@ -4,12 +4,12 @@
 The coding agent has the actual repository. **Inspect it rather than trusting this snapshot**: the old text export `temp.txt` represented a prior codebase, not necessarily the latest commit. Paths and classes below are leads, not verified current state.
 
 ## Legacy snapshot
-Projects observed: `Chat.Server`, `Chat.Client` console, `Chat.Client.Core`, `Chat.Client.Wpf`, `Chat.Protocol`, `Chat.Protocol.Tests`, `Chat.Server.Tests`, `PfxDiagnostic`. Existing functionality appeared to include TCP/TLS server, register/login with PBKDF2, global chat, online presence, PostgreSQL message history and WPF UI. No confirmed build/test run in this handoff.
+Projects observed (now under `src/` and `Tests/`): `Chat.Server`, `Chat.Client` console, `Chat.Client.Core`, `Chat.Client.Wpf`, `Chat.Protocol`, `Chat.Protocol.Tests`, `Chat.Server.Tests`, `PfxDiagnostic`. Existing functionality appeared to include TCP/TLS server, register/login with PBKDF2, global chat, online presence, PostgreSQL message history and WPF UI. No confirmed build/test run in this handoff.
 
 | Legacy touchpoint | Target | Strategy / risk |
 |---|---|---|
 | `Chat.Protocol` JSON length-prefix framing | Typed, versioned shared contracts | Preserve framing; add DTOs and tests; avoid breaking old client/server simultaneously |
-| `Chat.Server/server.cs` mixed dispatch/business logic | Chat.Server hosting + Core handlers/services | Extract one handler at a time; keep old routes working until replaced |
+| `src/Chat.Server/server.cs` mixed dispatch/business logic | Chat.Server hosting + Core handlers/services | Extract one handler at a time; keep old routes working until replaced |
 | `ChatHub` global broadcast | Unified MessagingService + conversation routing | Preserve old global chat during transition; decide data migration separately |
 | `ClientSession` | Server-side in-memory SessionManager | Reuse identity/connection semantics; enforce single session and replacement |
 | `AuthenticationService`, `PasswordHasher` | Core auth + infrastructure password/account implementation | Reuse PBKDF2 format and hashes; test compatibility before changing |

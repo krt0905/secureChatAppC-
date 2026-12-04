@@ -21,8 +21,8 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\Chat.Client.Core\Chat.Client.Core.csproj" />
-    <ProjectReference Include="..\Chat.Client.Infrastructure\Chat.Client.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\..\src\Chat.Client.Core\Chat.Client.Core.csproj" />
+    <ProjectReference Include="..\..\..\src\Chat.Client.Infrastructure\Chat.Client.Infrastructure.csproj" />
   </ItemGroup>
 
 </Project>
