@@ -86,3 +86,74 @@ Each commit contains exactly one changed file.
 ## 6. Scope boundary
 - Messaging/file-transfer features: **NOT implemented** (per instructions).
 - M3: **NOT started** (per instructions).
+
+---
+
+# Corrective Pass: Spec-Deviation Fixes (final M2-T5 spec)
+
+The fuller final M2-T5 spec revealed three deviations in the first pass. All fixes are **additive** — no applied migration was modified (requirement 12).
+
+## Spec deviations found and fixed
+
+| # | Spec requirement | First pass | Corrective fix |
+|---|---|---|---|
+| 1 | `message_reactions` PK = `(message_id, user_id)`; **one reaction per user per message** | PK `(message_id, user_id, emoji)` — allowed multiple reactions per user | PK changed to `(message_id, user_id)`; `IX_message_reactions_message_id` dropped (covered by PK); `IX_message_reactions_user_id` kept |
+| 2 | `emoji` **VARCHAR(32)** | varchar(16) | Altered to varchar(32) |
+| 3 | **Reply must belong to the same conversation as the referenced message** | Simple self-FK `reply_to_id` only — no conversation scoping | Trigger `trg_messages_reply_same_conversation` (BEFORE INSERT OR UPDATE OF reply_to_id, conversation_id) rejects replies whose `conversation_id` differs from the target's, or that have no `conversation_id` at all. Plus unique partial index `UX_messages_conversation_id_Id` on `(conversation_id, Id) WHERE conversation_id IS NOT NULL` to support the trigger lookup |
+
+### Why a trigger instead of a CHECK constraint or composite FK
+- **CHECK with subquery**: PostgreSQL rejects subqueries in CHECK constraints (`0A000: cannot use subquery in check constraint` — verified during development; the failed migration rolled back transactionally, leaving the DB untouched).
+- **Composite FK** `(reply_to_id, conversation_id) → (Id, conversation_id)`: EF scaffolds it by making `conversation_id` NOT NULL with default 0, which would destroy legacy NULL semantics (the 2 legacy Global Chat rows). Rejected.
+- **Trigger function** `fn_check_reply_same_conversation()`: enforces the rule exactly, treats NULL `conversation_id` as its own bucket (legacy Global Chat rows can still be replied to within Global Chat), and is the standard PostgreSQL-compatible solution.
+
+## Corrective migration — `20261204085535_RefineMessagingSchema`
+
+Up(): DropPrimaryKey `PK_message_reactions`; DropIndex `IX_message_reactions_message_id`; AlterColumn `emoji` varchar(16)→varchar(32); AddPrimaryKey `(message_id, user_id)`; create trigger function + trigger; create unique partial index `UX_messages_conversation_id_Id`. Down() reverses all of it.
+
+## Corrective commits (one file per commit)
+
+| Commit | File |
+|---|---|
+| `d46b81f` | `src/Chat.Server.Infrastructure/ChatDbContext.cs` |
+| `c341c28` | `src/Chat.Server.Infrastructure/Migrations/20261204085535_RefineMessagingSchema.cs` |
+| `e146d89` | `src/Chat.Server.Infrastructure/Migrations/20261204085535_RefineMessagingSchema.Designer.cs` |
+| `1131f42` | `src/Chat.Server.Infrastructure/Migrations/ChatDbContextModelSnapshot.cs` |
+| `c1dbc6f` | `Tests/IntegrationTests/Chat.Server.Tests/MessagingSchemaIntegrationTests.cs` |
+| *(this commit)* | `AgentReport/M2_T5_REPORT.md` |
+
+## Database verification after corrective migration (securechat_test; securechat_dev untouched)
+
+| Check | Result |
+|---|---|
+| `PK_message_reactions` | ✅ `PRIMARY KEY (message_id, user_id)` |
+| `emoji` length | ✅ 32 |
+| Trigger | ✅ `trg_messages_reply_same_conversation` present on messages |
+| `UX_messages_conversation_id_Id` | ✅ `CREATE UNIQUE INDEX ... (conversation_id, "Id") WHERE conversation_id IS NOT NULL` |
+| Legacy rows | ✅ 2 rows unchanged: `message_type='TEXT'`, `operation_id` NULL, `conversation_id` NULL |
+| Idempotency | ✅ Re-run: "Done." (no-op) |
+| Failed CHECK-constraint attempt | ✅ Rolled back transactionally; DB untouched before trigger approach applied |
+
+## Test updates (MessagingSchemaIntegrationTests.cs)
+
+- **Renamed/fixed**: `MessageReaction_DuplicateTriple_RejectedByCompositePk` → `MessageReaction_DuplicatePerUser_RejectedByCompositePk` (duplicate `(message, user)` rejected).
+- **Inverted**: `MessageReaction_SameUserDifferentEmoji_Allowed` → `MessageReaction_SameUserDifferentEmoji_Rejected_OneReactionPerUser` (different emoji from same user now rejected).
+- **Updated for same-conversation rule**: `Message_Reply_SelfFk_Enforced` and `Message_ReplyFk_Restrict_PreventsDeletingRepliedMessage` now create replies inside a conversation.
+- **New tests (5)**: `Message_Reply_SameConversation_Succeeds`; `Message_Reply_CrossConversation_Rejected` (spec 8); `Message_Reply_WithoutConversation_Rejected`; `Message_History_Pagination_Functional` (spec 15 — 5 messages, pages of 2, newest-first, no gaps/dupes); `ExistingAccountsAndConversations_Unchanged_AfterMigration` (spec 17).
+- Cleanup extended to remove synthetic conversations (FK-safe order: messages → conversations → accounts).
+
+## Final build and test results
+
+| Check | Command | Result |
+|---|---|---|
+| Build | `dotnet build ChatApp.sln -p:EnableWindowsTargeting=true` | ✅ **0 errors** |
+| Server tests | `dotnet test Tests/IntegrationTests/Chat.Server.Tests/Chat.Server.Tests.csproj --no-build` (CHATAPP_TEST_DB set) | ✅ **139/139 passed** (was 134; +5 new, 2 renamed/inverted) |
+| Protocol tests | `dotnet test ChatApp.sln --no-build` (all projects) | ✅ 30/30 passed |
+| Client tests | `dotnet test ChatApp.sln --no-build` (all projects) | ✅ 14/14 passed |
+| **Total** | | ✅ **183/183 passed, 0 failed** |
+
+## Updated remaining risks
+
+1. **Legacy NULL-conversation rows and replies**: legacy Global Chat rows can be reply targets only within Global Chat (NULL = own bucket). Replies to them from a conversation-scoped context are rejected by design.
+2. **One reaction per user**: changing a reaction is now delete + insert at the application layer (future M3 work); the schema enforces uniqueness, not replacement semantics.
+3. **Trigger vs EF model**: the same-conversation rule lives in the database only; EF Core model cannot express it, so a future MessagingService must rely on the DB error (mapped to `DbUpdateException`) for feedback.
+4. All first-pass risks 1–4, 7–8 remain applicable; risk 6 (emoji length) is resolved by the varchar(32) widening.
