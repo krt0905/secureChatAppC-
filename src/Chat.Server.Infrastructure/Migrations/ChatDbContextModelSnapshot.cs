@@ -68,6 +68,58 @@ namespace Chat.Server.Infrastructure.Migrations
                     b.ToTable("accounts", "public");
                 });
 
+            modelBuilder.Entity("Chat.Server.Infrastructure.AttachmentEntity", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<string>("ContentType")
+                        .IsRequired()
+                        .HasColumnType("varchar(100)")
+                        .HasColumnName("content_type");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("created_at")
+                        .HasDefaultValueSql("NOW()");
+
+                    b.Property<long>("MessageId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("message_id");
+
+                    b.Property<string>("OriginalName")
+                        .IsRequired()
+                        .HasColumnType("varchar(255)")
+                        .HasColumnName("original_name");
+
+                    b.Property<long>("SizeBytes")
+                        .HasColumnType("bigint")
+                        .HasColumnName("size_bytes");
+
+                    b.Property<string>("StorageName")
+                        .IsRequired()
+                        .HasColumnType("varchar(255)")
+                        .HasColumnName("storage_name");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("MessageId")
+                        .HasDatabaseName("IX_attachments_message_id");
+
+                    b.HasIndex("StorageName")
+                        .IsUnique()
+                        .HasDatabaseName("UX_attachments_storage_name");
+
+                    b.ToTable("attachments", "public", t =>
+                        {
+                            t.HasCheckConstraint("CK_attachments_size_positive", "size_bytes > 0");
+                        });
+                });
+
             modelBuilder.Entity("Chat.Server.Infrastructure.BlockedUserEntity", b =>
                 {
                     b.Property<long>("BlockerId")
@@ -366,6 +418,29 @@ namespace Chat.Server.Infrastructure.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Chat.Server.Infrastructure.MessageDeletionEntity", b =>
+                {
+                    b.Property<long>("MessageId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("message_id");
+
+                    b.Property<long>("UserId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("user_id");
+
+                    b.Property<DateTimeOffset>("DeletedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("deleted_at")
+                        .HasDefaultValueSql("NOW()");
+
+                    b.HasKey("MessageId", "UserId");
+
+                    b.HasIndex("UserId");
+
+                    b.ToTable("message_deletions", "public");
+                });
+
             modelBuilder.Entity("Chat.Server.Infrastructure.MessageEntity", b =>
                 {
                     b.Property<long>("Id")
@@ -389,19 +464,92 @@ namespace Chat.Server.Infrastructure.Migrations
                         .HasColumnName("created_at")
                         .HasDefaultValueSql("NOW()");
 
+                    b.Property<DateTimeOffset?>("DeletedAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("deleted_at");
+
+                    b.Property<string>("MessageType")
+                        .IsRequired()
+                        .HasColumnType("varchar(20)")
+                        .HasColumnName("message_type");
+
+                    b.Property<Guid?>("OperationId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("operation_id");
+
+                    b.Property<long?>("ReplyToId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("reply_to_id");
+
                     b.Property<long>("SenderAccountId")
                         .HasColumnType("bigint")
                         .HasColumnName("sender_account_id");
 
+                    b.Property<DateTimeOffset?>("UpdatedAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("updated_at");
+
                     b.HasKey("Id");
 
-                    b.HasIndex("SenderAccountId");
+                    b.HasIndex("ReplyToId")
+                        .HasDatabaseName("IX_messages_reply_to_id");
 
                     b.HasIndex("ConversationId", "Id");
 
                     b.HasIndex("Id", "SenderAccountId");
 
-                    b.ToTable("messages", "public");
+                    b.HasIndex("SenderAccountId", "OperationId")
+                        .IsUnique()
+                        .HasDatabaseName("UX_messages_sender_operation");
+
+                    b.ToTable("messages", "public", t =>
+                        {
+                            t.HasCheckConstraint("CK_messages_message_type", "message_type IN ('TEXT', 'ATTACHMENT')");
+                        });
+                });
+
+            modelBuilder.Entity("Chat.Server.Infrastructure.MessageReactionEntity", b =>
+                {
+                    b.Property<long>("MessageId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("message_id");
+
+                    b.Property<long>("UserId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("user_id");
+
+                    b.Property<string>("Emoji")
+                        .HasColumnType("varchar(16)")
+                        .HasColumnName("emoji");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("created_at")
+                        .HasDefaultValueSql("NOW()");
+
+                    b.HasKey("MessageId", "UserId", "Emoji");
+
+                    b.HasIndex("MessageId")
+                        .HasDatabaseName("IX_message_reactions_message_id");
+
+                    b.HasIndex("UserId");
+
+                    b.ToTable("message_reactions", "public", t =>
+                        {
+                            t.HasCheckConstraint("CK_message_reactions_emoji_not_empty", "emoji <> ''");
+                        });
+                });
+
+            modelBuilder.Entity("Chat.Server.Infrastructure.AttachmentEntity", b =>
+                {
+                    b.HasOne("Chat.Server.Infrastructure.MessageEntity", "Message")
+                        .WithMany("Attachments")
+                        .HasForeignKey("MessageId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Message");
                 });
 
             modelBuilder.Entity("Chat.Server.Infrastructure.BlockedUserEntity", b =>
@@ -524,11 +672,35 @@ namespace Chat.Server.Infrastructure.Migrations
                     b.Navigation("TargetUser");
                 });
 
+            modelBuilder.Entity("Chat.Server.Infrastructure.MessageDeletionEntity", b =>
+                {
+                    b.HasOne("Chat.Server.Infrastructure.MessageEntity", "Message")
+                        .WithMany()
+                        .HasForeignKey("MessageId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Chat.Server.Infrastructure.AccountEntity", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Message");
+
+                    b.Navigation("User");
+                });
+
             modelBuilder.Entity("Chat.Server.Infrastructure.MessageEntity", b =>
                 {
                     b.HasOne("Chat.Server.Infrastructure.ConversationEntity", "Conversation")
                         .WithMany()
                         .HasForeignKey("ConversationId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Chat.Server.Infrastructure.MessageEntity", "ReplyTo")
+                        .WithMany()
+                        .HasForeignKey("ReplyToId")
                         .OnDelete(DeleteBehavior.Restrict);
 
                     b.HasOne("Chat.Server.Infrastructure.AccountEntity", "Sender")
@@ -539,12 +711,38 @@ namespace Chat.Server.Infrastructure.Migrations
 
                     b.Navigation("Conversation");
 
+                    b.Navigation("ReplyTo");
+
                     b.Navigation("Sender");
+                });
+
+            modelBuilder.Entity("Chat.Server.Infrastructure.MessageReactionEntity", b =>
+                {
+                    b.HasOne("Chat.Server.Infrastructure.MessageEntity", "Message")
+                        .WithMany()
+                        .HasForeignKey("MessageId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Chat.Server.Infrastructure.AccountEntity", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Message");
+
+                    b.Navigation("User");
                 });
 
             modelBuilder.Entity("Chat.Server.Infrastructure.ConversationEntity", b =>
                 {
                     b.Navigation("Members");
+                });
+
+            modelBuilder.Entity("Chat.Server.Infrastructure.MessageEntity", b =>
+                {
+                    b.Navigation("Attachments");
                 });
 #pragma warning restore 612, 618
         }
