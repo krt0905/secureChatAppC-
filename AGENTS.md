@@ -35,6 +35,14 @@ Read in order: `docs/PROJECT_CONTEXT.md`, `docs/DECISION_OVERRIDES.md`, `docs/IM
 - Do not include unrelated existing changes; leave them unstaged and mention them in the report if relevant.
 - If a task is incomplete or blocked, do not commit half-verified changes; report the blocker instead.
 
+## Milestone Freeze & Branching Rules
+- Frozen milestones get a dedicated branch named `milestoneX` (e.g. `milestone0`, `milestone1`, `milestone2`) pointing to the exact approved final commit of that milestone.
+- Milestone branches are immutable snapshots: never develop on, merge into, force-push, rebase, reset, or delete a milestone branch without explicit user approval.
+- Continue development on the active development branch (currently `userGUIdev`), never on a milestone branch.
+- Before freezing a milestone, verify: all milestone tasks approved, build and tests pass, all reports committed, working tree clean, and record the final commit hash.
+- Record every frozen milestone in `docs/MILESTONE_HISTORY.md` with: Milestone, Status, Branch, Commit hash, Freeze date, Build/test results.
+- Do not automatically push milestone branches to remote.
+
 ## Testing rules (permanent)
 - Unit tests must not require a running PostgreSQL database; use fake/mock dependencies or in-memory implementations.
 - Do not modify production configuration, connection strings, or schemas to satisfy tests.
