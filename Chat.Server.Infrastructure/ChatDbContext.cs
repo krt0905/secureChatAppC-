@@ -444,24 +444,27 @@ public sealed class ChatDbContext : DbContext
             entity.ToTable(t => t.HasCheckConstraint(
                 "CK_friend_requests_no_self", "sender_id <> receiver_id"));
 
-            // Only one PENDING request per unordered user pair. The
-            // application writes the pair canonically (min, max) into
-            // (sender_id, receiver_id) for the pending-row lookup; the
-            // partial unique index then blocks a second pending row in
-            // either direction.
-            entity.HasIndex(fr => new { fr.SenderId, fr.ReceiverId })
-                .HasFilter("status = 'PENDING'")
-                .IsUnique()
-                .HasDatabaseName("UX_friend_requests_pending_pair");
-
-            // Reverse-direction pending lookup (a→b pending blocks b→a
-            // pending via the canonical-write rule above).
-            entity.HasIndex(fr => fr.ReceiverId)
-                .HasDatabaseName("IX_friend_requests_receiver_id");
+            // Only one PENDING request per unordered user pair is enforced
+            // directly by the database via a partial unique EXPRESSION
+            // index on (LEAST(sender_id, receiver_id), GREATEST(
+            // sender_id, receiver_id)) WHERE status = 'PENDING', created
+            // as raw SQL in migration FixPendingFriendRequestUniqueness.
+            // Both request directions map to the same index tuple, so a
+            // reverse pending request collides without any canonical-write
+            // rule. The index is intentionally NOT declared here because
+            // the EF model cannot express expression indexes; declaring
+            // the column-based equivalent would make every future
+            // migration try to recreate it.
+            // sender_id/receiver_id keep their directional semantics:
+            // who sent and who receives; only the uniqueness is
+            // unordered.
 
             // Inbox/sent-list queries.
             entity.HasIndex(fr => fr.SenderId)
                 .HasDatabaseName("IX_friend_requests_sender_id");
+
+            entity.HasIndex(fr => fr.ReceiverId)
+                .HasDatabaseName("IX_friend_requests_receiver_id");
         });
 
         modelBuilder.Entity<FriendshipEntity>(entity =>
