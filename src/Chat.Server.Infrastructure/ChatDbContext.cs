@@ -27,6 +27,12 @@ public sealed class AccountEntity
 /// InitialCreate; existing accounts data is untouched).
 /// M2-T2: conversation_id is nullable — legacy rows (Global Chat)
 /// keep NULL until an approved backfill policy exists.
+/// M2-T5: operation_id is the client-side idempotency token (unique
+/// per sender); legacy rows keep NULL (Postgres unique indexes allow
+/// multiple NULLs, so no synthetic IDs were assigned). message_type
+/// is TEXT or ATTACHMENT (legacy rows backfilled to TEXT).
+/// reply_to_id self-references messages(id). updated_at/deleted_at
+/// support edits and soft delete.
 /// </summary>
 public sealed class MessageEntity
 {
@@ -38,8 +44,87 @@ public sealed class MessageEntity
     /// <summary>Null for legacy Global Chat messages.</summary>
     public long? ConversationId { get; set; }
 
+    /// <summary>Client idempotency token; null for legacy rows.</summary>
+    public Guid? OperationId { get; set; }
+
+    /// <summary>TEXT or ATTACHMENT.</summary>
+    public string MessageType { get; set; } = "TEXT";
+
+    /// <summary>Message this one replies to; null for top-level messages.</summary>
+    public long? ReplyToId { get; set; }
+
+    /// <summary>Set when the message content is edited.</summary>
+    public DateTimeOffset? UpdatedAt { get; set; }
+
+    /// <summary>Soft-delete marker; null while the message is live.</summary>
+    public DateTimeOffset? DeletedAt { get; set; }
+
     public AccountEntity? Sender { get; set; }
     public ConversationEntity? Conversation { get; set; }
+    public MessageEntity? ReplyTo { get; set; }
+    public List<AttachmentEntity> Attachments { get; set; } = [];
+}
+
+/// <summary>
+/// File attached to a message (M2-T5). One message of type ATTACHMENT
+/// carries one or more attachment rows. storage_name is the server-side
+/// object key and is globally unique; original_name is what the sender
+/// called the file. size_bytes must be positive.
+/// </summary>
+public sealed class AttachmentEntity
+{
+    public long Id { get; set; }
+    public long MessageId { get; set; }
+
+    /// <summary>File name as provided by the sender.</summary>
+    public string OriginalName { get; set; } = "";
+
+    /// <summary>Server-side storage key; globally unique.</summary>
+    public string StorageName { get; set; } = "";
+
+    /// <summary>MIME type, e.g. image/png.</summary>
+    public string ContentType { get; set; } = "";
+
+    /// <summary>File size in bytes; must be positive.</summary>
+    public long SizeBytes { get; set; }
+
+    public DateTimeOffset CreatedAt { get; set; }
+
+    public MessageEntity Message { get; set; } = null!;
+}
+
+/// <summary>
+/// Per-user message deletion (M2-T5). One row per (message, user)
+/// who hid/deleted the message from their own view; the message row
+/// itself stays for other participants. Composite PK.
+/// </summary>
+public sealed class MessageDeletionEntity
+{
+    public long MessageId { get; set; }
+    public long UserId { get; set; }
+    public DateTimeOffset DeletedAt { get; set; }
+
+    public MessageEntity Message { get; set; } = null!;
+    public AccountEntity User { get; set; } = null!;
+}
+
+/// <summary>
+/// Emoji reaction (M2-T5). One row per (message, user, emoji); a user
+/// may add several different emoji to the same message but each
+/// (message, user, emoji) triple only once. Composite PK.
+/// </summary>
+public sealed class MessageReactionEntity
+{
+    public long MessageId { get; set; }
+    public long UserId { get; set; }
+
+    /// <summary>Single emoji glyph; must not be empty.</summary>
+    public string Emoji { get; set; } = "";
+
+    public DateTimeOffset CreatedAt { get; set; }
+
+    public MessageEntity Message { get; set; } = null!;
+    public AccountEntity User { get; set; } = null!;
 }
 
 /// <summary>
@@ -197,6 +282,9 @@ public sealed class ChatDbContext : DbContext
 
     public DbSet<AccountEntity> Accounts => Set<AccountEntity>();
     public DbSet<MessageEntity> Messages => Set<MessageEntity>();
+    public DbSet<AttachmentEntity> Attachments => Set<AttachmentEntity>();
+    public DbSet<MessageDeletionEntity> MessageDeletions => Set<MessageDeletionEntity>();
+    public DbSet<MessageReactionEntity> MessageReactions => Set<MessageReactionEntity>();
     public DbSet<ConversationEntity> Conversations => Set<ConversationEntity>();
     public DbSet<ConversationMemberEntity> ConversationMembers => Set<ConversationMemberEntity>();
     public DbSet<FriendRequestEntity> FriendRequests => Set<FriendRequestEntity>();
@@ -297,6 +385,49 @@ public sealed class ChatDbContext : DbContext
 
             // Keyset history per conversation (SDD): (conversation_id, id DESC).
             entity.HasIndex(m => new { m.ConversationId, m.Id });
+
+            // ---- M2-T5 ----
+
+            // Client idempotency token: one operation per sender. Legacy
+            // rows keep NULL; Postgres unique indexes treat NULLs as
+            // distinct, so multiple legacy rows coexist without
+            // assigning them synthetic operation IDs.
+            entity.Property(m => m.OperationId)
+                .HasColumnName("operation_id")
+                .HasColumnType("uuid");
+
+            entity.HasIndex(m => new { m.SenderAccountId, m.OperationId })
+                .IsUnique()
+                .HasDatabaseName("UX_messages_sender_operation");
+
+            entity.Property(m => m.MessageType)
+                .HasColumnName("message_type")
+                .HasColumnType("varchar(20)")
+                .IsRequired();
+
+            entity.ToTable(t => t.HasCheckConstraint(
+                "CK_messages_message_type", "message_type IN ('TEXT', 'ATTACHMENT')"));
+
+            entity.Property(m => m.ReplyToId)
+                .HasColumnName("reply_to_id")
+                .HasColumnType("bigint");
+
+            // Reply must reference an existing message (self FK).
+            entity.HasOne(m => m.ReplyTo)
+                .WithMany()
+                .HasForeignKey(m => m.ReplyToId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            entity.HasIndex(m => m.ReplyToId)
+                .HasDatabaseName("IX_messages_reply_to_id");
+
+            entity.Property(m => m.UpdatedAt)
+                .HasColumnName("updated_at")
+                .HasColumnType("timestamptz");
+
+            entity.Property(m => m.DeletedAt)
+                .HasColumnName("deleted_at")
+                .HasColumnType("timestamptz");
         });
 
         modelBuilder.Entity<ConversationEntity>(entity =>
@@ -706,6 +837,145 @@ public sealed class ChatDbContext : DbContext
             // above only covers active rows).
             entity.HasIndex(g => g.ConversationId)
                 .HasDatabaseName("IX_group_join_requests_conversation_id");
+        });
+
+        modelBuilder.Entity<AttachmentEntity>(entity =>
+        {
+            entity.ToTable("attachments", "public");
+            entity.HasKey(a => a.Id);
+
+            entity.Property(a => a.Id)
+                .UseIdentityByDefaultColumn()
+                .ValueGeneratedOnAdd();
+
+            entity.Property(a => a.MessageId)
+                .HasColumnName("message_id")
+                .HasColumnType("bigint")
+                .IsRequired();
+
+            entity.Property(a => a.OriginalName)
+                .HasColumnName("original_name")
+                .HasColumnType("varchar(255)")
+                .IsRequired();
+
+            entity.Property(a => a.StorageName)
+                .HasColumnName("storage_name")
+                .HasColumnType("varchar(255)")
+                .IsRequired();
+
+            entity.Property(a => a.ContentType)
+                .HasColumnName("content_type")
+                .HasColumnType("varchar(100)")
+                .IsRequired();
+
+            entity.Property(a => a.SizeBytes)
+                .HasColumnName("size_bytes")
+                .HasColumnType("bigint")
+                .IsRequired();
+
+            entity.Property(a => a.CreatedAt)
+                .HasColumnName("created_at")
+                .HasColumnType("timestamptz")
+                .IsRequired()
+                .HasDefaultValueSql("NOW()");
+
+            // Attachments die with their message.
+            entity.HasOne(a => a.Message)
+                .WithMany(m => m.Attachments)
+                .HasForeignKey(a => a.MessageId)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            // Server-side storage key is globally unique.
+            entity.HasIndex(a => a.StorageName)
+                .IsUnique()
+                .HasDatabaseName("UX_attachments_storage_name");
+
+            // Listing attachments per message.
+            entity.HasIndex(a => a.MessageId)
+                .HasDatabaseName("IX_attachments_message_id");
+
+            // File size must be positive.
+            entity.ToTable(t => t.HasCheckConstraint(
+                "CK_attachments_size_positive", "size_bytes > 0"));
+        });
+
+        modelBuilder.Entity<MessageDeletionEntity>(entity =>
+        {
+            entity.ToTable("message_deletions", "public");
+            entity.HasKey(d => new { d.MessageId, d.UserId });
+
+            entity.Property(d => d.MessageId)
+                .HasColumnName("message_id")
+                .HasColumnType("bigint")
+                .IsRequired();
+
+            entity.Property(d => d.UserId)
+                .HasColumnName("user_id")
+                .HasColumnType("bigint")
+                .IsRequired();
+
+            entity.Property(d => d.DeletedAt)
+                .HasColumnName("deleted_at")
+                .HasColumnType("timestamptz")
+                .IsRequired()
+                .HasDefaultValueSql("NOW()");
+
+            // Deletion markers die with their message.
+            entity.HasOne(d => d.Message)
+                .WithMany()
+                .HasForeignKey(d => d.MessageId)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            entity.HasOne(d => d.User)
+                .WithMany()
+                .HasForeignKey(d => d.UserId)
+                .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<MessageReactionEntity>(entity =>
+        {
+            entity.ToTable("message_reactions", "public");
+            entity.HasKey(r => new { r.MessageId, r.UserId, r.Emoji });
+
+            entity.Property(r => r.MessageId)
+                .HasColumnName("message_id")
+                .HasColumnType("bigint")
+                .IsRequired();
+
+            entity.Property(r => r.UserId)
+                .HasColumnName("user_id")
+                .HasColumnType("bigint")
+                .IsRequired();
+
+            entity.Property(r => r.Emoji)
+                .HasColumnName("emoji")
+                .HasColumnType("varchar(16)")
+                .IsRequired();
+
+            entity.Property(r => r.CreatedAt)
+                .HasColumnName("created_at")
+                .HasColumnType("timestamptz")
+                .IsRequired()
+                .HasDefaultValueSql("NOW()");
+
+            // Reactions die with their message.
+            entity.HasOne(r => r.Message)
+                .WithMany()
+                .HasForeignKey(r => r.MessageId)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            entity.HasOne(r => r.User)
+                .WithMany()
+                .HasForeignKey(r => r.UserId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            // Reaction lookups per message.
+            entity.HasIndex(r => r.MessageId)
+                .HasDatabaseName("IX_message_reactions_message_id");
+
+            // Non-empty emoji.
+            entity.ToTable(t => t.HasCheckConstraint(
+                "CK_message_reactions_emoji_not_empty", "emoji <> ''"));
         });
     }
 }
