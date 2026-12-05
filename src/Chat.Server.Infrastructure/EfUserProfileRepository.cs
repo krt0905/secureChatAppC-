@@ -1,0 +1,113 @@
+using Chat.Server.Core.Auth;
+using Chat.Server.Core.Profiles;
+using Microsoft.EntityFrameworkCore;
+
+namespace Chat.Server.Infrastructure;
+
+/// <summary>
+/// EF Core implementation of <see cref="IUserProfileRepository"/> (M3-T3).
+/// Reads/writes user_profiles joined with accounts for the immutable
+/// username. Follows the same per-operation DbContext pattern as
+/// <see cref="EfAccountRepository"/>.
+/// </summary>
+public sealed class EfUserProfileRepository : IUserProfileRepository
+{
+    private readonly IDbContextFactory<ChatDbContext> _contextFactory;
+
+    public EfUserProfileRepository(
+        IDbContextFactory<ChatDbContext> contextFactory)
+    {
+        _contextFactory = contextFactory;
+    }
+
+    public async Task<UserProfileRecord?> GetByUserIdAsync(
+        long userId,
+        CancellationToken cancellationToken = default)
+    {
+        await using var context =
+            await _contextFactory.CreateDbContextAsync(cancellationToken);
+
+        var row = await context.UserProfiles
+            .AsNoTracking()
+            .Where(p => p.UserId == userId)
+            .Select(p => new
+            {
+                p.UserId,
+                p.User.Username,
+                p.DisplayName,
+                p.AvatarPath,
+                p.Bio
+            })
+            .SingleOrDefaultAsync(cancellationToken);
+
+        return row is null
+            ? null
+            : new UserProfileRecord(
+                row.UserId,
+                row.Username,
+                row.DisplayName,
+                row.AvatarPath,
+                row.Bio);
+    }
+
+    public async Task<UserProfileRecord?> GetByUsernameAsync(
+        string username,
+        CancellationToken cancellationToken = default)
+    {
+        string normalized = AccountNormalizer.NormalizeUsername(username);
+
+        await using var context =
+            await _contextFactory.CreateDbContextAsync(cancellationToken);
+
+        var row = await context.UserProfiles
+            .AsNoTracking()
+            .Where(p => p.User.NormalizedUsername == normalized)
+            .Select(p => new
+            {
+                p.UserId,
+                p.User.Username,
+                p.DisplayName,
+                p.AvatarPath,
+                p.Bio
+            })
+            .SingleOrDefaultAsync(cancellationToken);
+
+        return row is null
+            ? null
+            : new UserProfileRecord(
+                row.UserId,
+                row.Username,
+                row.DisplayName,
+                row.AvatarPath,
+                row.Bio);
+    }
+
+    public async Task<bool> UpdateDisplayNameAsync(
+        long userId,
+        string displayName,
+        CancellationToken cancellationToken = default)
+    {
+        await using var context =
+            await _contextFactory.CreateDbContextAsync(cancellationToken);
+
+        var profile = await context.UserProfiles
+            .SingleOrDefaultAsync(p => p.UserId == userId, cancellationToken);
+
+        if (profile is null)
+            return false;
+
+        profile.DisplayName = displayName;
+        profile.UpdatedAt = DateTimeOffset.UtcNow;
+
+        try
+        {
+            await context.SaveChangesAsync(cancellationToken);
+            return true;
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            // Profile row deleted concurrently.
+            return false;
+        }
+    }
+}
