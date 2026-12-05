@@ -540,6 +540,73 @@ namespace Chat.Server.Infrastructure.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Chat.Server.Infrastructure.UserProfileEntity", b =>
+                {
+                    b.Property<long>("UserId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("user_id");
+
+                    b.Property<string>("AvatarPath")
+                        .HasColumnType("text")
+                        .HasColumnName("avatar_path");
+
+                    b.Property<string>("Bio")
+                        .HasColumnType("text")
+                        .HasColumnName("bio");
+
+                    b.Property<string>("DisplayName")
+                        .IsRequired()
+                        .HasColumnType("varchar(100)")
+                        .HasColumnName("display_name");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("updated_at")
+                        .HasDefaultValueSql("NOW()");
+
+                    b.HasKey("UserId");
+
+                    b.ToTable("user_profiles", "public");
+                });
+
+            modelBuilder.Entity("Chat.Server.Infrastructure.UserSettingsEntity", b =>
+                {
+                    b.Property<long>("UserId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("user_id");
+
+                    b.Property<string>("FriendRequestVisibility")
+                        .IsRequired()
+                        .HasColumnType("varchar(16)")
+                        .HasColumnName("friend_request_visibility");
+
+                    b.Property<bool>("NotificationsEnabled")
+                        .HasColumnType("boolean")
+                        .HasColumnName("notifications_enabled");
+
+                    b.Property<bool>("ShowOnlineStatus")
+                        .HasColumnType("boolean")
+                        .HasColumnName("show_online_status");
+
+                    b.Property<bool>("ShowReadReceipts")
+                        .HasColumnType("boolean")
+                        .HasColumnName("show_read_receipts");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("updated_at")
+                        .HasDefaultValueSql("NOW()");
+
+                    b.HasKey("UserId");
+
+                    b.ToTable("user_settings", "public", t =>
+                        {
+                            t.HasCheckConstraint("CK_user_settings_friend_request_visibility", "friend_request_visibility IN ('EVERYONE', 'FRIENDS', 'NOBODY')");
+                        });
+                });
+
             modelBuilder.Entity("Chat.Server.Infrastructure.AttachmentEntity", b =>
                 {
                     b.HasOne("Chat.Server.Infrastructure.MessageEntity", "Message")
@@ -730,6 +797,28 @@ namespace Chat.Server.Infrastructure.Migrations
                         .IsRequired();
 
                     b.Navigation("Message");
+
+                    b.Navigation("User");
+                });
+
+            modelBuilder.Entity("Chat.Server.Infrastructure.UserProfileEntity", b =>
+                {
+                    b.HasOne("Chat.Server.Infrastructure.AccountEntity", "User")
+                        .WithOne()
+                        .HasForeignKey("Chat.Server.Infrastructure.UserProfileEntity", "UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("User");
+                });
+
+            modelBuilder.Entity("Chat.Server.Infrastructure.UserSettingsEntity", b =>
+                {
+                    b.HasOne("Chat.Server.Infrastructure.AccountEntity", "User")
+                        .WithOne()
+                        .HasForeignKey("Chat.Server.Infrastructure.UserSettingsEntity", "UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
 
                     b.Navigation("User");
                 });
