@@ -41,10 +41,12 @@ public static class ServerServiceConfig
         // Protocol handlers (each maps one message type)
         services.AddSingleton<AuthMessageHandler>();
         services.AddSingleton<RegisterMessageHandler>();
+        services.AddSingleton<LogoutMessageHandler>();
         services.AddSingleton<ChatMessageHandler>();
         services.AddSingleton<HistoryMessageHandler>();
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<AuthMessageHandler>());
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<RegisterMessageHandler>());
+        services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<LogoutMessageHandler>());
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<ChatMessageHandler>());
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<HistoryMessageHandler>());
 
