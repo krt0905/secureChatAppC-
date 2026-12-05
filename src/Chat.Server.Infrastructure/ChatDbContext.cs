@@ -94,6 +94,58 @@ public sealed class AttachmentEntity
 }
 
 /// <summary>
+/// Per-user profile (M3-T3, SDD §2 user_profiles). 1:1 with accounts;
+/// user_id is both PK and FK. display_name is editable by the owner
+/// only; username stays in accounts and is immutable. avatar_path is
+/// reserved for a future avatar upload feature (P0 USER-03) — no file
+/// upload exists yet, so it stays NULL. bio is stored but editing it
+/// is a P1 feature (USER-04); the column exists so the schema does not
+/// need another migration later.
+/// </summary>
+public sealed class UserProfileEntity
+{
+    public long UserId { get; set; }
+
+    public string DisplayName { get; set; } = "";
+
+    /// <summary>Reserved for avatar upload (not implemented yet).</summary>
+    public string? AvatarPath { get; set; }
+
+    /// <summary>Stored for the future P1 bio-editing feature (USER-04).</summary>
+    public string? Bio { get; set; }
+
+    public DateTimeOffset UpdatedAt { get; set; }
+
+    public AccountEntity User { get; set; } = null!;
+}
+
+/// <summary>
+/// Server-side privacy and account settings (M3-T3, SDD §2
+/// user_settings). 1:1 with accounts; user_id is both PK and FK.
+/// Hybrid settings architecture (DECISION_OVERRIDES): only privacy /
+/// account policy lives here — theme, window geometry and notification
+/// sound are client-local preferences and must NOT be added to this
+/// table.
+/// </summary>
+public sealed class UserSettingsEntity
+{
+    public long UserId { get; set; }
+
+    public bool NotificationsEnabled { get; set; } = true;
+
+    public bool ShowOnlineStatus { get; set; } = true;
+
+    public bool ShowReadReceipts { get; set; } = true;
+
+    /// <summary>EVERYONE, FRIENDS or NOBODY (SDD §2).</summary>
+    public string FriendRequestVisibility { get; set; } = "EVERYONE";
+
+    public DateTimeOffset UpdatedAt { get; set; }
+
+    public AccountEntity User { get; set; } = null!;
+}
+
+/// <summary>
 /// Per-user message deletion (M2-T5). One row per (message, user)
 /// who hid/deleted the message from their own view; the message row
 /// itself stays for other participants. Composite PK.
@@ -291,6 +343,8 @@ public sealed class ChatDbContext : DbContext
     public DbSet<FriendshipEntity> Friendships => Set<FriendshipEntity>();
     public DbSet<BlockedUserEntity> BlockedUsers => Set<BlockedUserEntity>();
     public DbSet<GroupJoinRequestEntity> GroupJoinRequests => Set<GroupJoinRequestEntity>();
+    public DbSet<UserProfileEntity> UserProfiles => Set<UserProfileEntity>();
+    public DbSet<UserSettingsEntity> UserSettings => Set<UserSettingsEntity>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -982,6 +1036,89 @@ public sealed class ChatDbContext : DbContext
             // Non-empty emoji.
             entity.ToTable(t => t.HasCheckConstraint(
                 "CK_message_reactions_emoji_not_empty", "emoji <> ''"));
+        });
+
+        modelBuilder.Entity<UserProfileEntity>(entity =>
+        {
+            entity.ToTable("user_profiles", "public");
+            entity.HasKey(p => p.UserId);
+
+            // PK is also the FK: strict 1:1 with accounts.
+            entity.Property(p => p.UserId)
+                .HasColumnName("user_id")
+                .HasColumnType("bigint")
+                .IsRequired();
+
+            entity.Property(p => p.DisplayName)
+                .HasColumnName("display_name")
+                .HasColumnType("varchar(100)")
+                .IsRequired();
+
+            entity.Property(p => p.AvatarPath)
+                .HasColumnName("avatar_path")
+                .HasColumnType("text");
+
+            entity.Property(p => p.Bio)
+                .HasColumnName("bio")
+                .HasColumnType("text");
+
+            entity.Property(p => p.UpdatedAt)
+                .HasColumnName("updated_at")
+                .HasColumnType("timestamptz")
+                .IsRequired()
+                .HasDefaultValueSql("NOW()");
+
+            entity.HasOne(p => p.User)
+                .WithOne()
+                .HasForeignKey<UserProfileEntity>(p => p.UserId)
+                .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<UserSettingsEntity>(entity =>
+        {
+            entity.ToTable("user_settings", "public");
+            entity.HasKey(s => s.UserId);
+
+            // PK is also the FK: strict 1:1 with accounts.
+            entity.Property(s => s.UserId)
+                .HasColumnName("user_id")
+                .HasColumnType("bigint")
+                .IsRequired();
+
+            entity.Property(s => s.NotificationsEnabled)
+                .HasColumnName("notifications_enabled")
+                .HasColumnType("boolean")
+                .IsRequired();
+
+            entity.Property(s => s.ShowOnlineStatus)
+                .HasColumnName("show_online_status")
+                .HasColumnType("boolean")
+                .IsRequired();
+
+            entity.Property(s => s.ShowReadReceipts)
+                .HasColumnName("show_read_receipts")
+                .HasColumnType("boolean")
+                .IsRequired();
+
+            entity.Property(s => s.FriendRequestVisibility)
+                .HasColumnName("friend_request_visibility")
+                .HasColumnType("varchar(16)")
+                .IsRequired();
+
+            entity.Property(s => s.UpdatedAt)
+                .HasColumnName("updated_at")
+                .HasColumnType("timestamptz")
+                .IsRequired()
+                .HasDefaultValueSql("NOW()");
+
+            entity.HasOne(s => s.User)
+                .WithOne()
+                .HasForeignKey<UserSettingsEntity>(s => s.UserId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            entity.ToTable(t => t.HasCheckConstraint(
+                "CK_user_settings_friend_request_visibility",
+                "friend_request_visibility IN ('EVERYONE', 'FRIENDS', 'NOBODY')"));
         });
     }
 }
