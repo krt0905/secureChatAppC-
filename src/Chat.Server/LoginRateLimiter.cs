@@ -5,14 +5,13 @@ namespace Chat.Server;
 /// <summary>
 /// Server-side login rate limiting (M3-T2, Part B).
 ///
-/// Policy:
+/// Policy (M3-T2.1, simplified):
 /// - At most <see cref="MaxFailedAttempts"/> failed logins per username
 ///   inside a rolling <see cref="FailureWindow"/> (15 minutes).
 /// - Reaching the threshold temporarily rejects new login attempts for
-///   <see cref="LockoutDuration"/> (15 minutes).
-/// - The third lockout escalates to <see cref="ExtendedLockoutDuration"/>
-///   (24 hours). All lockouts are temporary: there is no permanent
-///   account lockout.
+///   a fixed <see cref="LockoutDuration"/> (15 minutes).
+/// - No escalation: every lockout has the same fixed duration, and
+///   there is no permanent account lockout.
 /// - A successful login clears the failed-attempt counter.
 ///
 /// Design notes:
@@ -35,18 +34,11 @@ public sealed class LoginRateLimiter
     /// <summary>Rolling window for counting failed attempts.</summary>
     public static readonly TimeSpan FailureWindow = TimeSpan.FromMinutes(15);
 
-    /// <summary>Lockout ordinal that escalates to a day lock.</summary>
-    public const int LockoutsBeforeDayLock = 3;
-
-    /// <summary>Duration of lockouts one and two.</summary>
+    /// <summary>Fixed duration of every lockout.</summary>
     public static readonly TimeSpan LockoutDuration = TimeSpan.FromMinutes(15);
-
-    /// <summary>Duration of the third and subsequent lockouts.</summary>
-    public static readonly TimeSpan ExtendedLockoutDuration = TimeSpan.FromHours(24);
 
     private sealed record Entry(
         IReadOnlyList<DateTimeOffset> Failures,
-        int LockoutCount,
         DateTimeOffset? LockedUntil);
 
     private readonly ConcurrentDictionary<string, Entry> _entries =
@@ -85,9 +77,9 @@ public sealed class LoginRateLimiter
 
     /// <summary>
     /// Records a failed login attempt. When the rolling-window threshold
-    /// is reached, the username is locked (15 min; 24 h from the third
-    /// lockout on). Failures recorded while already locked are ignored
-    /// so an attacker cannot extend an active lock.
+    /// is reached, the username is locked for a fixed 15 minutes.
+    /// Failures recorded while already locked are ignored so an attacker
+    /// cannot extend an active lock.
     /// </summary>
     public void RecordFailure(string username)
     {
@@ -99,7 +91,7 @@ public sealed class LoginRateLimiter
 
         _entries.AddOrUpdate(
             key,
-            _ => new Entry(new[] { now }, 0, null),
+            _ => new Entry(new[] { now }, null),
             (_, existing) => ApplyFailure(existing, now));
 
         PruneIfIdle(key, now);
@@ -120,11 +112,11 @@ public sealed class LoginRateLimiter
 
         _entries.AddOrUpdate(
             key,
-            _ => new Entry(Array.Empty<DateTimeOffset>(), 0, null),
+            _ => new Entry(Array.Empty<DateTimeOffset>(), null),
             (_, existing) =>
                 IsLocked(existing, now)
                     ? existing
-                    : new Entry(Array.Empty<DateTimeOffset>(), existing.LockoutCount, null));
+                    : new Entry(Array.Empty<DateTimeOffset>(), null));
 
         PruneIfIdle(key, now);
     }
@@ -142,15 +134,10 @@ public sealed class LoginRateLimiter
 
         if (recent.Count >= MaxFailedAttempts)
         {
-            int lockoutCount = existing.LockoutCount + 1;
-            TimeSpan duration = lockoutCount >= LockoutsBeforeDayLock
-                ? ExtendedLockoutDuration
-                : LockoutDuration;
-
-            return new Entry(Array.Empty<DateTimeOffset>(), lockoutCount, now + duration);
+            return new Entry(Array.Empty<DateTimeOffset>(), now + LockoutDuration);
         }
 
-        return new Entry(recent, existing.LockoutCount, null);
+        return new Entry(recent, null);
     }
 
     private static bool IsLocked(Entry entry, DateTimeOffset now) =>
