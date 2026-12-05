@@ -32,6 +32,17 @@
                                Margin="0,0,0,10"/>
                 </StackPanel>
 
+                <Button x:Name="ProfileButton"
+                        DockPanel.Dock="Bottom"
+                        Content="Hồ sơ của tôi"
+                        Margin="0,12,0,0"
+                        Padding="12,7"
+                        Background="#25364D"
+                        Foreground="White"
+                        BorderThickness="0"
+                        AutomationProperties.AutomationId="ProfileButton"
+                        Click="ProfileButton_Click"/>
+
                 <Button x:Name="LogoutButton"
                         DockPanel.Dock="Bottom"
                         Content="Đăng xuất"
@@ -48,7 +59,9 @@
                          Background="#25364D"
                          Foreground="White"
                          BorderThickness="0"
-                         Padding="4"/>
+                         Padding="4"
+                         MouseDoubleClick="OnlineUsersList_MouseDoubleClick"
+                         ToolTip="Nhấp đúp để xem hồ sơ"/>
             </DockPanel>
         </Border>
 
