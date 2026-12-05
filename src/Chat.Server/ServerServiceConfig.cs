@@ -37,6 +37,7 @@ public static class ServerServiceConfig
         services.AddSingleton<AuthenticationService>();
         services.AddSingleton<SessionManager>();
         services.AddSingleton<ChatHub>();
+        services.AddSingleton<LoginRateLimiter>();
 
         // Protocol handlers (each maps one message type)
         services.AddSingleton<AuthMessageHandler>();
