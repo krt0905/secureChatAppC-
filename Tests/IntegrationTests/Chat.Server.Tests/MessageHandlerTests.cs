@@ -32,6 +32,8 @@ public class MessageHandlerTests : IDisposable
         services.AddSingleton<PasswordHasher>();
         services.AddSingleton<AuthenticationService>();
         services.AddSingleton<ChatHub>();
+        services.AddSingleton<SessionManager>();
+        services.AddSingleton<LoginRateLimiter>();
         services.AddSingleton<AuthMessageHandler>();
         services.AddSingleton<ChatMessageHandler>();
         services.AddSingleton<HistoryMessageHandler>();
