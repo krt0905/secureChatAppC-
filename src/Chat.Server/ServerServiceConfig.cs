@@ -45,11 +45,13 @@ public static class ServerServiceConfig
         services.AddSingleton<LogoutMessageHandler>();
         services.AddSingleton<ChatMessageHandler>();
         services.AddSingleton<HistoryMessageHandler>();
+        services.AddSingleton<UserProfileMessageHandler>();
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<AuthMessageHandler>());
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<RegisterMessageHandler>());
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<LogoutMessageHandler>());
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<ChatMessageHandler>());
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<HistoryMessageHandler>());
+        services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<UserProfileMessageHandler>());
 
         services.AddSingleton<MessageDispatcher>();
 
