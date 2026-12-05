@@ -94,6 +94,73 @@ public sealed class TlsChatConnectionAuthCorrelationTests
     }
 
     // ------------------------------------------------------------------
+    // M3-T1: auth.logout correlation
+    // ------------------------------------------------------------------
+
+    [Fact]
+    public async Task LogoutAsync_ServerEchoesRequestId_ReturnsResponse()
+    {
+        using X509Certificate2 cert = CreateSelfSigned();
+        (TlsChatConnection client, LoopbackServer server) =
+            await ConnectAsync(cert, pin: DevCertificatePinning
+                .ComputeSha256Fingerprint(cert));
+
+        try
+        {
+            Task<AuthResponse> logoutTask = client.LogoutAsync();
+
+            ChatMessage request = await server.ReadNextMessageAsync(
+                TestTimeout);
+
+            Assert.Equal(MessageTypes.AuthLogout, request.Type);
+            Assert.False(string.IsNullOrEmpty(request.RequestId));
+
+            await server.SendLogoutResultAsync(
+                request.RequestId, success: true, TestTimeout);
+
+            AuthResponse response = await logoutTask.WaitAsync(TestTimeout);
+
+            Assert.True(response.Success);
+            Assert.Equal("logged_out", response.Code);
+        }
+        finally
+        {
+            await server.DisposeAsync();
+            await client.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task LogoutAsync_MismatchedRequestId_TimesOut()
+    {
+        using X509Certificate2 cert = CreateSelfSigned();
+        (TlsChatConnection client, LoopbackServer server) =
+            await ConnectAsync(cert, pin: DevCertificatePinning
+                .ComputeSha256Fingerprint(cert));
+
+        try
+        {
+            Task<AuthResponse> logoutTask = client.LogoutAsync();
+
+            ChatMessage request = await server.ReadNextMessageAsync(
+                TestTimeout);
+
+            // Server replies with a different request id: the pending
+            // waiter for the original id must not complete.
+            await server.SendLogoutResultAsync(
+                "unrelated-logout-id", success: true, TestTimeout);
+
+            await Assert.ThrowsAsync<TimeoutException>(() =>
+                logoutTask.WaitAsync(TimeSpan.FromSeconds(3)));
+        }
+        finally
+        {
+            await server.DisposeAsync();
+            await client.DisposeAsync();
+        }
+    }
+
+    // ------------------------------------------------------------------
     // Helpers
     // ------------------------------------------------------------------
 
@@ -238,6 +305,30 @@ public sealed class TlsChatConnectionAuthCorrelationTests
                             : "invalid_credentials",
                         message = "Loopback response.",
                         username = "alice"
+                    }),
+                CancellationToken.None).WaitAsync(timeout);
+        }
+
+        /// <summary>Sends an auth.result for a logout request.</summary>
+        public async Task SendLogoutResultAsync(
+            string requestId,
+            bool success,
+            TimeSpan timeout)
+        {
+            await MessageFraming.WriteAsync(
+                _stream ?? throw new InvalidOperationException(
+                    "Server not authenticated."),
+                ChatMessageExtensions.Create(
+                    MessageTypes.AuthResult,
+                    requestId,
+                    new
+                    {
+                        success,
+                        code = success
+                            ? "logged_out"
+                            : "not_authenticated",
+                        message = "Loopback logout response.",
+                        username = (string?)null
                     }),
                 CancellationToken.None).WaitAsync(timeout);
         }
