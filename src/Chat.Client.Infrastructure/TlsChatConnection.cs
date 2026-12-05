@@ -35,6 +35,12 @@ public sealed class TlsChatConnection : IChatTransport
         string,
         TaskCompletionSource<AuthResponse>> _pendingAuth = new();
 
+    // M3-T3: generic request/response correlation for non-auth types
+    // (users.get_profile / users.update_profile → users.profile_result).
+    private readonly ConcurrentDictionary<
+        string,
+        TaskCompletionSource<ChatMessage>> _pendingProfile = new();
+
     private SslStream? _tlsStream;
     private CancellationTokenSource? _receiveCts;
     private Task? _receiveTask;
@@ -143,6 +149,69 @@ public sealed class TlsChatConnection : IChatTransport
             cancellationToken);
     }
 
+    /// <summary>
+    /// Sends a users.get_profile request and awaits the correlated
+    /// users.profile_result (15 s timeout). M3-T3.
+    /// </summary>
+    public async Task<Contracts.UsersProfileResult> GetProfileAsync(
+        string? username,
+        CancellationToken cancellationToken = default)
+    {
+        ChatMessage response = await SendProfileRequestAsync(
+            MessageTypes.UsersGetProfile,
+            new Contracts.UsersGetProfile(username),
+            cancellationToken);
+
+        return response.GetPayload<Contracts.UsersProfileResult>();
+    }
+
+    /// <summary>
+    /// Sends users.update_profile and awaits the correlated
+    /// users.profile_result (15 s timeout). M3-T3.
+    /// </summary>
+    public async Task<Contracts.UsersProfileResult> UpdateDisplayNameAsync(
+        string displayName,
+        CancellationToken cancellationToken = default)
+    {
+        ChatMessage response = await SendProfileRequestAsync(
+            MessageTypes.UsersUpdateProfile,
+            new Contracts.UsersUpdateProfile(displayName),
+            cancellationToken);
+
+        return response.GetPayload<Contracts.UsersProfileResult>();
+    }
+
+    private async Task<ChatMessage> SendProfileRequestAsync(
+        string type,
+        object payload,
+        CancellationToken cancellationToken)
+    {
+        string requestId = Guid.NewGuid().ToString("N");
+
+        var waiter = new TaskCompletionSource<ChatMessage>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+
+        if (!_pendingProfile.TryAdd(requestId, waiter))
+            throw new InvalidOperationException(
+                "Could not track profile request.");
+
+        try
+        {
+            ChatMessage request = ChatMessageExtensions.Create(
+                type, requestId, payload);
+
+            await SendAsync(request, cancellationToken);
+
+            return await waiter.Task.WaitAsync(
+                TimeSpan.FromSeconds(15),
+                cancellationToken);
+        }
+        finally
+        {
+            _pendingProfile.TryRemove(requestId, out _);
+        }
+    }
+
     private async Task<AuthResponse> SendAuthRequestAsync(
         string type,
         string username,
@@ -241,6 +310,18 @@ public sealed class TlsChatConnection : IChatTransport
                     continue;
                 }
 
+                // M3-T3: correlated profile responses.
+                if (message.Type == MessageTypes.UsersProfileResult)
+                {
+                    if (_pendingProfile.TryGetValue(
+                            message.RequestId, out var profileWaiter))
+                    {
+                        profileWaiter.TrySetResult(message);
+                    }
+
+                    continue;
+                }
+
                 MessageReceived?.Invoke(message);
             }
         }
@@ -268,6 +349,13 @@ public sealed class TlsChatConnection : IChatTransport
                 entry.Value.TrySetException(
                     new IOException(
                         "Server disconnected before authentication completed."));
+            }
+
+            foreach (var entry in _pendingProfile)
+            {
+                entry.Value.TrySetException(
+                    new IOException(
+                        "Server disconnected before the profile request completed."));
             }
 
             Disconnected?.Invoke();
