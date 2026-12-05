@@ -67,6 +67,15 @@ public sealed class MessageDispatcher
                 "No handler registered for message type '{Type}'.",
                 message.Type);
 
+            // M3-T3 final verification bug fix: respond with a clear
+            // error instead of silently dropping the envelope, which
+            // made clients time out waiting for a reply.
+            context.TrySend(ChatMessageExtensions.Create(
+                MessageTypes.Error,
+                message.RequestId,
+                new UnknownMessageTypeBody(
+                    $"Unknown message type '{message.Type}'.")));
+
             return false;
         }
 
@@ -75,4 +84,6 @@ public sealed class MessageDispatcher
     }
 
     private sealed record UnsupportedVersionBody(string Message);
+
+    private sealed record UnknownMessageTypeBody(string Message);
 }
