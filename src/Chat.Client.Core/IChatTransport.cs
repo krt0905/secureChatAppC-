@@ -51,6 +51,13 @@ public interface IChatTransport : IAsyncDisposable
         string password,
         CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Sends auth.logout and awaits the matching auth.result
+    /// (15 s timeout). The response is correlated by RequestId.
+    /// </summary>
+    Task<AuthResponse> LogoutAsync(
+        CancellationToken cancellationToken = default);
+
     /// <summary>Sends a framed message to the server.</summary>
     Task SendAsync(
         ChatMessage message,
