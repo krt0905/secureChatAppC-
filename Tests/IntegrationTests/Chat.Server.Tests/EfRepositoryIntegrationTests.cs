@@ -43,6 +43,8 @@ public sealed class EfRepositoryIntegrationTests : IAsyncLifetime
             return;
 
         // Clean up synthetic rows created by this test class.
+        // M3-T3: accounts now have 1:1 profile and settings rows with
+        // ON DELETE RESTRICT FKs, so those must be removed first.
         await using var context = await _factory.CreateDbContextAsync();
         var account = await context.Accounts
             .SingleOrDefaultAsync(a => a.NormalizedUsername == _username.ToUpperInvariant());
@@ -50,6 +52,17 @@ public sealed class EfRepositoryIntegrationTests : IAsyncLifetime
         {
             context.Messages.RemoveRange(
                 context.Messages.Where(m => m.SenderAccountId == account.Id));
+
+            var profile = await context.UserProfiles
+                .SingleOrDefaultAsync(p => p.UserId == account.Id);
+            if (profile is not null)
+                context.UserProfiles.Remove(profile);
+
+            var settings = await context.UserSettings
+                .SingleOrDefaultAsync(s => s.UserId == account.Id);
+            if (settings is not null)
+                context.UserSettings.Remove(settings);
+
             context.Accounts.Remove(account);
             await context.SaveChangesAsync();
         }
