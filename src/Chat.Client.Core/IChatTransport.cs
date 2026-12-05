@@ -58,6 +58,22 @@ public interface IChatTransport : IAsyncDisposable
     Task<AuthResponse> LogoutAsync(
         CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Sends users.get_profile and awaits the correlated
+    /// users.profile_result (15 s timeout). M3-T3.
+    /// </summary>
+    Task<Contracts.UsersProfileResult> GetProfileAsync(
+        string? username,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Sends users.update_profile (display name) and awaits the
+    /// correlated users.profile_result (15 s timeout). M3-T3.
+    /// </summary>
+    Task<Contracts.UsersProfileResult> UpdateDisplayNameAsync(
+        string displayName,
+        CancellationToken cancellationToken = default);
+
     /// <summary>Sends a framed message to the server.</summary>
     Task SendAsync(
         ChatMessage message,
