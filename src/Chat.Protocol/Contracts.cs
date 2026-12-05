@@ -72,6 +72,31 @@ public static class Contracts
     public sealed record PresenceChanged(string Username, bool Online);
 
     // ------------------------------------------------------------------
+    // User profile (M3-T3)
+    // ------------------------------------------------------------------
+
+    /// <summary>Payload for "users.get_profile". Username is optional;
+    /// when absent the server returns the caller's own profile.</summary>
+    public sealed record UsersGetProfile(string? Username);
+
+    /// <summary>Payload for "users.update_profile". Only display_name
+    /// is editable in M3-T3; username is immutable and bio/avatar
+    /// editing is a later task.</summary>
+    public sealed record UsersUpdateProfile(string? DisplayName);
+
+    /// <summary>Payload for "users.profile_result". Success=false
+    /// carries an ErrorCode (e.g. "not_found", "unauthorized",
+    /// "invalid_display_name") and never leaks other users' data.</summary>
+    public sealed record UsersProfileResult(
+        bool Success,
+        string ErrorCode,
+        string Message,
+        string? Username,
+        string? DisplayName,
+        string? AvatarPath,
+        string? Bio);
+
+    // ------------------------------------------------------------------
     // Errors
     // ------------------------------------------------------------------
 
