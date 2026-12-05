@@ -21,12 +21,24 @@ public sealed class ChatHub
     /// returned so the caller can revoke it; the new session is
     /// registered either way.
     /// </summary>
+    /// <remarks>
+    /// ConcurrentDictionary.AddOrUpdate returns the NEW value, not the
+    /// previous one, so the previous session must be captured in the
+    /// update-factory closure (same pattern as SessionManager.Replace).
+    /// The factory runs atomically under the dictionary's internal
+    /// lock, so concurrent joins cannot lose a session.
+    /// </remarks>
     public IChatSession? TryJoin(IChatSession session, string username)
     {
-        IChatSession previous = _sessions.AddOrUpdate(
+        IChatSession? previous = null;
+        _sessions.AddOrUpdate(
             username,
             _ => session,
-            (_, _) => session);
+            (_, existing) =>
+            {
+                previous = existing;
+                return session;
+            });
 
         session.BindUsername(username);
 
