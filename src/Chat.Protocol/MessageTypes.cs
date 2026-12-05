@@ -9,6 +9,7 @@ public static class MessageTypes
     // Authentication
     public const string AuthRegister = "auth.register";
     public const string AuthLogin = "auth.login";
+    public const string AuthLogout = "auth.logout";
     public const string AuthResult = "auth.result";
 
     // Chat
