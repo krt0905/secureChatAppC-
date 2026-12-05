@@ -128,6 +128,21 @@ public sealed class TlsChatConnection : IChatTransport
             requestType, username, password, cancellationToken);
     }
 
+    /// <summary>
+    /// Sends auth.logout and awaits the correlated auth.result.
+    /// Uses the same pending-waiter map as login/register: the waiter
+    /// is registered under a locally generated requestId and the
+    /// outgoing envelope carries the SAME id, because the server echoes
+    /// the envelope's RequestId in auth.result.
+    /// </summary>
+    public Task<AuthResponse> LogoutAsync(
+        CancellationToken cancellationToken = default)
+    {
+        return SendAuthRequestAsync(
+            MessageTypes.AuthLogout, username: "", password: "",
+            cancellationToken);
+    }
+
     private async Task<AuthResponse> SendAuthRequestAsync(
         string type,
         string username,
