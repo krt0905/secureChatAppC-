@@ -25,6 +25,11 @@ public static class MessageTypes
     public const string PresenceList = "presence.list";
     public const string PresenceChanged = "presence.changed";
 
+    // User profile (M3-T3, SDD §3.1 users.* family)
+    public const string UsersGetProfile = "users.get_profile";
+    public const string UsersUpdateProfile = "users.update_profile";
+    public const string UsersProfileResult = "users.profile_result";
+
     // Errors
     public const string Error = "error";
 }
