@@ -18,6 +18,7 @@ public sealed record ChatLine(long? Id, string Text);
 public partial class ChatWindow : Window
 {
     private readonly IChatTransport _connection;
+    private readonly string _username;
     private readonly ObservableCollection<ChatLine> _messages = new();
     private readonly ObservableCollection<string> _onlineUsers = new();
     private readonly HashSet<long> _knownMessageIds = new();
@@ -33,6 +34,7 @@ public partial class ChatWindow : Window
         InitializeComponent();
 
         _connection = connection;
+        _username = username;
 
         UsernameLabel.Text = $"Đăng nhập: {username}";
         MessagesList.ItemsSource = _messages;
@@ -213,6 +215,55 @@ public partial class ChatWindow : Window
         object sender, RoutedEventArgs e)
     {
         await LoadHistoryAsync(older: true);
+    }
+
+    // ------------------------------------------------------------------
+    // M3-T3: user profile (view own / view public / edit display name)
+    // ------------------------------------------------------------------
+
+    private async void ProfileButton_Click(
+        object sender, RoutedEventArgs e)
+    {
+        await ShowProfileAsync(_username, isOwnProfile: true);
+    }
+
+    private async void OnlineUsersList_MouseDoubleClick(
+        object sender, MouseButtonEventArgs e)
+    {
+        if (OnlineUsersList.SelectedItem is not string username ||
+            string.IsNullOrWhiteSpace(username) ||
+            username == _username)
+        {
+            return;
+        }
+
+        await ShowProfileAsync(username, isOwnProfile: false);
+    }
+
+    private async Task ShowProfileAsync(
+        string username, bool isOwnProfile)
+    {
+        var window = new ProfileWindow(_connection, username, isOwnProfile)
+        {
+            Owner = this
+        };
+
+        // Load before showing so failures surface as a message box
+        // instead of an empty dialog.
+        bool loaded = await window.LoadAsync();
+
+        if (!loaded)
+        {
+            MessageBox.Show(
+                this,
+                "Không tải được hồ sơ. Người dùng có thể không tồn tại.",
+                "Hồ sơ",
+                MessageBoxButton.OK,
+                MessageBoxImage.Warning);
+            return;
+        }
+
+        window.ShowDialog();
     }
 
     private async void LogoutButton_Click(
