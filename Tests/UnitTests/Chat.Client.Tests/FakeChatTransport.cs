@@ -88,6 +88,48 @@ internal sealed class FakeChatTransport : IChatTransport
         return Task.CompletedTask;
     }
 
+    /// <summary>
+    /// Simulates the server answering auth.logout. Records the request
+    /// and pushes an auth.result correlated by RequestId.
+    /// </summary>
+    public bool FailLogout { get; set; }
+
+    public async Task<AuthResponse> LogoutAsync(
+        CancellationToken cancellationToken = default)
+    {
+        string requestId = Guid.NewGuid().ToString("N");
+
+        var request = new ChatMessage
+        {
+            Type = "auth.logout",
+            RequestId = requestId,
+            Payload = JsonSerializer.SerializeToElement(new { })
+        };
+
+        Sent.Add(request);
+
+        bool success = !FailLogout && IsConnected;
+
+        // Simulate the server pushing auth.result back.
+        ChatMessage result = ChatPayload.Create(
+            "auth.result",
+            new
+            {
+                success,
+                code = success ? "logged_out" : "not_authenticated",
+                message = success ? "Logout successful." : "Authentication required.",
+                username = (string?)null
+            });
+
+        await _incoming.Writer.WriteAsync(result, cancellationToken);
+
+        return new AuthResponse(
+            success,
+            success ? "logged_out" : "not_authenticated",
+            success ? "Logout successful." : "Authentication required.",
+            null);
+    }
+
     /// <summary>Simulates the server pushing a message to the client.</summary>
     public void SimulateIncoming(ChatMessage message)
     {
