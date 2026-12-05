@@ -4,13 +4,13 @@ using Xunit;
 namespace Chat.Server.Tests;
 
 /// <summary>
-/// M3-T2 Part B: unit tests for the server-side login rate limiter.
-/// Pure in-memory with an injectable clock — no PostgreSQL, no sockets,
-/// no real waiting. Policy under test:
-/// - 5 failed logins / 15-minute rolling window → 15-minute lockout.
-/// - Third lockout escalates to 24 hours.
+/// M3-T2 Part B / M3-T2.1: unit tests for the server-side login rate
+/// limiter. Pure in-memory with an injectable clock — no PostgreSQL, no
+/// sockets, no real waiting. Policy under test:
+/// - 5 failed logins / 15-minute rolling window → fixed 15-minute lockout.
+/// - No escalation: repeated lockouts never extend the duration and
+///   there is no permanent lockout.
 /// - Successful login clears the failed-attempt counter.
-/// - No permanent lockout.
 /// </summary>
 public sealed class LoginRateLimiterTests
 {
@@ -104,61 +104,99 @@ public sealed class LoginRateLimiterTests
     }
 
     // ------------------------------------------------------------------
-    // Escalation
+    // Fixed lockout (M3-T2.1): no escalation, repeated lockouts
     // ------------------------------------------------------------------
 
     [Fact]
-    public void ThirdLockout_EscalatesTo24Hours()
+    public void RepeatedLockouts_AlwaysFixed15Minutes_NoEscalation()
     {
         var clock = new FakeClock();
         var limiter = CreateLimiter(clock);
 
-        // Lockout 1 and 2: 15 minutes each, separated by window expiry.
-        for (int round = 0; round < 2; round++)
+        // Five consecutive lockout cycles: each must be exactly the
+        // fixed 15-minute lock — never longer.
+        for (int cycle = 0; cycle < 5; cycle++)
         {
             Fail(limiter, "alice", LoginRateLimiter.MaxFailedAttempts);
+
+            Assert.Equal(
+                LoginRateLimiter.LockoutDuration,
+                limiter.GetRemainingLock("alice"));
+
+            // Wait out the lock and let the failure window expire
+            // before the next cycle.
             clock.Advance(LoginRateLimiter.LockoutDuration + TimeSpan.FromMinutes(1));
             clock.Advance(LoginRateLimiter.FailureWindow);
+            Assert.False(limiter.IsLockedOut("alice"));
         }
+    }
 
-        // Lockout 3: escalates to a day.
+    [Fact]
+    public void LockoutExpiration_CounterStartsFresh_SingleFailureDoesNotRelock()
+    {
+        var clock = new FakeClock();
+        var limiter = CreateLimiter(clock);
+
         Fail(limiter, "alice", LoginRateLimiter.MaxFailedAttempts);
+        Assert.True(limiter.IsLockedOut("alice"));
 
+        // Advance past the lockout. The failure list was cleared when the
+        // lockout triggered, so the counter starts fresh.
+        clock.Advance(LoginRateLimiter.LockoutDuration + TimeSpan.FromMinutes(1));
+        Assert.False(limiter.IsLockedOut("alice"));
+
+        // A single new failure must NOT re-lock.
+        limiter.RecordFailure("alice");
+        Assert.False(limiter.IsLockedOut("alice"));
+
+        // A full new run of failures is required to lock again.
+        Fail(limiter, "alice", LoginRateLimiter.MaxFailedAttempts - 1);
+        Assert.True(limiter.IsLockedOut("alice"));
         Assert.Equal(
-            LoginRateLimiter.ExtendedLockoutDuration,
+            LoginRateLimiter.LockoutDuration,
             limiter.GetRemainingLock("alice"));
     }
 
     [Fact]
-    public void FourthLockout_StillTemporary_24Hours()
+    public void LockoutExpiration_AfterWindowExpires_RequiresFullNewRun()
     {
         var clock = new FakeClock();
         var limiter = CreateLimiter(clock);
 
-        // Lockouts 1 and 2 (15 min each), then lockout 3 (24 h).
-        for (int round = 0; round < 2; round++)
+        Fail(limiter, "alice", LoginRateLimiter.MaxFailedAttempts);
+        clock.Advance(LoginRateLimiter.LockoutDuration + TimeSpan.FromMinutes(1));
+        clock.Advance(LoginRateLimiter.FailureWindow);
+
+        Assert.False(limiter.IsLockedOut("alice"));
+
+        // Window fully expired: a fresh run of failures is required.
+        Fail(limiter, "alice", LoginRateLimiter.MaxFailedAttempts - 1);
+        Assert.False(limiter.IsLockedOut("alice"));
+
+        limiter.RecordFailure("alice");
+        Assert.True(limiter.IsLockedOut("alice"));
+    }
+
+    [Fact]
+    public void NoEscalation_AfterManyLockouts_StillTemporary()
+    {
+        var clock = new FakeClock();
+        var limiter = CreateLimiter(clock);
+
+        // Ten lockout cycles: the lock duration must never grow and the
+        // account must never become permanently locked.
+        for (int cycle = 0; cycle < 10; cycle++)
         {
             Fail(limiter, "alice", LoginRateLimiter.MaxFailedAttempts);
+
+            TimeSpan? remaining = limiter.GetRemainingLock("alice");
+            Assert.NotNull(remaining);
+            Assert.Equal(LoginRateLimiter.LockoutDuration, remaining);
+
             clock.Advance(LoginRateLimiter.LockoutDuration + TimeSpan.FromMinutes(1));
             clock.Advance(LoginRateLimiter.FailureWindow);
         }
 
-        Fail(limiter, "alice", LoginRateLimiter.MaxFailedAttempts);
-        Assert.Equal(
-            LoginRateLimiter.ExtendedLockoutDuration,
-            limiter.GetRemainingLock("alice"));
-
-        // Wait out the 24-hour lock, then trigger the fourth lockout.
-        clock.Advance(LoginRateLimiter.ExtendedLockoutDuration + TimeSpan.FromMinutes(1));
-        clock.Advance(LoginRateLimiter.FailureWindow);
-
-        Fail(limiter, "alice", LoginRateLimiter.MaxFailedAttempts);
-
-        // No permanent lockout: still a bounded 24-hour lock.
-        Assert.Equal(
-            LoginRateLimiter.ExtendedLockoutDuration,
-            limiter.GetRemainingLock("alice"));
-        clock.Advance(LoginRateLimiter.ExtendedLockoutDuration);
         Assert.False(limiter.IsLockedOut("alice"));
     }
 
