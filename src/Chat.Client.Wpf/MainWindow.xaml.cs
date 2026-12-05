@@ -66,6 +66,18 @@ public partial class MainWindow : Window
         InitializeComponent();
     }
 
+    /// <summary>
+    /// Adopts a still-open connection handed back by ChatWindow after a
+    /// successful logout. The connection is already connected; the user
+    /// can log in again on it without a new TLS handshake.
+    /// </summary>
+    internal void AdoptConnection(IChatTransport connection)
+    {
+        _connection = connection;
+        _connectionTransferred = false;
+        ShowStatus("Đã đăng xuất. Vui lòng đăng nhập lại.", isError: false);
+    }
+
     private async void LoginButton_Click(
         object sender, RoutedEventArgs e)
     {
