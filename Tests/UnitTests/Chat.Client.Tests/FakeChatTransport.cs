@@ -136,6 +136,59 @@ internal sealed class FakeChatTransport : IChatTransport
         MessageReceived?.Invoke(message);
     }
 
+    // ------------------------------------------------------------------
+    // M3-T3: profile request simulation
+    // ------------------------------------------------------------------
+
+    /// <summary>Display names the fake "server" knows about, keyed by username.</summary>
+    public ConcurrentDictionary<string, string> DisplayNames { get; } = new();
+
+    /// <summary>When true, profile requests fail with "unauthorized".</summary>
+    public bool FailProfileRequests { get; set; }
+
+    public Task<Contracts.UsersProfileResult> GetProfileAsync(
+        string? username,
+        CancellationToken cancellationToken = default)
+    {
+        if (FailProfileRequests)
+        {
+            return Task.FromResult(new Contracts.UsersProfileResult(
+                false, "unauthorized", "Authentication required.",
+                null, null, null, null));
+        }
+
+        string? name = null;
+        bool found = username is not null &&
+            DisplayNames.TryGetValue(username, out name);
+
+        return Task.FromResult(new Contracts.UsersProfileResult(
+            found,
+            found ? "ok" : "not_found",
+            found ? "Profile loaded." : "Profile not found.",
+            username,
+            found ? name : null,
+            null,
+            null));
+    }
+
+    public Task<Contracts.UsersProfileResult> UpdateDisplayNameAsync(
+        string displayName,
+        CancellationToken cancellationToken = default)
+    {
+        if (FailProfileRequests)
+        {
+            return Task.FromResult(new Contracts.UsersProfileResult(
+                false, "unauthorized", "Authentication required.",
+                null, null, null, null));
+        }
+
+        DisplayNames["self"] = displayName;
+
+        return Task.FromResult(new Contracts.UsersProfileResult(
+            true, "updated", "Display name updated.",
+            "self", displayName, null, null));
+    }
+
     /// <summary>Simulates a connection drop.</summary>
     public void SimulateDisconnect()
     {
