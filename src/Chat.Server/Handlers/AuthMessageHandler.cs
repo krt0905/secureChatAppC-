@@ -11,22 +11,37 @@ namespace Chat.Server.Handlers;
 /// - validates credentials shape before touching the database
 /// - on login success: binds identity to session, joins hub,
 ///   sends presence.list + presence.changed
+///
+/// M3-T2 additions:
+/// - login attempts are rate limited server-side (LoginRateLimiter);
+///   a locked username receives a rate_limited auth.result before any
+///   credential work happens, and the response never reveals whether
+///   the username exists.
+/// - a successful login registers the session in the SessionManager
+///   (Replace) so the disconnect cleanup in server.cs can detect and
+///   publish offline presence for the account.
 /// </summary>
-public sealed class AuthMessageHandler : MessageHandlerBase
+public class AuthMessageHandler : MessageHandlerBase
 {
     private readonly AuthenticationService _auth;
     private readonly ChatHub _hub;
+    private readonly SessionManager _sessions;
+    private readonly LoginRateLimiter _rateLimiter;
 
     public override string MessageType => MessageTypes.AuthLogin;
 
     public AuthMessageHandler(
         AuthenticationService auth,
         ChatHub hub,
+        SessionManager sessions,
+        LoginRateLimiter rateLimiter,
         ILogger<AuthMessageHandler> logger)
         : base(logger)
     {
         _auth = auth;
         _hub = hub;
+        _sessions = sessions;
+        _rateLimiter = rateLimiter;
     }
 
     public override async Task HandleAsync(IMessageContext context, ChatMessage message)
@@ -65,12 +80,32 @@ public sealed class AuthMessageHandler : MessageHandlerBase
             return;
         }
 
+        // M3-T2: server-side rate limiting. Checked before any
+        // credential validation or database access. The rejection is
+        // identical for existing and unknown usernames, so the limiter
+        // never leaks account existence.
+        TimeSpan? remainingLock = _rateLimiter.GetRemainingLock(request.Username);
+        if (remainingLock is not null)
+        {
+            Logger.LogWarning(
+                "Login rate limit hit for {Username}; {Seconds}s remaining.",
+                request.Username.Trim(), (int)remainingLock.Value.TotalSeconds);
+
+            SendAuthResult(
+                context, message.RequestId,
+                false, "rate_limited",
+                "Too many failed login attempts. Try again later.");
+            return;
+        }
+
         var login = await _auth.LoginAsync(
             new LoginRequest(request.Username, request.Password),
             context.CancellationToken);
 
         if (!login.Result.Success || login.CanonicalUsername is null)
         {
+            _rateLimiter.RecordFailure(request.Username);
+
             SendAuthResult(
                 context, message.RequestId,
                 false, "invalid_credentials",
@@ -91,13 +126,25 @@ public sealed class AuthMessageHandler : MessageHandlerBase
 
         // AUTH-09: đăng nhập mới THAY THẾ phiên cũ thay vì từ chối.
         // TryJoin trả về phiên cũ (nếu có) để thu hồi và đóng.
-        IChatSession previousSession =
-            _hub.TryJoin(ResolveSession(context), canonicalUsername);
+        IChatSession session = ResolveSession(context);
+        IChatSession previousSession = _hub.TryJoin(session, canonicalUsername);
+
+        // M3-T2 (Part A): register the session in the SessionManager as
+        // well. Login previously updated only the hub, so the disconnect
+        // cleanup in server.cs (which requires SessionManager.IsActive)
+        // never published offline presence for a dropped connection.
+        // Replace is reference-equality guarded, so a stale disconnect
+        // can never evict a newer replacement session.
+        _sessions.Replace(session, canonicalUsername);
 
         if (previousSession is not null)
         {
             RevokeSession(previousSession, canonicalUsername);
         }
+
+        // M3-T2 (Part B): a successful login clears the failed-attempt
+        // counter for this account.
+        _rateLimiter.RecordSuccess(canonicalUsername);
 
         SendAuthResult(
             context, message.RequestId,
@@ -157,9 +204,12 @@ public sealed class AuthMessageHandler : MessageHandlerBase
     /// <summary>
     /// Resolves the underlying session for hub registration. The hub
     /// tracks live connections, which only exist in the production
-    /// context; the test fake overrides this path via its own hub.
+    /// context. Protected virtual so tests can supply an in-memory
+    /// session — the handler only needs an <see cref="IChatSession"/>
+    /// reference for hub/session-manager bookkeeping (same seam as
+    /// LogoutMessageHandler).
     /// </summary>
-    private static ClientSession ResolveSession(IMessageContext context) =>
+    protected virtual IChatSession ResolveSession(IMessageContext context) =>
         context is MessageContext production
             ? production.Session
             : throw new InvalidOperationException(
