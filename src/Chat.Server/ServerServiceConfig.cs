@@ -46,12 +46,17 @@ public static class ServerServiceConfig
         services.AddSingleton<ChatMessageHandler>();
         services.AddSingleton<HistoryMessageHandler>();
         services.AddSingleton<UserProfileMessageHandler>();
+        // M3-T3 final verification bug fix: the dispatcher maps one
+        // message type per handler, so users.update_profile needs its
+        // own registration or the envelope is silently dropped.
+        services.AddSingleton<UserProfileUpdateMessageHandler>();
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<AuthMessageHandler>());
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<RegisterMessageHandler>());
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<LogoutMessageHandler>());
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<ChatMessageHandler>());
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<HistoryMessageHandler>());
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<UserProfileMessageHandler>());
+        services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<UserProfileUpdateMessageHandler>());
 
         services.AddSingleton<MessageDispatcher>();
 
