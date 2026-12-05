@@ -1,5 +1,6 @@
 using Chat.Server.Core;
 using Chat.Server.Core.Auth;
+using Chat.Server.Core.Profiles;
 using Chat.Server.Infrastructure;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -28,6 +29,7 @@ public static class InfrastructureServiceConfig
 
         services.AddSingleton<IAccountRepository, EfAccountRepository>();
         services.AddSingleton<IMessageRepository, EfMessageRepository>();
+        services.AddSingleton<IUserProfileRepository, EfUserProfileRepository>();
 
         return services;
     }
