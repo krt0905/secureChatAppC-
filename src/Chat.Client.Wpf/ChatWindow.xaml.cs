@@ -215,6 +215,77 @@ public partial class ChatWindow : Window
         await LoadHistoryAsync(older: true);
     }
 
+    private async void LogoutButton_Click(
+        object sender, RoutedEventArgs e)
+    {
+        LogoutButton.IsEnabled = false;
+        SendButton.IsEnabled = false;
+        HistoryButton.IsEnabled = false;
+
+        try
+        {
+            // Gửi auth.logout và chờ auth.result tương ứng (15s).
+            AuthResponse result = await _connection.LogoutAsync();
+
+            if (!result.Success)
+            {
+                AddLiveMessage(
+                    null,
+                    $"[LỖI] Đăng xuất thất bại: {result.Message}");
+                LogoutButton.IsEnabled = _connection.IsConnected;
+                SendButton.IsEnabled = _connection.IsConnected;
+                return;
+            }
+        }
+        catch (Exception ex) when (
+            ex is IOException ||
+            ex is InvalidOperationException ||
+            ex is TimeoutException ||
+            ex is ObjectDisposedException)
+        {
+            // Kết nối đã hỏng trong lúc đăng xuất — vẫn quay về màn
+            // hình đăng nhập; trạng thái phía server sẽ tự dọn dẹp
+            // khi server phát hiện kết nối đứt.
+            AddLiveMessage(
+                null,
+                "[HỆ THỐNG] Kết nối đã đóng trong lúc đăng xuất.");
+        }
+
+        await ReturnToLoginAsync();
+    }
+
+    /// <summary>
+    /// Returns to the login screen. The connection is handed over to a
+    /// new MainWindow (still open after logout) unless it is dead, in
+    /// which case it is disposed and MainWindow will reconnect.
+    /// </summary>
+    private async Task ReturnToLoginAsync()
+    {
+        _closing = true;
+
+        _connection.MessageReceived -= OnMessageReceived;
+        _connection.Disconnected -= OnDisconnected;
+
+        bool connectionAlive = _connection.IsConnected;
+
+        var loginWindow = new MainWindow();
+
+        if (connectionAlive)
+        {
+            // Chuyển quyền sở hữu kết nối (vẫn mở) về cửa sổ đăng nhập.
+            MarkConnectionTransferred();
+            loginWindow.AdoptConnection(_connection);
+        }
+        else
+        {
+            await _connection.DisposeAsync();
+        }
+
+        loginWindow.Show();
+
+        Close();
+    }
+
     private async Task LoadHistoryAsync(bool older)
     {
         if (_historyPending)
@@ -385,8 +456,22 @@ public partial class ChatWindow : Window
         _connection.MessageReceived -= OnMessageReceived;
         _connection.Disconnected -= OnDisconnected;
 
-        await _connection.DisposeAsync();
+        // Khi đăng xuất, quyền sở hữu kết nối đã được chuyển sang
+        // MainWindow (ReturnToLoginAsync) — không dispose ở đây.
+        if (!_logoutTransferredConnection)
+            await _connection.DisposeAsync();
 
         base.OnClosed(e);
+    }
+
+    private bool _logoutTransferredConnection;
+
+    /// <summary>
+    /// Marks the connection as handed over to MainWindow during logout,
+    /// so OnClosed does not dispose it.
+    /// </summary>
+    internal void MarkConnectionTransferred()
+    {
+        _logoutTransferredConnection = true;
     }
 }
