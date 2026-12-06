@@ -246,6 +246,85 @@ public sealed class EfFriendRepository : IFriendRepository
             context, userId1, userId2, cancellationToken);
     }
 
+    public async Task<IReadOnlyList<FriendSummary>> ListFriendsAsync(
+        long userId,
+        CancellationToken cancellationToken = default)
+    {
+        await using var context =
+            await _contextFactory.CreateDbContextAsync(cancellationToken);
+
+        // Friendship is bidirectional: the canonical row stores
+        // user_id_1 < user_id_2, so the caller may be either side.
+        // The other participant's id is derived per row; each friend
+        // appears exactly once because the composite PK admits only
+        // one row per unordered pair.
+        List<FriendSummary> rows = await context.Friendships
+            .AsNoTracking()
+            .Where(f => f.UserId1 == userId || f.UserId2 == userId)
+            .OrderBy(f => f.UserId1)
+            .ThenBy(f => f.UserId2)
+            .Select(f => new FriendSummary(
+                f.UserId1 == userId ? f.UserId2 : f.UserId1,
+                f.UserId1 == userId
+                    ? f.User2.Username
+                    : f.User1.Username,
+                f.UserId1 == userId
+                    ? (context.UserProfiles
+                        .Where(p => p.UserId == f.UserId2)
+                        .Select(p => p.DisplayName)
+                        .FirstOrDefault() ?? f.User2.Username)
+                    : (context.UserProfiles
+                        .Where(p => p.UserId == f.UserId1)
+                        .Select(p => p.DisplayName)
+                        .FirstOrDefault() ?? f.User1.Username),
+                f.UserId1 == userId
+                    ? context.UserProfiles
+                        .Where(p => p.UserId == f.UserId2)
+                        .Select(p => p.AvatarPath)
+                        .FirstOrDefault()
+                    : context.UserProfiles
+                        .Where(p => p.UserId == f.UserId1)
+                        .Select(p => p.AvatarPath)
+                        .FirstOrDefault()))
+            .ToListAsync(cancellationToken);
+
+        return rows
+            .OrderBy(r => r.Username, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
+
+    public async Task<bool> RemoveFriendAsync(
+        long userId,
+        long friendId,
+        CancellationToken cancellationToken = default)
+    {
+        if (userId == friendId)
+            return false;
+
+        await using var context =
+            await _contextFactory.CreateDbContextAsync(cancellationToken);
+
+        // Canonical pair lookup: only a participant can match this
+        // predicate, so a non-participant's remove attempt finds no
+        // row and returns false (no friendship enumeration).
+        long id1 = Math.Min(userId, friendId);
+        long id2 = Math.Max(userId, friendId);
+
+        var friendship = await context.Friendships
+            .SingleOrDefaultAsync(
+                f => f.UserId1 == id1 && f.UserId2 == id2,
+                cancellationToken);
+
+        if (friendship is null)
+            return false;
+
+        // Only the friendship row is deleted. Accounts, messages,
+        // attachments and block state are untouched (M4-T3 rules 8/9).
+        context.Friendships.Remove(friendship);
+        await context.SaveChangesAsync(cancellationToken);
+        return true;
+    }
+
     private static async Task<bool> AreFriendsTrackedAsync(
         ChatDbContext context,
         long userId1,
