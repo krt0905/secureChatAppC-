@@ -154,8 +154,15 @@
                                        FontSize="12"
                                        Foreground="{DynamicResource SecondaryTextBrush}"/>
                         </StackPanel>
-                        <Button Content="Kết bạn"
+                        <Button Content="Nhắn tin"
                                 Margin="12,0,0,0"
+                                Padding="10,4"
+                                VerticalAlignment="Center"
+                                AutomationProperties.AutomationId="PrivateChatButton"
+                                Click="PrivateChatButton_Click"
+                                Tag="{Binding}"/>
+                        <Button Content="Kết bạn"
+                                Margin="8,0,0,0"
                                 Padding="10,4"
                                 VerticalAlignment="Center"
                                 AutomationProperties.AutomationId="AddFriendButton"
