@@ -216,4 +216,30 @@ public sealed class EfUserProfileRepository : IUserProfileRepository
             .Replace(@"\", @"\\", StringComparison.Ordinal)
             .Replace(@"%", @"\%", StringComparison.Ordinal)
             .Replace(@"_", @"\_", StringComparison.Ordinal);
+
+    /// <summary>
+    /// M4-T2: reads the server-side privacy/account settings row.
+    /// Returns null when the account or its settings row does not
+    /// exist; callers treat null as the column default (EVERYONE).
+    /// </summary>
+    public async Task<UserSettingsRecord?> GetSettingsAsync(
+        long userId,
+        CancellationToken cancellationToken = default)
+    {
+        await using var context =
+            await _contextFactory.CreateDbContextAsync(cancellationToken);
+
+        var row = await context.UserSettings
+            .AsNoTracking()
+            .Where(s => s.UserId == userId)
+            .Select(s => new UserSettingsRecord(
+                s.UserId,
+                s.NotificationsEnabled,
+                s.ShowOnlineStatus,
+                s.ShowReadReceipts,
+                s.FriendRequestVisibility))
+            .SingleOrDefaultAsync(cancellationToken);
+
+        return row;
+    }
 }
