@@ -190,6 +190,77 @@ public partial class SearchWindow : Window
     }
 
     /// <summary>
+    /// M4-T4: blocks the row's user after an explicit confirmation.
+    /// Blocking is directional and removes any existing friendship
+    /// (server-enforced, atomic). The button's Tag carries the
+    /// SearchRow, so the click works regardless of which row is
+    /// selected.
+    /// </summary>
+    private async void BlockUserButton_Click(
+        object sender, RoutedEventArgs e)
+    {
+        if (sender is not System.Windows.Controls.Button button ||
+            button.Tag is not SearchRow row ||
+            string.IsNullOrWhiteSpace(row.Username))
+        {
+            return;
+        }
+
+        // Explicit confirmation before blocking (M4-T4 requirement).
+        MessageBoxResult confirm = MessageBox.Show(
+            this,
+            $"Bạn có chắc muốn chặn {row.Username}?\n" +
+            "Hai người sẽ không còn là bạn bè và lịch sử trò chuyện sẽ không bị xóa.",
+            "Chặn người dùng",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Question);
+
+        if (confirm != MessageBoxResult.Yes)
+        {
+            return;
+        }
+
+        button.IsEnabled = false;
+        StatusText.Text = $"Đang chặn {row.Username}...";
+
+        try
+        {
+            Contracts.BlocksResult result =
+                await _connection.BlockUserAsync(row.Username);
+
+            StatusText.Text = result.Success
+                ? $"Đã chặn {row.Username}."
+                : BlockErrorToVietnamese(result.ErrorCode, result.Message);
+        }
+        catch (Exception ex) when (
+            ex is IOException ||
+            ex is InvalidOperationException ||
+            ex is TimeoutException ||
+            ex is ObjectDisposedException)
+        {
+            StatusText.Text = "Không chặn được người dùng. Vui lòng thử lại.";
+        }
+        finally
+        {
+            button.IsEnabled = _connection.IsConnected;
+        }
+    }
+
+    /// <summary>
+    /// M4-T4: maps server error codes to clear Vietnamese feedback.
+    /// </summary>
+    private static string BlockErrorToVietnamese(
+        string errorCode, string serverMessage) => errorCode switch
+    {
+        "unauthorized" => "Phiên đăng nhập đã hết. Vui lòng đăng nhập lại.",
+        "invalid_username" => "Tên đăng nhập không hợp lệ.",
+        "self_block" => "Bạn không thể tự chặn chính mình.",
+        "not_found" => "Không tìm thấy người dùng này.",
+        "unavailable" => "Máy chủ tạm thời không phản hồi. Vui lòng thử lại.",
+        _ => serverMessage
+    };
+
+    /// <summary>
     /// M4-T2: maps server error codes to clear Vietnamese feedback.
     /// </summary>
     private static string FriendErrorToVietnamese(
