@@ -1,0 +1,281 @@
+using Chat.Server.Core.Friends;
+using Microsoft.EntityFrameworkCore;
+using Npgsql;
+
+namespace Chat.Server.Infrastructure;
+
+/// <summary>
+/// EF Core implementation of <see cref="IFriendRepository"/> (M4-T2).
+/// Operates on the existing friend_requests / friendships tables
+/// (M2-T3 schema). Follows the per-operation DbContext pattern of the
+/// other repositories.
+///
+/// Concurrency: unordered PENDING-pair uniqueness relies on the
+/// PostgreSQL partial EXPRESSION index UX_friend_requests_pending_pair
+/// (LEAST/GREATEST WHERE status = 'PENDING'). A race between two
+/// simultaneous sends surfaces as a unique-violation DbUpdateException
+/// and is mapped to ConcurrencyConflict — never to silent data loss.
+///
+/// Accept atomicity: status update + friendship insert happen in ONE
+/// ChatDbContext/transaction (requirement 6) — a failure in either
+/// write rolls back both.
+/// </summary>
+public sealed class EfFriendRepository : IFriendRepository
+{
+    /// <summary>Cooldown after a rejection before the same sender may
+    /// request the same receiver again (SRS FRIEND rule; approved
+    /// decision "rejected request 24-hour cooldown").</summary>
+    public static readonly TimeSpan RejectionCooldown = TimeSpan.FromHours(24);
+
+    private const string StatusPending = "PENDING";
+    private const string StatusAccepted = "ACCEPTED";
+    private const string StatusRejected = "REJECTED";
+
+    private readonly IDbContextFactory<ChatDbContext> _contextFactory;
+
+    public EfFriendRepository(
+        IDbContextFactory<ChatDbContext> contextFactory)
+    {
+        _contextFactory = contextFactory;
+    }
+
+    public async Task<FriendRequestSendStatus> SendRequestAsync(
+        long senderId,
+        long receiverId,
+        CancellationToken cancellationToken = default)
+    {
+        if (senderId == receiverId)
+            return FriendRequestSendStatus.SelfRequest;
+
+        await using var context =
+            await _contextFactory.CreateDbContextAsync(cancellationToken);
+
+        // Existing friendship blocks new requests (rule 7 inverse).
+        bool friends = await AreFriendsTrackedAsync(
+            context, senderId, receiverId, cancellationToken);
+        if (friends)
+            return FriendRequestSendStatus.AlreadyFriends;
+
+        // Any PENDING request between the pair in EITHER direction
+        // blocks a new one (rules 3 and 4; no auto-accept).
+        bool pending = await context.FriendRequests
+            .AnyAsync(fr =>
+                fr.Status == StatusPending &&
+                ((fr.SenderId == senderId && fr.ReceiverId == receiverId) ||
+                 (fr.SenderId == receiverId && fr.ReceiverId == senderId)),
+                cancellationToken);
+
+        if (pending)
+            return FriendRequestSendStatus.DuplicatePending;
+
+        // 24-hour cooldown: the most recent REJECTED request from this
+        // sender to this receiver must be older than the cooldown.
+        DateTimeOffset? lastRejectedAt = await context.FriendRequests
+            .Where(fr =>
+                fr.SenderId == senderId &&
+                fr.ReceiverId == receiverId &&
+                fr.Status == StatusRejected &&
+                fr.ReviewedAt != null)
+            .OrderByDescending(fr => fr.ReviewedAt)
+            .Select(fr => fr.ReviewedAt)
+            .FirstOrDefaultAsync(cancellationToken);
+
+        if (lastRejectedAt is not null &&
+            DateTimeOffset.UtcNow - lastRejectedAt.Value < RejectionCooldown)
+        {
+            return FriendRequestSendStatus.Cooldown;
+        }
+
+        // Directional fields are preserved: sender stays sender,
+        // receiver stays receiver (requirement 9).
+        var request = new FriendRequestEntity
+        {
+            SenderId = senderId,
+            ReceiverId = receiverId,
+            Status = StatusPending,
+            CreatedAt = DateTimeOffset.UtcNow,
+            UpdatedAt = DateTimeOffset.UtcNow
+        };
+
+        context.FriendRequests.Add(request);
+
+        try
+        {
+            await context.SaveChangesAsync(cancellationToken);
+            return FriendRequestSendStatus.Created;
+        }
+        catch (DbUpdateException ex) when (IsUniqueViolation(ex))
+        {
+            // Lost a race against a concurrent PENDING insert for the
+            // same unordered pair (expression index).
+            return FriendRequestSendStatus.ConcurrencyConflict;
+        }
+    }
+
+    public async Task<IReadOnlyList<FriendRequestSummary>> ListIncomingAsync(
+        long receiverId,
+        CancellationToken cancellationToken = default)
+    {
+        await using var context =
+            await _contextFactory.CreateDbContextAsync(cancellationToken);
+
+        List<FriendRequestSummary> rows = await context.FriendRequests
+            .AsNoTracking()
+            .Where(fr => fr.ReceiverId == receiverId && fr.Status == StatusPending)
+            .OrderBy(fr => fr.CreatedAt)
+            .ThenBy(fr => fr.Id)
+            .Select(fr => new FriendRequestSummary(
+                fr.Id,
+                fr.SenderId,
+                fr.Sender.Username,
+                context.UserProfiles
+                    .Where(p => p.UserId == fr.SenderId)
+                    .Select(p => p.DisplayName)
+                    .FirstOrDefault() ?? fr.Sender.Username,
+                fr.CreatedAt))
+            .ToListAsync(cancellationToken);
+
+        return rows;
+    }
+
+    public async Task<FriendRequestRespondStatus> AcceptRequestAsync(
+        long requestId,
+        long receiverId,
+        CancellationToken cancellationToken = default)
+    {
+        await using var context =
+            await _contextFactory.CreateDbContextAsync(cancellationToken);
+
+        // Single transaction: status update + friendship insert commit
+        // atomically (requirement 6).
+        await using var transaction =
+            await context.Database.BeginTransactionAsync(cancellationToken);
+
+        var request = await context.FriendRequests
+            .SingleOrDefaultAsync(fr => fr.Id == requestId, cancellationToken);
+
+        if (request is null)
+            return FriendRequestRespondStatus.NotFound;
+
+        // Authorization: only the intended receiver may respond
+        // (requirement 5). Sender/receiver ids are never reordered.
+        if (request.ReceiverId != receiverId)
+            return FriendRequestRespondStatus.Forbidden;
+
+        if (request.Status != StatusPending)
+            return FriendRequestRespondStatus.NotPending;
+
+        request.Status = StatusAccepted;
+        request.UpdatedAt = DateTimeOffset.UtcNow;
+        request.ReviewedAt = DateTimeOffset.UtcNow;
+
+        // Canonical friendship pair: user_id_1 < user_id_2 (schema
+        // check constraint). This is storage canonicalization only —
+        // the request's directional fields remain untouched.
+        long userId1 = Math.Min(request.SenderId, request.ReceiverId);
+        long userId2 = Math.Max(request.SenderId, request.ReceiverId);
+
+        context.Friendships.Add(new FriendshipEntity
+        {
+            UserId1 = userId1,
+            UserId2 = userId2,
+            CreatedAt = DateTimeOffset.UtcNow
+        });
+
+        try
+        {
+            await context.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+            return FriendRequestRespondStatus.Success;
+        }
+        catch (DbUpdateException ex) when (IsUniqueViolation(ex))
+        {
+            // Concurrent double-accept: the friendship PK already
+            // exists. Roll back the status change too — atomicity.
+            return FriendRequestRespondStatus.AlreadyFriends;
+        }
+    }
+
+    public async Task<FriendRequestRespondStatus> RejectRequestAsync(
+        long requestId,
+        long receiverId,
+        CancellationToken cancellationToken = default)
+    {
+        await using var context =
+            await _contextFactory.CreateDbContextAsync(cancellationToken);
+
+        var request = await context.FriendRequests
+            .SingleOrDefaultAsync(fr => fr.Id == requestId, cancellationToken);
+
+        if (request is null)
+            return FriendRequestRespondStatus.NotFound;
+
+        if (request.ReceiverId != receiverId)
+            return FriendRequestRespondStatus.Forbidden;
+
+        if (request.Status != StatusPending)
+            return FriendRequestRespondStatus.NotPending;
+
+        // Row is preserved (not deleted) so the 24-hour cooldown can
+        // be evaluated on the next send attempt.
+        request.Status = StatusRejected;
+        request.UpdatedAt = DateTimeOffset.UtcNow;
+        request.ReviewedAt = DateTimeOffset.UtcNow;
+
+        try
+        {
+            await context.SaveChangesAsync(cancellationToken);
+            return FriendRequestRespondStatus.Success;
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            // Request row deleted or already reviewed concurrently.
+            return FriendRequestRespondStatus.ConcurrencyConflict;
+        }
+    }
+
+    public async Task<bool> AreFriendsAsync(
+        long userId1,
+        long userId2,
+        CancellationToken cancellationToken = default)
+    {
+        await using var context =
+            await _contextFactory.CreateDbContextAsync(cancellationToken);
+
+        return await AreFriendsTrackedAsync(
+            context, userId1, userId2, cancellationToken);
+    }
+
+    private static async Task<bool> AreFriendsTrackedAsync(
+        ChatDbContext context,
+        long userId1,
+        long userId2,
+        CancellationToken cancellationToken)
+    {
+        long id1 = Math.Min(userId1, userId2);
+        long id2 = Math.Max(userId1, userId2);
+
+        return await context.Friendships
+            .AnyAsync(f => f.UserId1 == id1 && f.UserId2 == id2,
+                cancellationToken);
+    }
+
+    /// <summary>
+    /// True when the DbUpdateException wraps a PostgreSQL unique
+    /// violation (SQLSTATE 23505). Used to map index races to
+    /// ConcurrencyConflict instead of a 500-style failure.
+    /// </summary>
+    private static bool IsUniqueViolation(DbUpdateException ex)
+    {
+        for (Exception? current = ex; current is not null; current = current.InnerException)
+        {
+            if (current is Npgsql.PostgresException pg &&
+                pg.SqlState == "23505")
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+}
