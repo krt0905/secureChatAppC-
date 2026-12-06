@@ -33,11 +33,13 @@ public class MessageDispatcherRoutingTests : IDisposable
         services.AddSingleton<IUserProfileRepository>(_fakeProfiles);
         services.AddSingleton<UserProfileMessageHandler>();
         services.AddSingleton<UserProfileUpdateMessageHandler>();
+        services.AddSingleton<UserSearchMessageHandler>();
         // Mirror ServerServiceConfig: the dispatcher resolves
         // IEnumerable<IMessageHandler>, so each handler must also be
         // registered under the interface.
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<UserProfileMessageHandler>());
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<UserProfileUpdateMessageHandler>());
+        services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<UserSearchMessageHandler>());
         services.AddSingleton<MessageDispatcher>();
 
         _provider = services.BuildServiceProvider();
@@ -181,5 +183,83 @@ public class MessageDispatcherRoutingTests : IDisposable
         Assert.False(result!.Success);
         Assert.Equal("unauthorized", result.ErrorCode);
         Assert.Null(result.Username);
+    }
+
+    // ------------------------------------------------------------------
+    // M4-T1: users.search routing
+    // ------------------------------------------------------------------
+
+    [Fact]
+    public async Task UsersSearch_RoutesToHandler_AndReplies()
+    {
+        // Regression guard for the M3-T3 dispatcher lesson: users.search
+        // must have its own registration so the envelope is routed and
+        // answered instead of being silently dropped.
+        _fakeProfiles.Profiles["alice"] = new UserProfileRecord(
+            1, "alice", "Alice A", null, null);
+        _fakeProfiles.Profiles["bob"] = new UserProfileRecord(
+            2, "bob", "Bob B", null, null);
+
+        var context = new FakeMessageContext();
+        context.TrySetAuthenticated("alice");
+
+        bool handled = await Dispatcher.DispatchAsync(
+            context,
+            CreateEnvelope(MessageTypes.UsersSearch, new { query = "bob" }));
+
+        Assert.True(handled);
+
+        ChatMessage? sent = context.SingleSent();
+        Assert.NotNull(sent);
+        Assert.Equal(MessageTypes.UsersSearchResult, sent!.Type);
+
+        var result = sent.GetPayload<Contracts.UsersSearchResult>();
+        Assert.NotNull(result);
+        Assert.True(result!.Success);
+        Assert.Contains(result.Users, u => u.Username == "bob");
+        Assert.DoesNotContain(result.Users, u => u.Username == "alice");
+    }
+
+    [Fact]
+    public async Task UsersSearch_Response_PreservesRequestId()
+    {
+        _fakeProfiles.Profiles["bob"] = new UserProfileRecord(
+            2, "bob", "Bob B", null, null);
+
+        var context = new FakeMessageContext();
+        context.TrySetAuthenticated("alice");
+
+        await Dispatcher.DispatchAsync(
+            context,
+            CreateEnvelope(
+                MessageTypes.UsersSearch,
+                new { query = "bob" },
+                requestId: "corr-search-9"));
+
+        ChatMessage? sent = context.SingleSent();
+        Assert.NotNull(sent);
+        Assert.Equal(MessageTypes.UsersSearchResult, sent!.Type);
+        Assert.Equal("corr-search-9", sent.RequestId);
+    }
+
+    [Fact]
+    public async Task Unauthenticated_UsersSearch_IsRejected_ByDispatcher()
+    {
+        var context = new FakeMessageContext();
+
+        bool handled = await Dispatcher.DispatchAsync(
+            context,
+            CreateEnvelope(MessageTypes.UsersSearch, new { query = "bob" }));
+
+        Assert.True(handled);
+
+        ChatMessage? sent = context.SingleSent();
+        Assert.NotNull(sent);
+        Assert.Equal(MessageTypes.UsersSearchResult, sent!.Type);
+
+        var result = sent.GetPayload<Contracts.UsersSearchResult>();
+        Assert.NotNull(result);
+        Assert.False(result!.Success);
+        Assert.Equal("unauthorized", result.ErrorCode);
     }
 }
