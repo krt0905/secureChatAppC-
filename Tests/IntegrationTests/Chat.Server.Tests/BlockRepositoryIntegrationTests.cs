@@ -464,16 +464,28 @@ public sealed class BlockRepositoryIntegrationTests : IAsyncLifetime
 
         await CreateFriendshipAsync(alice, bob);
 
-        // Install a temporary trigger that makes ANY friendship
-        // DELETE fail. This simulates a storage failure AFTER the
-        // block insert inside the BlockUserAsync transaction: the
-        // block row is written first, then the friendship delete
-        // raises, so the whole transaction must roll back.
-        const string triggerName = "trg_m4t4_rollback_probe";
+        // Install a temporary trigger that makes the DELETE of THIS
+        // test's friendship row fail. This simulates a storage
+        // failure AFTER the block insert inside the BlockUserAsync
+        // transaction: the block row is written first, then the
+        // friendship delete raises, so the whole transaction must
+        // roll back.
+        //
+        // ISOLATION: the trigger is scoped with a WHEN clause to the
+        // exact canonical (id1, id2) pair owned by this test, so
+        // concurrent xUnit classes deleting their own friendship
+        // rows are never affected (the trigger fires only for this
+        // pair). Trigger and function names are unique per test run
+        // to avoid collisions between parallel runs.
+        long id1 = Math.Min(alice, bob);
+        long id2 = Math.Max(alice, bob);
+        string probeId = Guid.NewGuid().ToString("N")[..12];
+        string triggerName = $"trg_m4t4_{probeId}";
+        string functionName = $"fn_m4t4_{probeId}";
         await using (var setup = await _factory!.CreateDbContextAsync())
         {
             await setup.Database.ExecuteSqlRawAsync($@"
-                CREATE OR REPLACE FUNCTION {triggerName}_fn() RETURNS trigger AS $$
+                CREATE OR REPLACE FUNCTION {functionName}() RETURNS trigger AS $$
                 BEGIN
                     RAISE EXCEPTION 'm4t4 rollback probe: friendship delete blocked';
                 END;
@@ -481,7 +493,9 @@ public sealed class BlockRepositoryIntegrationTests : IAsyncLifetime
                 DROP TRIGGER IF EXISTS {triggerName} ON friendships;
                 CREATE TRIGGER {triggerName}
                     BEFORE DELETE ON friendships
-                    FOR EACH ROW EXECUTE FUNCTION {triggerName}_fn();");
+                    FOR EACH ROW
+                    WHEN (OLD.user_id_1 = {id1} AND OLD.user_id_2 = {id2})
+                    EXECUTE FUNCTION {functionName}();");
         }
 
         try
@@ -498,7 +512,7 @@ public sealed class BlockRepositoryIntegrationTests : IAsyncLifetime
                 await _factory.CreateDbContextAsync();
             await teardown.Database.ExecuteSqlRawAsync($@"
                 DROP TRIGGER IF EXISTS {triggerName} ON friendships;
-                DROP FUNCTION IF EXISTS {triggerName}_fn();");
+                DROP FUNCTION IF EXISTS {functionName}();");
         }
 
         // Assert — all three invariants, each in a fresh context:
@@ -510,8 +524,6 @@ public sealed class BlockRepositoryIntegrationTests : IAsyncLifetime
 
         // 2. The existing friendship remains intact (the delete was
         //    rolled back).
-        long id1 = Math.Min(alice, bob);
-        long id2 = Math.Max(alice, bob);
         Assert.True(await verify.Friendships.AnyAsync(
             f => f.UserId1 == id1 && f.UserId2 == id2));
 
