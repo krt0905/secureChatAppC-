@@ -1,5 +1,7 @@
 using Chat.Server.Core;
 using Chat.Server.Core.Auth;
+using Chat.Server.Core.Files;
+using Chat.Server.FileTransfer;
 using Chat.Server.Handlers;
 using Chat.Server.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
@@ -13,6 +15,9 @@ namespace Chat.Server;
 /// </summary>
 public static class ServerServiceConfig
 {
+    /// <summary>Port of the dedicated file-transfer TLS listener.</summary>
+    public const int FileTransferPort = 5001;
+
     public static IServiceCollection AddServerServices(
         this IServiceCollection services,
         string dbConnectionString)
@@ -50,6 +55,16 @@ public static class ServerServiceConfig
         // message type per handler, so users.update_profile needs its
         // own registration or the envelope is silently dropped.
         services.AddSingleton<UserProfileUpdateMessageHandler>();
+
+        // M3-T4: avatar file transfer. The token service and storage
+        // are singletons so issued tickets and stored files outlive
+        // individual connections.
+        services.AddSingleton<IFileTransferTokenService, FileTransferTokenService>();
+        services.AddSingleton<IFileStorage, FileSystemAvatarStorage>();
+        services.AddSingleton<AvatarUploadTokenMessageHandler>();
+        services.AddSingleton<AvatarDownloadTokenMessageHandler>();
+        services.AddSingleton<FileTransferServer>();
+
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<AuthMessageHandler>());
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<RegisterMessageHandler>());
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<LogoutMessageHandler>());
@@ -57,6 +72,8 @@ public static class ServerServiceConfig
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<HistoryMessageHandler>());
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<UserProfileMessageHandler>());
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<UserProfileUpdateMessageHandler>());
+        services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<AvatarUploadTokenMessageHandler>());
+        services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<AvatarDownloadTokenMessageHandler>());
 
         services.AddSingleton<MessageDispatcher>();
 
