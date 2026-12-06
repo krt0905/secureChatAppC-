@@ -36,6 +36,10 @@ public static class InfrastructureServiceConfig
         // friendships tables from the M2-T3 schema).
         services.AddSingleton<IFriendRepository, EfFriendRepository>();
 
+        // M4-T5: private-conversation persistence (conversations /
+        // conversation_members tables from the M2-T2 schema).
+        services.AddSingleton<IConversationRepository, EfConversationRepository>();
+
         return services;
     }
 }
