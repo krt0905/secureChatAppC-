@@ -272,6 +272,21 @@ public partial class ChatWindow : Window
         window.ShowDialog();
     }
 
+    // ------------------------------------------------------------------
+    // M4-T3: friend list & remove friend (P0 FRIEND-01/05)
+    // ------------------------------------------------------------------
+
+    private void FriendListButton_Click(
+        object sender, RoutedEventArgs e)
+    {
+        var window = new FriendListWindow(_connection)
+        {
+            Owner = this
+        };
+
+        window.ShowDialog();
+    }
+
     private async void OnlineUsersList_MouseDoubleClick(
         object sender, MouseButtonEventArgs e)
     {
