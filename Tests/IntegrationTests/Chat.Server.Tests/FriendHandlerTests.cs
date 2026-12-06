@@ -893,6 +893,51 @@ public class FriendHandlerTests : IDisposable
             LastRemove = (userId, friendId);
             return Task.FromResult(RemoveResult);
         }
+
+        // ------------------------------------------------------------------
+        // M4-T4: blocking
+        // ------------------------------------------------------------------
+
+        public BlockUserStatus BlockStatus { get; set; } =
+            BlockUserStatus.Created;
+
+        public UnblockUserStatus UnblockStatus { get; set; } =
+            UnblockUserStatus.Success;
+
+        public (long Blocker, long Blocked)? LastBlock { get; private set; }
+
+        public (long Blocker, long Blocked)? LastUnblock { get; private set; }
+
+        public long? LastListBlockedBlockerId { get; private set; }
+
+        public Dictionary<long, BlockedUserSummary> Blocked { get; } = new();
+
+        public Task<BlockUserStatus> BlockUserAsync(
+            long blockerId, long blockedId,
+            CancellationToken cancellationToken = default)
+        {
+            LastBlock = (blockerId, blockedId);
+            return Task.FromResult(BlockStatus);
+        }
+
+        public Task<UnblockUserStatus> UnblockUserAsync(
+            long blockerId, long blockedId,
+            CancellationToken cancellationToken = default)
+        {
+            LastUnblock = (blockerId, blockedId);
+            return Task.FromResult(UnblockStatus);
+        }
+
+        public Task<IReadOnlyList<BlockedUserSummary>> ListBlockedUsersAsync(
+            long blockerId,
+            CancellationToken cancellationToken = default)
+        {
+            LastListBlockedBlockerId = blockerId;
+            IReadOnlyList<BlockedUserSummary> rows = Blocked.Values
+                .OrderBy(b => b.Username, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            return Task.FromResult(rows);
+        }
     }
 
     /// <summary>In-memory IAccountRepository fake.</summary>
