@@ -74,6 +74,49 @@ public interface IChatTransport : IAsyncDisposable
         string displayName,
         CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Requests a single-use avatar upload token on the main
+    /// connection (users.avatar_upload_token →
+    /// users.avatar_token_result, 15 s timeout). M3-T4. The actual
+    /// bytes are sent by <see cref="UploadAvatarAsync"/> on a separate
+    /// TLS connection — binary data never rides this channel.
+    /// </summary>
+    Task<Contracts.UsersAvatarTokenResult> RequestAvatarUploadTokenAsync(
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Requests a single-use avatar download token for the given
+    /// username (null = own avatar). M3-T4.
+    /// </summary>
+    Task<Contracts.UsersAvatarTokenResult> RequestAvatarDownloadTokenAsync(
+        string? username,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Uploads avatar bytes over the dedicated file-transfer TLS
+    /// connection using a token previously obtained from
+    /// <see cref="RequestAvatarUploadTokenAsync"/>. M3-T4.
+    /// Returns true when the server accepted and stored the file.
+    /// </summary>
+    Task<bool> UploadAvatarAsync(
+        string transferToken,
+        string host,
+        int port,
+        byte[] content,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Downloads avatar bytes over the dedicated file-transfer TLS
+    /// connection using a token previously obtained from
+    /// <see cref="RequestAvatarDownloadTokenAsync"/>. M3-T4.
+    /// Returns null when the server has no avatar for the user.
+    /// </summary>
+    Task<(byte[] Content, string ContentType)?> DownloadAvatarAsync(
+        string transferToken,
+        string host,
+        int port,
+        CancellationToken cancellationToken = default);
+
     /// <summary>Sends a framed message to the server.</summary>
     Task SendAsync(
         ChatMessage message,
