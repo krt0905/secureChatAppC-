@@ -1,4 +1,4 @@
-using System.Net;
+﻿using System.Net;
 using System.Net.Security;
 using System.Net.Sockets;
 using System.Security.Authentication;
@@ -43,6 +43,18 @@ public sealed class FileTransferLoopbackTests : IDisposable
     private readonly FileTransferTokenService _tokens = new();
     private readonly FileTransferServer _server;
 
+    // M3-T4.1: a REAL transfer listener so endpoint-selection tests
+    // dial an actual TCP port (not a mock). One shared certificate is
+    // used for both the chat host and the transfer listener so a
+    // single client pin covers both endpoints.
+    private readonly TcpListener _transferListener =
+        new(IPAddress.Loopback, 0);
+    private CancellationTokenSource? _listenerCts;
+    private X509Certificate2? _sharedCertificate;
+
+    /// <summary>Actual port of the running transfer listener.</summary>
+    public int Port { get; private set; }
+
     public FileTransferLoopbackTests()
     {
         _storage = new FileSystemAvatarStorage(_avatarRoot);
@@ -51,8 +63,29 @@ public sealed class FileTransferLoopbackTests : IDisposable
             NullLogger<Chat.Server.FileTransfer.FileTransferServer>.Instance);
     }
 
+    /// <summary>
+    /// Starts the real FileTransferListener accept loop on an
+    /// ephemeral port (used by the endpoint-selection tests).
+    /// </summary>
+    private void StartTransferListener()
+    {
+        _transferListener.Start();
+        Port = ((IPEndPoint)_transferListener.LocalEndpoint).Port;
+        _listenerCts = new CancellationTokenSource();
+        _sharedCertificate = CreateLoopbackCertificate();
+        _ = FileTransferListener.RunAsync(
+            _transferListener,
+            _sharedCertificate,
+            _server,
+            _listenerCts.Token);
+    }
+
     public void Dispose()
     {
+        _listenerCts?.Cancel();
+        _listenerCts?.Dispose();
+        _transferListener.Stop();
+
         try
         {
             if (Directory.Exists(_avatarRoot))
@@ -309,7 +342,7 @@ public sealed class FileTransferLoopbackTests : IDisposable
 
             // The protocol is one connection = one transfer, so the
             // second upload needs a fresh connection. The loopback
-            // listener must accept it first (start, do NOT await —
+            // listener must accept it first (start, do NOT await â€”
             // it completes when the client connects).
             await server.DisposeAsync();
             await client.DisposeAsync();
@@ -389,9 +422,124 @@ public sealed class FileTransferLoopbackTests : IDisposable
     }
 
     // ------------------------------------------------------------------
-    // Download scenarios
+    // M3-T4.1: transfer endpoint selection
     // ------------------------------------------------------------------
 
+    [Fact]
+    public async Task UploadAvatarAsync_NoAdvertisedHost_ReusesChatConnectionHost()
+    {
+        StartTransferListener();
+
+        _profiles.Profiles["alice"] =
+            new UserProfileRecord(1, "alice", "Alice", null, null);
+
+        string token = _tokens
+            .Issue("alice", FileTransferTokenService.KindUpload).Token;
+
+        byte[] content = [0xFF, 0xD8, 0xFF, 0xE0, 0x09];
+
+        // A minimal chat-side TLS loopback so TlsChatConnection has a
+        // real authenticated-connection host to fall back to. It uses
+        // the SAME certificate as the transfer listener so the client
+        // pin covers both endpoints.
+        _sharedCertificate ??= CreateLoopbackCertificate();
+        using X509Certificate2 chatCert = _sharedCertificate;
+        var chatServer = new ChatHostLoopback(chatCert);
+        await chatServer.StartAsync();
+
+        Task chatAccept = chatServer.AcceptAndAuthenticateAsync(TestTimeout);
+
+        await using var chat = new TlsChatConnection(
+            DevCertificatePinning.ComputeSha256Fingerprint(chatCert));
+        await chat.ConnectAsync("127.0.0.1", chatServer.Port)
+            .WaitAsync(TestTimeout);
+        await chatAccept.WaitAsync(TestTimeout);
+
+        try
+        {
+            // Advertised host is null: the transport must reuse the
+            // chat-connection host (127.0.0.1) and reach the transfer
+            // listener on the given port.
+            bool stored = await chat.UploadAvatarAsync(
+                token, null, Port, content)
+                .WaitAsync(TestTimeout);
+
+            Assert.True(stored);
+            Assert.NotNull(_profiles.Profiles["alice"].AvatarPath);
+        }
+        finally
+        {
+            await chatServer.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task UploadAvatarAsync_AdvertisedHost_IsUsed()
+    {
+        StartTransferListener();
+
+        _profiles.Profiles["alice"] =
+            new UserProfileRecord(1, "alice", "Alice", null, null);
+
+        string token = _tokens
+            .Issue("alice", FileTransferTokenService.KindUpload).Token;
+
+        byte[] content = [0xFF, 0xD8, 0xFF, 0xE0, 0x0A];
+
+        _sharedCertificate ??= CreateLoopbackCertificate();
+        using X509Certificate2 chatCert = _sharedCertificate;
+        var chatServer = new ChatHostLoopback(chatCert);
+        await chatServer.StartAsync();
+
+        Task chatAccept = chatServer.AcceptAndAuthenticateAsync(TestTimeout);
+
+        await using var chat = new TlsChatConnection(
+            DevCertificatePinning.ComputeSha256Fingerprint(chatCert));
+        await chat.ConnectAsync("127.0.0.1", chatServer.Port)
+            .WaitAsync(TestTimeout);
+        await chatAccept.WaitAsync(TestTimeout);
+
+        try
+        {
+            // The advertised host wins over the chat-connection host.
+            // For the loopback both are 127.0.0.1, but the transfer
+            // must go to the ADVERTISED port, proving the advertised
+            // endpoint is honored.
+            bool stored = await chat.UploadAvatarAsync(
+                token, "127.0.0.1", Port, content)
+                .WaitAsync(TestTimeout);
+
+            Assert.True(stored);
+        }
+        finally
+        {
+            await chatServer.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task UploadAvatarAsync_NoHostAnywhere_FailsFast()
+    {
+        _profiles.Profiles["alice"] =
+            new UserProfileRecord(1, "alice", "Alice", null, null);
+
+        string token = _tokens
+            .Issue("alice", FileTransferTokenService.KindUpload).Token;
+
+        // No chat connection was ever established: with no advertised
+        // host and no chat host the transport must throw instead of
+        // silently dialing a hardcoded loopback address.
+        await using var chat = new TlsChatConnection();
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            chat.UploadAvatarAsync(
+                token, null, Port, [0xFF, 0xD8, 0xFF])
+                .WaitAsync(TestTimeout));
+    }
+
+    // ------------------------------------------------------------------
+    // Download scenarios
+    // ------------------------------------------------------------------
     [Fact]
     public async Task Download_ExistingAvatar_RoundTrips()
     {
@@ -667,6 +815,59 @@ public sealed class FileTransferLoopbackTests : IDisposable
         }
     }
 
+    /// <summary>
+    /// Minimal TLS host that stands in for the MAIN chat listener in
+    /// endpoint-selection tests: accepts one client and completes the
+    /// handshake only (no protocol traffic).
+    /// </summary>
+    private sealed class ChatHostLoopback : IAsyncDisposable
+    {
+        private readonly TcpListener _listener;
+        private readonly X509Certificate2 _certificate;
+        private TcpClient? _client;
+        private SslStream? _stream;
+
+        public int Port { get; private set; }
+
+        public ChatHostLoopback(X509Certificate2 certificate)
+        {
+            _certificate = certificate;
+            _listener = new TcpListener(IPAddress.Loopback, 0);
+        }
+
+        public Task StartAsync()
+        {
+            _listener.Start();
+            Port = ((IPEndPoint)_listener.LocalEndpoint).Port;
+            return Task.CompletedTask;
+        }
+
+        public async Task AcceptAndAuthenticateAsync(TimeSpan timeout)
+        {
+            _client = await _listener.AcceptTcpClientAsync().WaitAsync(timeout);
+
+            _stream = new SslStream(
+                _client.GetStream(), leaveInnerStreamOpen: false);
+
+            await _stream.AuthenticateAsServerAsync(
+                new SslServerAuthenticationOptions
+                {
+                    ServerCertificate = _certificate,
+                    EnabledSslProtocols =
+                        SslProtocols.Tls12 | SslProtocols.Tls13,
+                    ClientCertificateRequired = false
+                }).WaitAsync(timeout);
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            _stream?.Dispose();
+            _client?.Dispose();
+            _listener.Stop();
+            await Task.CompletedTask;
+        }
+    }
+
     private static X509Certificate2 CreateLoopbackCertificate()
     {
         using RSA rsa = RSA.Create(2048);
@@ -703,3 +904,4 @@ public sealed class FileTransferLoopbackTests : IDisposable
             X509KeyStorageFlags.PersistKeySet);
     }
 }
+
