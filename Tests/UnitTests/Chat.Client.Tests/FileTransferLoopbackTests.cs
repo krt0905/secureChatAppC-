@@ -751,6 +751,23 @@ public sealed class FileTransferLoopbackTests : IDisposable
 
             return Task.FromResult<IReadOnlyList<UserProfileRecord>>(matches);
         }
+
+        /// <summary>M4-T2: in-memory settings read (defaults to EVERYONE).</summary>
+        public Task<UserSettingsRecord?> GetSettingsAsync(
+            long userId, CancellationToken cancellationToken = default)
+        {
+            var match = Profiles.Values
+                .FirstOrDefault(p => p.UserId == userId);
+
+            return Task.FromResult<UserSettingsRecord?>(match is null
+                ? null
+                : new UserSettingsRecord(
+                    match.UserId,
+                    NotificationsEnabled: true,
+                    ShowOnlineStatus: true,
+                    ShowReadReceipts: true,
+                    FriendRequestVisibility: "EVERYONE"));
+        }
     }
 
     /// <summary>
