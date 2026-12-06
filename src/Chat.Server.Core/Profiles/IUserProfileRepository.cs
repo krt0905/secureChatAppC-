@@ -70,4 +70,17 @@ public interface IUserProfileRepository
         long userId,
         string storageName,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Searches for users whose username or display name partially
+    /// matches the query, case-insensitively (M4-T1, P0 USER-04).
+    /// Returns at most <paramref name="maxResults"/> profiles in
+    /// deterministic order (username ascending, ordinal), excluding
+    /// the given requesting account. Only public data is returned.
+    /// </summary>
+    Task<IReadOnlyList<UserProfileRecord>> SearchAsync(
+        string query,
+        string excludeNormalizedUsername,
+        int maxResults,
+        CancellationToken cancellationToken = default);
 }
