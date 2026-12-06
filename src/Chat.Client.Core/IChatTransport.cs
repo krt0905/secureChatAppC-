@@ -158,6 +158,33 @@ public interface IChatTransport : IAsyncDisposable
         CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Sends private.send and awaits the correlated private.result
+    /// (15 s timeout). M4-T5. Exactly one address form is required:
+    /// an existing conversation id OR a recipient username (the
+    /// server finds-or-creates the unique PRIVATE conversation).
+    /// operationId is the client idempotency token — a retry with the
+    /// same token returns the original message instead of duplicating.
+    /// </summary>
+    Task<Contracts.PrivateSendResult> SendPrivateMessageAsync(
+        long? conversationId,
+        string? recipientUsername,
+        Guid operationId,
+        string text,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Sends private.history_get and awaits the correlated
+    /// private.history_result (15 s timeout). M4-T5. Keyset
+    /// pagination: beforeMessageId=null returns the newest page;
+    /// limit is clamped server-side to 1..50.
+    /// </summary>
+    Task<Contracts.PrivateHistoryResult> GetPrivateHistoryAsync(
+        long conversationId,
+        long? beforeMessageId,
+        int? limit,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Requests a single-use avatar upload token on the main
     /// connection (users.avatar_upload_token →
     /// users.avatar_token_result, 15 s timeout). M3-T4. The actual
