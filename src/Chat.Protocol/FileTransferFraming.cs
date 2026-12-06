@@ -14,12 +14,20 @@ public static class FileTransferLimits
     /// Hard cap on any single file-transfer payload. Avatars are capped
     /// at <see cref="MaxAvatarBytes"/>; the extra headroom exists so a
     /// future M6 attachment type can raise the per-type limit without
-    /// changing the framing contract.
+    /// changing the framing contract. 128 MB covers the anticipated
+    /// 100 MB attachment ceiling with margin (M3-T4.1).
     /// </summary>
-    public const long MaxTransferBytes = 64 * 1024 * 1024;
+    public const long MaxTransferBytes = 128 * 1024 * 1024;
 
     /// <summary>Transfer token lifetime.</summary>
     public static readonly TimeSpan TokenLifetime = TimeSpan.FromSeconds(60);
+
+    /// <summary>
+    /// Default TCP port of the dedicated file-transfer listener. The
+    /// server may override it via configuration (CHATAPP_TRANSFER_PORT);
+    /// this constant is only the documented fallback.
+    /// </summary>
+    public const int DefaultTransferPort = 5001;
 }
 
 /// <summary>
@@ -132,6 +140,103 @@ public static class FileTransferFraming
         byte[] header = WriteHeader(payload.Length);
         await stream.WriteAsync(header, cancellationToken);
         await stream.WriteAsync(payload, cancellationToken);
+        await stream.FlushAsync(cancellationToken);
+    }
+
+    // ------------------------------------------------------------------
+    // Streaming path (M3-T4.1)
+    //
+    // The buffered helpers above are fine for 5 MB avatars, but a future
+    // 100 MB attachment (M6) must never be materialized as one byte[] —
+    // neither on the wire nor in memory. The helpers below copy a
+    // payload in fixed-size chunks between the transfer stream and any
+    // Stream (typically a FileStream), keeping memory bounded regardless
+    // of payload size. The wire format is unchanged.
+    // ------------------------------------------------------------------
+
+    /// <summary>Chunk size for streaming copies (64 KB).</summary>
+    public const int StreamCopyBufferSize = 64 * 1024;
+
+    /// <summary>
+    /// Reads a payload of exactly <paramref name="length"/> bytes (the
+    /// length must already have been validated via
+    /// <see cref="ReadHeaderAsync"/>) and copies it to
+    /// <paramref name="target"/> in chunks. Memory use is bounded by
+    /// <see cref="StreamCopyBufferSize"/> no matter how large the
+    /// payload is. Throws <see cref="EndOfStreamException"/> when the
+    /// peer disconnects mid-transfer.
+    /// </summary>
+    public static async Task CopyPayloadToStreamAsync(
+        Stream stream,
+        long length,
+        Stream target,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(length);
+
+        byte[] buffer = new byte[StreamCopyBufferSize];
+        long remaining = length;
+
+        while (remaining > 0)
+        {
+            int chunk = (int)Math.Min(buffer.Length, remaining);
+
+            int read = await stream.ReadAsync(
+                buffer.AsMemory(0, chunk), cancellationToken);
+
+            if (read == 0)
+                throw new EndOfStreamException(
+                    "Connection closed in the middle of a transfer.");
+
+            await target.WriteAsync(
+                buffer.AsMemory(0, read), cancellationToken);
+
+            remaining -= read;
+        }
+
+        await target.FlushAsync(cancellationToken);
+    }
+
+    /// <summary>
+    /// Writes a complete transfer (length header + payload) where the
+    /// payload is streamed from <paramref name="source"/> in chunks.
+    /// <paramref name="length"/> is the exact payload size; the source
+    /// must provide exactly that many bytes. Memory use is bounded by
+    /// <see cref="StreamCopyBufferSize"/>.
+    /// </summary>
+    public static async Task WriteFromStreamAsync(
+        Stream stream,
+        Stream source,
+        long length,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(length);
+
+        // The 4-byte length header is an int32; the framing therefore
+        // supports payloads up to 2 GB (far beyond the 100 MB M6 target).
+        byte[] header = WriteHeader(checked((int)length));
+        await stream.WriteAsync(header, cancellationToken);
+
+        byte[] buffer = new byte[StreamCopyBufferSize];
+        long remaining = length;
+
+        while (remaining > 0)
+        {
+            int chunk = (int)Math.Min(buffer.Length, remaining);
+
+            int read = await source.ReadAsync(
+                buffer.AsMemory(0, chunk), cancellationToken);
+
+            if (read == 0)
+                throw new EndOfStreamException(
+                    "Source stream ended before the payload was complete.");
+
+            await stream.WriteAsync(
+                buffer.AsMemory(0, read), cancellationToken);
+
+            remaining -= read;
+        }
+
         await stream.FlushAsync(cancellationToken);
     }
 }
