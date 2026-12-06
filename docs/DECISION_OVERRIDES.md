@@ -5,6 +5,7 @@
 | Topic | Current approved rule | Supersedes |
 |---|---|---|
 | Private chat | Any authenticated user may directly message another, except blocked sender; no friend requirement and no Message Request | SRS/SAD friends-only private messaging text |
+| Communication blocking (approved 2026-12-07) | Blocking prevents private communication in BOTH directions: a private message is rejected when EITHER user has blocked the other (IsBlockedAsync(sender, recipient) OR IsBlockedAsync(recipient, sender)). The blocked_users table remains directional — no reverse row is created automatically, and Unblock still removes only the blocker's own row. Applies to both address forms (recipientUsername and conversationId). Blocked messages are never persisted or forwarded; existing conversations and history are untouched. | Earlier M4-T5 directional rule "only recipient-blocks-sender rejects; sender blocking recipient does not prevent the send" |
 | Group roles | ADMIN and MEMBER only; equal admins; no OWNER or ownership transfer; last admin cannot leave without replacement | Earlier owner/admin/member designs |
 | Group invite | Any member may invite; invitee accepts; admin approves/rejects; admin chooses full history or from join | Earlier admin-direct-add and no-history-by-default descriptions |
 | Group membership | Each join is a separate interval; only active members access history from server; rejoin requires approval | Simplified membership models |
