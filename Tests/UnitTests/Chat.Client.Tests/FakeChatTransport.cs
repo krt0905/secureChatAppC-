@@ -392,6 +392,92 @@ internal sealed class FakeChatTransport : IChatTransport
     }
 
     // ------------------------------------------------------------------
+    // M4-T4: blocking simulation
+    // ------------------------------------------------------------------
+
+    /// <summary>Users the fake "server" holds as blocked by the
+    /// caller ("self"), keyed by username. Directional: only the
+    /// caller's own blocks are tracked.</summary>
+    public ConcurrentDictionary<string, (string DisplayName, string? AvatarPath)>
+        BlockedUsers { get; } = new();
+
+    /// <summary>When true, block/unblock/list requests fail with
+    /// "unauthorized".</summary>
+    public bool FailBlocks { get; set; }
+
+    /// <summary>When true, unblock attempts report "not_found"
+    /// (simulates unblocking a user who is not blocked).</summary>
+    public bool FailUnblock { get; set; }
+
+    public Task<Contracts.BlocksResult> BlockUserAsync(
+        string username,
+        CancellationToken cancellationToken = default)
+    {
+        if (FailBlocks)
+        {
+            return Task.FromResult(new Contracts.BlocksResult(
+                false, "unauthorized", "Authentication required.", []));
+        }
+
+        if (username == "self")
+        {
+            return Task.FromResult(new Contracts.BlocksResult(
+                false, "self_block", "You cannot block yourself.", []));
+        }
+
+        // Idempotent: re-blocking an already-blocked user succeeds.
+        BlockedUsers[username] = (username, null);
+
+        return Task.FromResult(new Contracts.BlocksResult(
+            true, "ok", $"Blocked {username}.", []));
+    }
+
+    public Task<Contracts.BlocksResult> UnblockUserAsync(
+        string username,
+        CancellationToken cancellationToken = default)
+    {
+        if (FailBlocks)
+        {
+            return Task.FromResult(new Contracts.BlocksResult(
+                false, "unauthorized", "Authentication required.", []));
+        }
+
+        if (FailUnblock || !BlockedUsers.ContainsKey(username))
+        {
+            return Task.FromResult(new Contracts.BlocksResult(
+                false, "not_found", "This user is not blocked.", []));
+        }
+
+        BlockedUsers.TryRemove(username, out _);
+
+        return Task.FromResult(new Contracts.BlocksResult(
+            true, "ok", $"Unblocked {username}.", []));
+    }
+
+    public Task<Contracts.BlocksResult> ListBlockedUsersAsync(
+        CancellationToken cancellationToken = default)
+    {
+        if (FailBlocks)
+        {
+            return Task.FromResult(new Contracts.BlocksResult(
+                false, "unauthorized", "Authentication required.", []));
+        }
+
+        var items = BlockedUsers
+            .OrderBy(kv => kv.Key, StringComparer.OrdinalIgnoreCase)
+            .Select(kv => new Contracts.BlockedListItem(
+                kv.Key, kv.Value.DisplayName, kv.Value.AvatarPath))
+            .ToList();
+
+        return Task.FromResult(new Contracts.BlocksResult(
+            true, "ok",
+            items.Count == 0
+                ? "You have not blocked anyone."
+                : $"You have blocked {items.Count} user(s).",
+            items));
+    }
+
+    // ------------------------------------------------------------------
     // M3-T4: avatar token/upload/download simulation
     // ------------------------------------------------------------------
 
