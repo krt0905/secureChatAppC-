@@ -349,6 +349,51 @@ public sealed class TlsChatConnection : IChatTransport
     }
 
     /// <summary>
+    /// Sends private.send and awaits the correlated private.result
+    /// (15 s timeout). M4-T5. Exactly one address form is required:
+    /// an existing conversation id OR a recipient username.
+    /// </summary>
+    public async Task<Contracts.PrivateSendResult> SendPrivateMessageAsync(
+        long? conversationId,
+        string? recipientUsername,
+        Guid operationId,
+        string text,
+        CancellationToken cancellationToken = default)
+    {
+        ChatMessage response = await SendProfileRequestAsync(
+            MessageTypes.PrivateSend,
+            new Contracts.PrivateSendRequest(
+                conversationId, recipientUsername, operationId, text),
+            cancellationToken);
+
+        return response.GetPayload<Contracts.PrivateSendResult>()
+            ?? new Contracts.PrivateSendResult(
+                false, "unavailable", "Empty response from server.",
+                0, 0, operationId, DateTimeOffset.MinValue);
+    }
+
+    /// <summary>
+    /// Sends private.history_get and awaits the correlated
+    /// private.history_result (15 s timeout). M4-T5.
+    /// </summary>
+    public async Task<Contracts.PrivateHistoryResult> GetPrivateHistoryAsync(
+        long conversationId,
+        long? beforeMessageId,
+        int? limit,
+        CancellationToken cancellationToken = default)
+    {
+        ChatMessage response = await SendProfileRequestAsync(
+            MessageTypes.PrivateHistoryGet,
+            new Contracts.PrivateHistoryRequest(
+                conversationId, beforeMessageId, limit),
+            cancellationToken);
+
+        return response.GetPayload<Contracts.PrivateHistoryResult>()
+            ?? new Contracts.PrivateHistoryResult(
+                false, "unavailable", "Empty response from server.", [], false);
+    }
+
+    /// <summary>
     /// Requests a single-use avatar upload token (M3-T4). The token
     /// response is correlated by RequestId like the profile flow.
     /// </summary>
@@ -588,12 +633,18 @@ public sealed class TlsChatConnection : IChatTransport
                 // M4-T2: friends.result joins the same map.
                 // M4-T3: friends.list_result joins the same map.
                 // M4-T4: blocks.result joins the same map.
+                // M4-T5: private.result and private.history_result join
+                // the same map. private.received is NOT whitelisted —
+                // it is an unsolicited server-push event and must reach
+                // the MessageReceived subscribers.
                 if (message.Type == MessageTypes.UsersProfileResult ||
                     message.Type == MessageTypes.UsersAvatarTokenResult ||
                     message.Type == MessageTypes.UsersSearchResult ||
                     message.Type == MessageTypes.FriendsResult ||
                     message.Type == MessageTypes.FriendsListResult ||
-                    message.Type == MessageTypes.BlocksResult)
+                    message.Type == MessageTypes.BlocksResult ||
+                    message.Type == MessageTypes.PrivateResult ||
+                    message.Type == MessageTypes.PrivateHistoryResult)
                 {
                     if (_pendingProfile.TryGetValue(
                             message.RequestId, out var profileWaiter))
