@@ -277,4 +277,40 @@ public partial class SearchWindow : Window
         "unavailable" => "Máy chủ tạm thời không phản hồi. Vui lòng thử lại.",
         _ => serverMessage
     };
+
+    /// <summary>
+    /// M4-T5: opens a private chat window with the row's user. The
+    /// button's Tag carries the SearchRow, so the click works
+    /// regardless of which row is selected. No friendship is required
+    /// (approved decision: any authenticated user may directly message
+    /// another, except blocked sender).
+    /// </summary>
+    private void PrivateChatButton_Click(
+        object sender, RoutedEventArgs e)
+    {
+        if (sender is not System.Windows.Controls.Button ||
+            e.Source is not System.Windows.Controls.Button source ||
+            source.Tag is not SearchRow row ||
+            string.IsNullOrWhiteSpace(row.Username))
+        {
+            return;
+        }
+
+        // The logged-in username is resolved from the owner ChatWindow
+        // chain via the transport's authenticated state; the private
+        // window only needs it for display of own lines.
+        string myUsername = Application.Current.Windows
+            .OfType<ChatWindow>()
+            .Select(w => w.OwnedUsername)
+            .FirstOrDefault(u => !string.IsNullOrEmpty(u))
+            ?? "";
+
+        var window = new PrivateChatWindow(
+            _connection, myUsername, row.Username)
+        {
+            Owner = this
+        };
+
+        window.Show();
+    }
 }
