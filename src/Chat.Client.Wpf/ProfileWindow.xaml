@@ -5,7 +5,66 @@
         Height="480" Width="420"
         WindowStartupLocation="CenterOwner"
         ResizeMode="NoResize"
-        Background="#F3F6FB">
+        Background="{DynamicResource WindowBackgroundBrush}">
+
+    <Window.Resources>
+        <!-- M3-T5: theme-aware implicit styles. -->
+        <Style TargetType="Button">
+            <Setter Property="Background"
+                    Value="{DynamicResource AccentBrush}"/>
+            <Setter Property="Foreground"
+                    Value="{DynamicResource AccentForegroundBrush}"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Padding" Value="10,5"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="border"
+                                Background="{TemplateBinding Background}"
+                                CornerRadius="6">
+                            <ContentPresenter
+                                HorizontalAlignment="Center"
+                                VerticalAlignment="Center"
+                                Margin="{TemplateBinding Padding}"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="border"
+                                        Property="Opacity" Value="0.9"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="border"
+                                        Property="Opacity" Value="0.5"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="SecondaryButtonStyle" TargetType="Button"
+               BasedOn="{StaticResource {x:Type Button}}">
+            <Setter Property="Background"
+                    Value="{DynamicResource SecondaryButtonBackgroundBrush}"/>
+            <Setter Property="Foreground"
+                    Value="{DynamicResource SecondaryButtonForegroundBrush}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="BorderBrush"
+                    Value="{DynamicResource SecondaryButtonBorderBrush}"/>
+        </Style>
+
+        <Style TargetType="TextBox">
+            <Setter Property="Background"
+                    Value="{DynamicResource InputBackgroundBrush}"/>
+            <Setter Property="Foreground"
+                    Value="{DynamicResource PrimaryTextBrush}"/>
+            <Setter Property="BorderBrush"
+                    Value="{DynamicResource InputBorderBrush}"/>
+            <Setter Property="CaretBrush"
+                    Value="{DynamicResource PrimaryTextBrush}"/>
+        </Style>
+    </Window.Resources>
 
     <Grid Margin="20">
         <Grid.RowDefinitions>
@@ -25,7 +84,7 @@
                    Text="Hồ sơ"
                    FontSize="20"
                    FontWeight="Bold"
-                   Foreground="#172033"
+                   Foreground="{DynamicResource PrimaryTextBrush}"
                    Margin="0,0,0,14"/>
 
         <!-- M3-T4: avatar display + upload/remove (own profile only). -->
@@ -35,8 +94,8 @@
             <Border Width="96"
                     Height="96"
                     CornerRadius="8"
-                    Background="#E4E7EC"
-                    BorderBrush="#C6CDD8"
+                    Background="{DynamicResource AvatarPlaceholderBrush}"
+                    BorderBrush="{DynamicResource AvatarPlaceholderBorderBrush}"
                     BorderThickness="1">
                 <Image x:Name="AvatarImage"
                        Stretch="UniformToFill"
@@ -46,7 +105,7 @@
                         VerticalAlignment="Center">
                 <Button x:Name="UploadAvatarButton"
                         Content="Tải ảnh đại diện..."
-                        Padding="10,5"
+                        Style="{StaticResource SecondaryButtonStyle}"
                         Click="UploadAvatarButton_Click"/>
                 <!-- M3-T4 final verification: avatar removal is NOT part
                      of P0; the button stays hidden until an approved
@@ -61,7 +120,7 @@
 
         <TextBlock Grid.Row="2"
                    Text="Tên đăng nhập (không thể thay đổi):"
-                   Foreground="#5A6B82"
+                   Foreground="{DynamicResource SecondaryTextBrush}"
                    Margin="0,0,0,4"/>
 
         <TextBox Grid.Row="3"
@@ -70,11 +129,11 @@
                  IsEnabled="False"
                  Padding="8"
                  Margin="0,0,0,12"
-                 Background="#E4E7EC"/>
+                 Background="{DynamicResource InputDisabledBackgroundBrush}"/>
 
         <TextBlock Grid.Row="4"
                    Text="Tên hiển thị:"
-                   Foreground="#5A6B82"
+                   Foreground="{DynamicResource SecondaryTextBrush}"
                    Margin="0,0,0,4"/>
 
         <TextBox Grid.Row="5"
@@ -85,7 +144,7 @@
 
         <TextBlock Grid.Row="6"
                    x:Name="StatusText"
-                   Foreground="#C0392B"
+                   Foreground="{DynamicResource ErrorTextBrush}"
                    TextWrapping="Wrap"
                    Margin="0,4,0,0"/>
 
@@ -96,14 +155,12 @@
             <Button x:Name="SaveButton"
                     Content="Lưu tên hiển thị"
                     Padding="14,7"
-                    Background="#3978F6"
-                    Foreground="White"
                     FontWeight="SemiBold"
-                    BorderThickness="0"
                     Click="SaveButton_Click"/>
             <Button Content="Đóng"
                     Padding="14,7"
                     Margin="10,0,0,0"
+                    Style="{StaticResource SecondaryButtonStyle}"
                     IsCancel="True"/>
         </StackPanel>
     </Grid>
