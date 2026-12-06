@@ -58,7 +58,10 @@ public static class ServerServiceConfig
 
         // M3-T4: avatar file transfer. The token service and storage
         // are singletons so issued tickets and stored files outlive
-        // individual connections.
+        // individual connections. M3-T4.1: the advertised transfer
+        // endpoint comes from the environment (CHATAPP_TRANSFER_HOST /
+        // CHATAPP_TRANSFER_PORT); no hardcoded host advertisement.
+        services.AddSingleton(FileTransferEndpointOptions.FromEnvironment());
         services.AddSingleton<IFileTransferTokenService, FileTransferTokenService>();
         services.AddSingleton<IFileStorage, FileSystemAvatarStorage>();
         services.AddSingleton<AvatarUploadTokenMessageHandler>();
