@@ -189,6 +189,82 @@ internal sealed class FakeChatTransport : IChatTransport
             "self", displayName, null, null));
     }
 
+    // ------------------------------------------------------------------
+    // M3-T4: avatar token/upload/download simulation
+    // ------------------------------------------------------------------
+
+    /// <summary>When true, avatar token requests fail with "unauthorized".</summary>
+    public bool FailAvatarRequests { get; set; }
+
+    /// <summary>When true, avatar transfers are rejected by the "server".</summary>
+    public bool FailAvatarTransfer { get; set; }
+
+    /// <summary>Avatar bytes the fake "server" stores, keyed by username.</summary>
+    public ConcurrentDictionary<string, byte[]> Avatars { get; } = new();
+
+    public Task<Contracts.UsersAvatarTokenResult> RequestAvatarUploadTokenAsync(
+        CancellationToken cancellationToken = default)
+    {
+        if (FailAvatarRequests)
+        {
+            return Task.FromResult(new Contracts.UsersAvatarTokenResult(
+                false, "unauthorized", "Authentication required.",
+                null, null, null, null, null, null));
+        }
+
+        return Task.FromResult(new Contracts.UsersAvatarTokenResult(
+            true, "ok", "Upload token issued.",
+            "fake-upload-token", "127.0.0.1", 5001, null, null, null));
+    }
+
+    public Task<Contracts.UsersAvatarTokenResult> RequestAvatarDownloadTokenAsync(
+        string? username,
+        CancellationToken cancellationToken = default)
+    {
+        if (FailAvatarRequests ||
+            !Avatars.ContainsKey(username ?? "self"))
+        {
+            return Task.FromResult(new Contracts.UsersAvatarTokenResult(
+                false, "not_found", "Avatar not found.",
+                null, null, null, null, null, null));
+        }
+
+        return Task.FromResult(new Contracts.UsersAvatarTokenResult(
+            true, "ok", "Download token issued.",
+            "fake-download-token", "127.0.0.1", 5001,
+            "stored-avatar", null, null));
+    }
+
+    public Task<bool> UploadAvatarAsync(
+        string transferToken,
+        string host,
+        int port,
+        byte[] content,
+        CancellationToken cancellationToken = default)
+    {
+        if (FailAvatarTransfer)
+            return Task.FromResult(false);
+
+        Avatars["self"] = content;
+        return Task.FromResult(true);
+    }
+
+    public Task<(byte[] Content, string ContentType)?> DownloadAvatarAsync(
+        string transferToken,
+        string host,
+        int port,
+        CancellationToken cancellationToken = default)
+    {
+        if (FailAvatarTransfer ||
+            !Avatars.TryGetValue("self", out byte[]? content))
+        {
+            return Task.FromResult<(byte[], string)?>(null);
+        }
+
+        return Task.FromResult<(byte[], string)?>(
+            (content, "image/png"));
+    }
+
     /// <summary>Simulates a connection drop.</summary>
     public void SimulateDisconnect()
     {
