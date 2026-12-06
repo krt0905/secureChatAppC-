@@ -44,6 +44,16 @@ public static class MessageTypes
     public const string FriendsRespond = "friends.respond";
     public const string FriendsResult = "friends.result";
 
+    // Friend list & remove (M4-T3, P0 FRIEND-01/05).
+    // friends.list       — list the caller's accepted friendships.
+    // friends.list_result— response to friends.list (own type because
+    //                      the row shape differs from friends.result).
+    // friends.remove     — remove an existing friendship by username;
+    //                      responds with the existing friends.result.
+    public const string FriendsList = "friends.list";
+    public const string FriendsListResult = "friends.list_result";
+    public const string FriendsRemove = "friends.remove";
+
     // File transfer (M3-T4, P0 USER-03 avatar upload/download).
     // users.avatar_upload_token / users.avatar_download_token are
     // request/response envelopes on the MAIN chat connection; they
