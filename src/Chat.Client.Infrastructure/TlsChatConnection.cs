@@ -261,6 +261,41 @@ public sealed class TlsChatConnection : IChatTransport
     }
 
     /// <summary>
+    /// Sends friends.list and awaits the correlated
+    /// friends.list_result (15 s timeout). M4-T3.
+    /// </summary>
+    public async Task<Contracts.FriendsListResult> ListFriendsAsync(
+        CancellationToken cancellationToken = default)
+    {
+        ChatMessage response = await SendProfileRequestAsync(
+            MessageTypes.FriendsList,
+            new Contracts.FriendsListRequest(),
+            cancellationToken);
+
+        return response.GetPayload<Contracts.FriendsListResult>()
+            ?? new Contracts.FriendsListResult(
+                false, "unavailable", "Empty response from server.", []);
+    }
+
+    /// <summary>
+    /// Sends friends.remove and awaits the correlated friends.result
+    /// (15 s timeout). M4-T3.
+    /// </summary>
+    public async Task<Contracts.FriendsResult> RemoveFriendAsync(
+        string username,
+        CancellationToken cancellationToken = default)
+    {
+        ChatMessage response = await SendProfileRequestAsync(
+            MessageTypes.FriendsRemove,
+            new Contracts.FriendsRemoveRequest(username),
+            cancellationToken);
+
+        return response.GetPayload<Contracts.FriendsResult>()
+            ?? new Contracts.FriendsResult(
+                false, "unavailable", "Empty response from server.", []);
+    }
+
+    /// <summary>
     /// Requests a single-use avatar upload token (M3-T4). The token
     /// response is correlated by RequestId like the profile flow.
     /// </summary>
@@ -498,10 +533,12 @@ public sealed class TlsChatConnection : IChatTransport
                 // request/response correlation map.
                 // M4-T1: users.search_result joins the same map.
                 // M4-T2: friends.result joins the same map.
+                // M4-T3: friends.list_result joins the same map.
                 if (message.Type == MessageTypes.UsersProfileResult ||
                     message.Type == MessageTypes.UsersAvatarTokenResult ||
                     message.Type == MessageTypes.UsersSearchResult ||
-                    message.Type == MessageTypes.FriendsResult)
+                    message.Type == MessageTypes.FriendsResult ||
+                    message.Type == MessageTypes.FriendsListResult)
                 {
                     if (_pendingProfile.TryGetValue(
                             message.RequestId, out var profileWaiter))
