@@ -123,6 +123,56 @@ public static class Contracts
         IReadOnlyList<UsersSearchItem> Users);
 
     // ------------------------------------------------------------------
+    // Friend requests (M4-T2, P0 FRIEND-02/03/04)
+    // ------------------------------------------------------------------
+
+    /// <summary>Action carried by "friends.respond". Only Accept and
+    /// Reject exist; there is no server-side cancel in M4-T2
+    /// (FRIEND-05 cancel is P1).</summary>
+    public static class FriendRequestActions
+    {
+        public const string Accept = "accept";
+        public const string Reject = "reject";
+    }
+
+    /// <summary>Payload for "friends.request". The target is addressed
+    /// by username (normalized server-side); the server resolves the
+    /// account id and preserves the directional sender_id/receiver_id
+    /// semantics — the caller is always the sender.</summary>
+    public sealed record FriendsSendRequest(string Username);
+
+    /// <summary>Payload for "friends.respond". RequestId is the
+    /// friend-request id (not the envelope correlation id) and must
+    /// reference a PENDING request addressed to the caller.</summary>
+    public sealed record FriendsRespondRequest(long RequestId, string Action);
+
+    /// <summary>Payload for "friends.list_incoming". Empty — the
+    /// server always returns the CALLER's pending incoming requests;
+    /// there is no way to address another user's inbox.</summary>
+    public sealed record FriendsListIncomingRequest();
+
+    /// <summary>One pending incoming friend request inside
+    /// "friends.result". Only public sender data is included.</summary>
+    public sealed record FriendsRequestItem(
+        long RequestId,
+        string SenderUsername,
+        string SenderDisplayName,
+        DateTimeOffset CreatedAtUtc);
+
+    /// <summary>Payload for "friends.result" — the single response
+    /// type for friends.request, friends.list_incoming and
+    /// friends.respond. Success=false carries an ErrorCode (e.g.
+    /// "unauthorized", "invalid_username", "self_request",
+    /// "duplicate_pending", "reverse_pending", "cooldown",
+    /// "not_found", "forbidden", "invalid_action", "unavailable").
+    /// Items is non-empty only for a successful list_incoming.</summary>
+    public sealed record FriendsResult(
+        bool Success,
+        string ErrorCode,
+        string Message,
+        IReadOnlyList<FriendsRequestItem> Items);
+
+    // ------------------------------------------------------------------
     // File transfer / avatar (M3-T4, P0 USER-03)
     // ------------------------------------------------------------------
 
