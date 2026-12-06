@@ -69,4 +69,50 @@ internal sealed class FakeMessageRepository : IMessageRepository
         HistoryCalls.Add((beforeId, limit));
         return Task.FromResult(HistoryResult);
     }
+
+    // ------------------------------------------------------------------
+    // M4-T5: conversation-scoped (private) messaging
+    // ------------------------------------------------------------------
+
+    /// <summary>Result returned by the next SavePrivateAsync call.</summary>
+    public SavedPrivateMessage? SavedPrivateResult { get; set; }
+
+    /// <summary>Rows returned by GetPrivateHistoryAsync.</summary>
+    public List<PrivateMessageRow> PrivateHistoryResult { get; set; } = new();
+
+    /// <summary>When true, SavePrivateAsync throws (storage failure).</summary>
+    public bool ThrowOnSavePrivate { get; set; }
+
+    /// <summary>When true, GetPrivateHistoryAsync throws (storage failure).</summary>
+    public bool ThrowOnGetPrivateHistory { get; set; }
+
+    public List<(long ConversationId, long SenderAccountId, Guid OperationId, string Text)>
+        SavedPrivateCalls { get; } = new();
+
+    public List<(long ConversationId, long? BeforeId, int Limit)> PrivateHistoryCalls { get; } = new();
+
+    public Task<SavedPrivateMessage?> SavePrivateAsync(
+        long conversationId,
+        long senderAccountId,
+        Guid operationId,
+        string text,
+        CancellationToken cancellationToken = default)
+    {
+        if (ThrowOnSavePrivate)
+            throw new Npgsql.NpgsqlException();
+
+        SavedPrivateCalls.Add((conversationId, senderAccountId, operationId, text));
+        return Task.FromResult(SavedPrivateResult);
+    }
+
+    public Task<List<PrivateMessageRow>> GetPrivateHistoryAsync(
+        long conversationId, long? beforeId, int limit,
+        CancellationToken cancellationToken = default)
+    {
+        if (ThrowOnGetPrivateHistory)
+            throw new Npgsql.NpgsqlException();
+
+        PrivateHistoryCalls.Add((conversationId, beforeId, limit));
+        return Task.FromResult(PrivateHistoryResult);
+    }
 }
