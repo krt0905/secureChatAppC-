@@ -60,6 +60,12 @@ public static class ServerServiceConfig
         // per handler — same dispatcher rule as above).
         services.AddSingleton<UserSearchMessageHandler>();
 
+        // M4-T2: friend-request handlers (one message type each —
+        // friends.request, friends.list_incoming, friends.respond).
+        services.AddSingleton<FriendRequestMessageHandler>();
+        services.AddSingleton<FriendListIncomingMessageHandler>();
+        services.AddSingleton<FriendRespondMessageHandler>();
+
         // M3-T4: avatar file transfer. The token service and storage
         // are singletons so issued tickets and stored files outlive
         // individual connections. M3-T4.1: the advertised transfer
@@ -80,6 +86,9 @@ public static class ServerServiceConfig
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<UserProfileMessageHandler>());
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<UserProfileUpdateMessageHandler>());
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<UserSearchMessageHandler>());
+        services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<FriendRequestMessageHandler>());
+        services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<FriendListIncomingMessageHandler>());
+        services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<FriendRespondMessageHandler>());
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<AvatarUploadTokenMessageHandler>());
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<AvatarDownloadTokenMessageHandler>());
 
