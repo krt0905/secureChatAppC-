@@ -54,6 +54,19 @@ public static class MessageTypes
     public const string FriendsListResult = "friends.list_result";
     public const string FriendsRemove = "friends.remove";
 
+    // Blocking & unblocking (M4-T4, P0 BLOCK-01/02/03).
+    // blocks.add        — block a user by username; removes any
+    //                     existing friendship atomically.
+    // blocks.remove     — unblock a previously blocked user; only
+    //                     the blocker may unblock.
+    // blocks.list       — list the caller's blocked users.
+    // blocks.result     — single response type for all three; the
+    //                     list variant carries BlockedListItem rows.
+    public const string BlocksAdd = "blocks.add";
+    public const string BlocksRemove = "blocks.remove";
+    public const string BlocksList = "blocks.list";
+    public const string BlocksResult = "blocks.result";
+
     // File transfer (M3-T4, P0 USER-03 avatar upload/download).
     // users.avatar_upload_token / users.avatar_download_token are
     // request/response envelopes on the MAIN chat connection; they
