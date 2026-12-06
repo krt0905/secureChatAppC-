@@ -56,6 +56,10 @@ public static class ServerServiceConfig
         // own registration or the envelope is silently dropped.
         services.AddSingleton<UserProfileUpdateMessageHandler>();
 
+        // M4-T1: dedicated handler for users.search (one message type
+        // per handler — same dispatcher rule as above).
+        services.AddSingleton<UserSearchMessageHandler>();
+
         // M3-T4: avatar file transfer. The token service and storage
         // are singletons so issued tickets and stored files outlive
         // individual connections. M3-T4.1: the advertised transfer
@@ -75,6 +79,7 @@ public static class ServerServiceConfig
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<HistoryMessageHandler>());
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<UserProfileMessageHandler>());
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<UserProfileUpdateMessageHandler>());
+        services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<UserSearchMessageHandler>());
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<AvatarUploadTokenMessageHandler>());
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<AvatarDownloadTokenMessageHandler>());
 
