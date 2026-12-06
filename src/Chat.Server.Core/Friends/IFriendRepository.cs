@@ -68,10 +68,17 @@ public sealed record FriendRequestSummary(
     string SenderDisplayName,
     DateTimeOffset CreatedAtUtc);
 
+/// <summary>One accepted friend (M4-T3). Public data only.</summary>
+public sealed record FriendSummary(
+    long FriendId,
+    string Username,
+    string DisplayName,
+    string? AvatarPath);
+
 /// <summary>
 /// Friend-request persistence contract (M4-T2, P0 FRIEND-02/03/04).
 /// Implemented by <c>EfFriendRepository</c> (Chat.Server.Infrastructure).
-///
+///</summary>
 /// Directional semantics are preserved end to end: sender_id is the
 /// requesting account, receiver_id the addressed account; no method
 /// ever reorders these fields. Unordered uniqueness of PENDING pairs
@@ -133,5 +140,30 @@ public interface IFriendRepository
     Task<bool> AreFriendsAsync(
         long userId1,
         long userId2,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Returns the caller's accepted friends (M4-T3, P0 FRIEND-01),
+    /// ordered by username. Friendship is bidirectional: a canonical
+    /// row (user_id_1 &lt; user_id_2) is visible to BOTH participants,
+    /// and each friend appears exactly once. Public data only
+    /// (username, display name, avatar reference).
+    /// </summary>
+    Task<IReadOnlyList<FriendSummary>> ListFriendsAsync(
+        long userId,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Removes the friendship between <paramref name="userId"/> and
+    /// <paramref name="friendId"/> (M4-T3, P0 FRIEND-05). Only the
+    /// friendship row is deleted: neither account, nor message
+    /// history, nor any block state is touched. Returns false when no
+    /// friendship exists between the two accounts (this includes a
+    /// non-participant attempting to remove someone else's friendship
+    /// — the pair simply does not exist for them).
+    /// </summary>
+    Task<bool> RemoveFriendAsync(
+        long userId,
+        long friendId,
         CancellationToken cancellationToken = default);
 }
