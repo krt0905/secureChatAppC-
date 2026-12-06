@@ -4,6 +4,12 @@
              xmlns:local="clr-namespace:Chat.Client.Wpf"
              StartupUri="MainWindow.xaml">
     <Application.Resources>
-         
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <!-- M3-T5: default theme; ThemeManager.Initialize replaces
+                     this with the persisted choice at startup. -->
+                <ResourceDictionary Source="Themes/LightTheme.xaml"/>
+            </ResourceDictionary.MergedDictionaries>
+        </ResourceDictionary>
     </Application.Resources>
 </Application>
