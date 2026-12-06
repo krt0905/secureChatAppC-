@@ -17,10 +17,12 @@ namespace Chat.Server.Handlers;
 /// - the sender id ALWAYS resolves from the authenticated identity,
 ///   never from a client-supplied field;
 /// - self-messaging is rejected ("self_message");
-/// - blocking is enforced server-side and directionally: the message
-///   is rejected ("blocked") when the RECIPIENT has blocked the
-///   sender. The sender blocking the recipient does NOT prevent the
-///   send;
+/// - blocking is enforced server-side and BIDIRECTIONALLY for private
+///   communication (approved policy change, docs/DECISION_OVERRIDES.md):
+///   the message is rejected ("blocked") when EITHER user has blocked
+///   the other — IsBlockedAsync(sender, recipient) OR
+///   IsBlockedAsync(recipient, sender). The blocked_users table itself
+///   remains directional; no reverse row is ever created automatically;
 /// - exactly one PRIVATE conversation exists per unordered pair
 ///   (canonical MIN/MAX ids, unique index UX_conversations_private_pair);
 ///   it is found or created atomically here;
@@ -195,14 +197,18 @@ public class PrivateMessageHandler : MessageHandlerBase
                 return;
             }
 
-            // Directional block check BEFORE any write: the recipient
-            // blocking the sender rejects the message. The reverse
-            // direction (sender blocked recipient) does not.
+            // Bidirectional block check BEFORE any write (approved
+            // policy change): private communication is prevented when
+            // EITHER user has blocked the other. The blocked_users
+            // rows stay directional; no reverse row is created here.
             bool blocked;
             try
             {
-                blocked = await _friends.IsBlockedAsync(
-                    recipient.Id, sender.Id, context.CancellationToken);
+                blocked =
+                    await _friends.IsBlockedAsync(
+                        sender.Id, recipient.Id, context.CancellationToken) ||
+                    await _friends.IsBlockedAsync(
+                        recipient.Id, sender.Id, context.CancellationToken);
             }
             catch (Exception ex) when (ex is InvalidOperationException or DbException)
             {
@@ -244,6 +250,42 @@ public class PrivateMessageHandler : MessageHandlerBase
             SendResult(context, message.RequestId,
                 false, Contracts.PrivateStatus.NotFound,
                 "Conversation not found.");
+            return;
+        }
+
+        // Bidirectional block check for the conversationId address
+        // form too (approved policy change): the other member's id is
+        // derived from the canonical pair stored on the conversation.
+        long otherMemberId = conversation.UserLowId == sender.Id
+            ? conversation.UserHighId
+            : conversation.UserLowId;
+
+        bool blockedById;
+        try
+        {
+            blockedById =
+                await _friends.IsBlockedAsync(
+                    sender.Id, otherMemberId, context.CancellationToken) ||
+                await _friends.IsBlockedAsync(
+                    otherMemberId, sender.Id, context.CancellationToken);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or DbException)
+        {
+            Logger.LogError(ex,
+                "Private send failed checking blocks {Sender} -> {Recipient} (conversation {ConversationId}).",
+                sender.Id, otherMemberId, conversation.ConversationId);
+
+            SendResult(context, message.RequestId,
+                false, Contracts.PrivateStatus.Unavailable,
+                "Could not send the message. Please try again.");
+            return;
+        }
+
+        if (blockedById)
+        {
+            SendResult(context, message.RequestId,
+                false, Contracts.PrivateStatus.Blocked,
+                "The message could not be delivered.");
             return;
         }
 
