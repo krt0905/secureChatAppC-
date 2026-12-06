@@ -96,11 +96,14 @@ public interface IChatTransport : IAsyncDisposable
     /// Uploads avatar bytes over the dedicated file-transfer TLS
     /// connection using a token previously obtained from
     /// <see cref="RequestAvatarUploadTokenAsync"/>. M3-T4.
+    /// <paramref name="host"/> may be null when the server does not
+    /// advertise a transfer host; the implementation then reuses the
+    /// host of the authenticated chat connection (M3-T4.1).
     /// Returns true when the server accepted and stored the file.
     /// </summary>
     Task<bool> UploadAvatarAsync(
         string transferToken,
-        string host,
+        string? host,
         int port,
         byte[] content,
         CancellationToken cancellationToken = default);
@@ -109,11 +112,14 @@ public interface IChatTransport : IAsyncDisposable
     /// Downloads avatar bytes over the dedicated file-transfer TLS
     /// connection using a token previously obtained from
     /// <see cref="RequestAvatarDownloadTokenAsync"/>. M3-T4.
+    /// <paramref name="host"/> may be null when the server does not
+    /// advertise a transfer host; the implementation then reuses the
+    /// host of the authenticated chat connection (M3-T4.1).
     /// Returns null when the server has no avatar for the user.
     /// </summary>
     Task<(byte[] Content, string ContentType)?> DownloadAvatarAsync(
         string transferToken,
-        string host,
+        string? host,
         int port,
         CancellationToken cancellationToken = default);
 
