@@ -2,13 +2,15 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Hồ sơ người dùng"
-        Height="360" Width="420"
+        Height="480" Width="420"
         WindowStartupLocation="CenterOwner"
         ResizeMode="NoResize"
         Background="#F3F6FB">
 
     <Grid Margin="20">
         <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
@@ -26,12 +28,40 @@
                    Foreground="#172033"
                    Margin="0,0,0,14"/>
 
-        <TextBlock Grid.Row="1"
+        <!-- M3-T4: avatar display + upload/remove (own profile only). -->
+        <StackPanel Grid.Row="1"
+                    Orientation="Horizontal"
+                    Margin="0,0,0,12">
+            <Border Width="96"
+                    Height="96"
+                    CornerRadius="8"
+                    Background="#E4E7EC"
+                    BorderBrush="#C6CDD8"
+                    BorderThickness="1">
+                <Image x:Name="AvatarImage"
+                       Stretch="UniformToFill"
+                       ClipToBounds="True"/>
+            </Border>
+            <StackPanel Margin="12,0,0,0"
+                        VerticalAlignment="Center">
+                <Button x:Name="UploadAvatarButton"
+                        Content="Tải ảnh đại diện..."
+                        Padding="10,5"
+                        Margin="0,0,0,6"
+                        Click="UploadAvatarButton_Click"/>
+                <Button x:Name="RemoveAvatarButton"
+                        Content="Xóa ảnh đại diện"
+                        Padding="10,5"
+                        Click="RemoveAvatarButton_Click"/>
+            </StackPanel>
+        </StackPanel>
+
+        <TextBlock Grid.Row="2"
                    Text="Tên đăng nhập (không thể thay đổi):"
                    Foreground="#5A6B82"
                    Margin="0,0,0,4"/>
 
-        <TextBox Grid.Row="2"
+        <TextBox Grid.Row="3"
                  x:Name="UsernameBox"
                  IsReadOnly="True"
                  IsEnabled="False"
@@ -39,24 +69,24 @@
                  Margin="0,0,0,12"
                  Background="#E4E7EC"/>
 
-        <TextBlock Grid.Row="3"
+        <TextBlock Grid.Row="4"
                    Text="Tên hiển thị:"
                    Foreground="#5A6B82"
                    Margin="0,0,0,4"/>
 
-        <TextBox Grid.Row="4"
+        <TextBox Grid.Row="5"
                  x:Name="DisplayNameBox"
                  MaxLength="100"
                  Padding="8"
                  Margin="0,0,0,6"/>
 
-        <TextBlock Grid.Row="5"
+        <TextBlock Grid.Row="6"
                    x:Name="StatusText"
                    Foreground="#C0392B"
                    TextWrapping="Wrap"
                    Margin="0,4,0,0"/>
 
-        <StackPanel Grid.Row="6"
+        <StackPanel Grid.Row="8"
                     Orientation="Horizontal"
                     HorizontalAlignment="Right"
                     Margin="0,12,0,0">
