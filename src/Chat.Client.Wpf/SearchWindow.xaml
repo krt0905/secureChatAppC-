@@ -161,6 +161,13 @@
                                 AutomationProperties.AutomationId="AddFriendButton"
                                 Click="AddFriendButton_Click"
                                 Tag="{Binding}"/>
+                        <Button Content="Chặn"
+                                Margin="8,0,0,0"
+                                Padding="10,4"
+                                VerticalAlignment="Center"
+                                AutomationProperties.AutomationId="BlockUserButton"
+                                Click="BlockUserButton_Click"
+                                Tag="{Binding}"/>
                     </StackPanel>
                 </DataTemplate>
             </ListBox.ItemTemplate>
