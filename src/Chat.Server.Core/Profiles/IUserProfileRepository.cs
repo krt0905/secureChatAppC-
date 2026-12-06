@@ -83,4 +83,14 @@ public interface IUserProfileRepository
         string excludeNormalizedUsername,
         int maxResults,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Returns the server-side privacy/account settings row for the
+    /// given account id (M4-T2), or null when the account (or its
+    /// settings row) does not exist. Callers treat a null result as
+    /// the column default (friend_request_visibility = EVERYONE).
+    /// </summary>
+    Task<UserSettingsRecord?> GetSettingsAsync(
+        long userId,
+        CancellationToken cancellationToken = default);
 }
