@@ -190,6 +190,50 @@ internal sealed class FakeChatTransport : IChatTransport
     }
 
     // ------------------------------------------------------------------
+    // M4-T1: user search simulation
+    // ------------------------------------------------------------------
+
+    /// <summary>Users the fake "server" can find, keyed by username.</summary>
+    public ConcurrentDictionary<string, (string DisplayName, string? AvatarPath)> SearchableUsers { get; } = new();
+
+    /// <summary>When true, search requests fail with "unauthorized".</summary>
+    public bool FailSearchRequests { get; set; }
+
+    public Task<Contracts.UsersSearchResult> SearchUsersAsync(
+        string query,
+        CancellationToken cancellationToken = default)
+    {
+        if (FailSearchRequests)
+        {
+            return Task.FromResult(new Contracts.UsersSearchResult(
+                false, "unauthorized", "Authentication required.",
+                []));
+        }
+
+        string trimmed = query.Trim();
+
+        if (trimmed.Length is < 1 or > 100)
+        {
+            return Task.FromResult(new Contracts.UsersSearchResult(
+                false, "invalid_query", "Search query is required.",
+                []));
+        }
+
+        var matches = SearchableUsers
+            .Where(kv =>
+                kv.Key.Contains(trimmed, StringComparison.OrdinalIgnoreCase) ||
+                kv.Value.DisplayName.Contains(trimmed, StringComparison.OrdinalIgnoreCase))
+            .OrderBy(kv => kv.Key, StringComparer.Ordinal)
+            .Take(20)
+            .Select(kv => new Contracts.UsersSearchItem(
+                kv.Key, kv.Value.DisplayName, kv.Value.AvatarPath))
+            .ToList();
+
+        return Task.FromResult(new Contracts.UsersSearchResult(
+            true, "ok", "Search completed.", matches));
+    }
+
+    // ------------------------------------------------------------------
     // M3-T4: avatar token/upload/download simulation
     // ------------------------------------------------------------------
 
