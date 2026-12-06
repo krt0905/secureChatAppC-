@@ -1,0 +1,396 @@
+using System.Data.Common;
+using Chat.Protocol;
+using Chat.Server.Core;
+using Chat.Server.Core.Auth;
+using Chat.Server.Core.Friends;
+using Microsoft.Extensions.Logging;
+
+namespace Chat.Server.Handlers;
+
+/// <summary>
+/// Handles "private.send" (M4-T5, P0 MSG-01): an authenticated user
+/// sends a text message to another user.
+///
+/// Business rules (approved decisions, docs/DECISION_OVERRIDES.md):
+/// - NO friendship requirement and no Message Request — any
+///   authenticated user may directly message another;
+/// - the sender id ALWAYS resolves from the authenticated identity,
+///   never from a client-supplied field;
+/// - self-messaging is rejected ("self_message");
+/// - blocking is enforced server-side and directionally: the message
+///   is rejected ("blocked") when the RECIPIENT has blocked the
+///   sender. The sender blocking the recipient does NOT prevent the
+///   send;
+/// - exactly one PRIVATE conversation exists per unordered pair
+///   (canonical MIN/MAX ids, unique index UX_conversations_private_pair);
+///   it is found or created atomically here;
+/// - persistence is idempotent on (sender, operationId) — a retry
+///   returns the original message (UX_messages_sender_operation);
+/// - save → ACK → forward: the message is persisted BEFORE the sender
+///   is ACKed and before the recipient is pushed the
+///   "private.received" event. An offline recipient recovers the
+///   message via authorized history (private.history_get).
+///
+/// Dispatcher note: one message type per handler (M3-T3 lesson);
+/// registered in BOTH DI lists in ServerServiceConfig.
+/// </summary>
+public class PrivateMessageHandler : MessageHandlerBase
+{
+    /// <summary>Maximum accepted message length (approved decision:
+    /// 4000 chars, same bound as global chat).</summary>
+    public const int MaxTextLength = 4000;
+
+    private readonly IConversationRepository _conversations;
+    private readonly IMessageRepository _messages;
+    private readonly IAccountRepository _accounts;
+    private readonly IFriendRepository _friends;
+    private readonly SessionManager _sessions;
+
+    public override string MessageType => MessageTypes.PrivateSend;
+
+    public PrivateMessageHandler(
+        IConversationRepository conversations,
+        IMessageRepository messages,
+        IAccountRepository accounts,
+        IFriendRepository friends,
+        SessionManager sessions,
+        ILogger<PrivateMessageHandler> logger)
+        : base(logger)
+    {
+        _conversations = conversations;
+        _messages = messages;
+        _accounts = accounts;
+        _friends = friends;
+        _sessions = sessions;
+    }
+
+    public override async Task HandleAsync(
+        IMessageContext context,
+        ChatMessage message)
+    {
+        if (!context.IsAuthenticated ||
+            string.IsNullOrEmpty(context.AuthenticatedUsername))
+        {
+            SendResult(context, message.RequestId,
+                false, Contracts.PrivateStatus.Unauthorized,
+                "Authentication required.");
+            return;
+        }
+
+        if (!TryGetPayload<Contracts.PrivateSendRequest>(
+                message, out var request,
+                nameof(Contracts.PrivateSendRequest.OperationId),
+                nameof(Contracts.PrivateSendRequest.Text)) ||
+            request!.Text is null)
+        {
+            SendResult(context, message.RequestId,
+                false, Contracts.PrivateStatus.InvalidRequest,
+                "OperationId and text are required.");
+            return;
+        }
+
+        if (request.OperationId == Guid.Empty)
+        {
+            SendResult(context, message.RequestId,
+                false, Contracts.PrivateStatus.InvalidRequest,
+                "OperationId must be a non-empty GUID.");
+            return;
+        }
+
+        string text = request.Text;
+
+        if (string.IsNullOrWhiteSpace(text) || text.Length > MaxTextLength)
+        {
+            SendResult(context, message.RequestId,
+                false, Contracts.PrivateStatus.InvalidText,
+                $"Message must contain 1 to {MaxTextLength} characters.");
+            return;
+        }
+
+        // Resolve the sender's account id from the authenticated
+        // identity (never from a client-supplied field).
+        AccountRecord? sender;
+        try
+        {
+            sender = await _accounts.FindByUsernameAsync(
+                context.AuthenticatedUsername!, context.CancellationToken);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or DbException)
+        {
+            Logger.LogError(ex,
+                "Private send failed resolving sender {Username}.",
+                context.AuthenticatedUsername);
+
+            SendResult(context, message.RequestId,
+                false, Contracts.PrivateStatus.Unavailable,
+                "Could not send the message. Please try again.");
+            return;
+        }
+
+        if (sender is null)
+        {
+            SendResult(context, message.RequestId,
+                false, Contracts.PrivateStatus.Unauthorized,
+                "Authentication required.");
+            return;
+        }
+
+        // Resolve the target conversation. Two address forms:
+        // an existing conversation id, or a recipient username
+        // (find-or-create the unique PRIVATE conversation).
+        PrivateConversation? conversation;
+        string? recipientUsername;
+
+        if (request.ConversationId.HasValue)
+        {
+            (conversation, recipientUsername) = await ResolveConversationByIdAsync(
+                context, message.RequestId, sender.Id, request.ConversationId.Value);
+
+            if (conversation is null)
+                return; // error already sent
+        }
+        else
+        {
+            if (string.IsNullOrWhiteSpace(request.RecipientUsername))
+            {
+                SendResult(context, message.RequestId,
+                    false, Contracts.PrivateStatus.InvalidRequest,
+                    "Either conversationId or recipientUsername is required.");
+                return;
+            }
+
+            recipientUsername = request.RecipientUsername.Trim();
+
+            AccountRecord? recipient;
+            try
+            {
+                recipient = await _accounts.FindByUsernameAsync(
+                    recipientUsername, context.CancellationToken);
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or DbException)
+            {
+                Logger.LogError(ex,
+                    "Private send failed resolving recipient {Recipient}.",
+                    recipientUsername);
+
+                SendResult(context, message.RequestId,
+                    false, Contracts.PrivateStatus.Unavailable,
+                    "Could not send the message. Please try again.");
+                return;
+            }
+
+            if (recipient is null)
+            {
+                SendResult(context, message.RequestId,
+                    false, Contracts.PrivateStatus.NotFound,
+                    "Recipient not found.");
+                return;
+            }
+
+            if (recipient.Id == sender.Id)
+            {
+                SendResult(context, message.RequestId,
+                    false, Contracts.PrivateStatus.SelfMessage,
+                    "You cannot message yourself.");
+                return;
+            }
+
+            // Directional block check BEFORE any write: the recipient
+            // blocking the sender rejects the message. The reverse
+            // direction (sender blocked recipient) does not.
+            bool blocked;
+            try
+            {
+                blocked = await _friends.IsBlockedAsync(
+                    recipient.Id, sender.Id, context.CancellationToken);
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or DbException)
+            {
+                Logger.LogError(ex,
+                    "Private send failed checking blocks {Sender} -> {Recipient}.",
+                    sender.Id, recipient.Id);
+
+                SendResult(context, message.RequestId,
+                    false, Contracts.PrivateStatus.Unavailable,
+                    "Could not send the message. Please try again.");
+                return;
+            }
+
+            if (blocked)
+            {
+                SendResult(context, message.RequestId,
+                    false, Contracts.PrivateStatus.Blocked,
+                    "The message could not be delivered.");
+                return;
+            }
+
+            var (status, created) = await _conversations.FindOrCreatePrivateAsync(
+                sender.Id, recipient.Id, context.CancellationToken);
+
+            if (created is null)
+            {
+                SendResult(context, message.RequestId,
+                    false, Contracts.PrivateStatus.Unavailable,
+                    "Could not open the conversation. Please try again.");
+                return;
+            }
+
+            conversation = created;
+            recipientUsername = recipient.Username;
+        }
+
+        if (conversation is null)
+        {
+            SendResult(context, message.RequestId,
+                false, Contracts.PrivateStatus.NotFound,
+                "Conversation not found.");
+            return;
+        }
+
+        // Persist FIRST (save → ACK → forward). Idempotent on
+        // (sender, operationId): a retry returns the original row.
+        SavedPrivateMessage? saved;
+
+        try
+        {
+            saved = await _messages.SavePrivateAsync(
+                conversation.ConversationId,
+                sender.Id,
+                request.OperationId,
+                text,
+                context.CancellationToken);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or DbException)
+        {
+            Logger.LogError(ex,
+                "Saving private message failed for user {Username} in conversation {ConversationId}.",
+                context.AuthenticatedUsername, conversation.ConversationId);
+
+            SendResult(context, message.RequestId,
+                false, Contracts.PrivateStatus.Unavailable,
+                "Could not save the message. Please try again.");
+            return;
+        }
+
+        if (saved is null)
+        {
+            SendResult(context, message.RequestId,
+                false, Contracts.PrivateStatus.Unauthorized,
+                "Authentication required.");
+            return;
+        }
+
+        // ACK the sender with the persisted ids.
+        SendResult(context, message.RequestId,
+            true, Contracts.PrivateStatus.Ok,
+            saved.WasDuplicate ? "Message already delivered." : "Message sent.",
+            saved.Id,
+            saved.ConversationId,
+            request.OperationId,
+            saved.CreatedAt);
+
+        // Forward to the ONLINE recipient only (single active session
+        // per account). Offline recipients recover via history.
+        if (!string.IsNullOrWhiteSpace(recipientUsername))
+        {
+            var recipientSession = _sessions.Get(recipientUsername);
+
+            if (recipientSession is not null)
+            {
+                recipientSession.TrySend(ChatMessageExtensions.Create(
+                    MessageTypes.PrivateReceived,
+                    string.Empty,
+                    new Contracts.PrivateReceivedEvent(
+                        saved.Id,
+                        saved.ConversationId,
+                        sender.Id,
+                        context.AuthenticatedUsername!,
+                        saved.Text,
+                        saved.CreatedAt)));
+            }
+        }
+
+        Logger.LogInformation(
+            "Saved private message {MessageId} from {Username} in conversation {ConversationId}.",
+            saved.Id, context.AuthenticatedUsername, saved.ConversationId);
+    }
+
+    /// <summary>
+    /// Resolves a caller-supplied conversation id: the conversation
+    /// must be a live PRIVATE one and the caller an active participant.
+    /// Returns the recipient's username (the other member) for the
+    /// online-forward step, or null (after sending an error) on failure.
+    /// </summary>
+    private async Task<(PrivateConversation?, string?)> ResolveConversationByIdAsync(
+        IMessageContext context,
+        string requestId,
+        long senderId,
+        long conversationId)
+    {
+        PrivateConversation? conversation;
+        bool participant;
+        string? recipientUsername;
+
+        try
+        {
+            conversation = await _conversations.FindPrivateByIdAsync(
+                conversationId, context.CancellationToken);
+
+            participant = conversation is not null &&
+                await _conversations.IsParticipantAsync(
+                    conversationId, senderId, context.CancellationToken);
+
+            recipientUsername = participant
+                ? await _conversations.GetOtherMemberUsernameAsync(
+                    conversationId, senderId, context.CancellationToken)
+                : null;
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or DbException)
+        {
+            Logger.LogError(ex,
+                "Private send failed checking conversation {ConversationId}.",
+                conversationId);
+
+            SendResult(context, requestId,
+                false, Contracts.PrivateStatus.Unavailable,
+                "Could not send the message. Please try again.");
+            return (null, null);
+        }
+
+        if (conversation is null || !participant)
+        {
+            // Not a participant (or the conversation does not exist):
+            // one generic code, no enumeration of other conversations.
+            SendResult(context, requestId,
+                false, Contracts.PrivateStatus.NotFound,
+                "Conversation not found.");
+            return (null, null);
+        }
+
+        return (conversation, recipientUsername);
+    }
+
+    private void SendResult(
+        IMessageContext context,
+        string requestId,
+        bool success,
+        string errorCode,
+        string messageText,
+        long messageId = 0,
+        long conversationId = 0,
+        Guid operationId = default,
+        DateTimeOffset createdAt = default)
+    {
+        context.TrySend(ChatMessageExtensions.Create(
+            MessageTypes.PrivateResult,
+            requestId,
+            new Contracts.PrivateSendResult(
+                success,
+                errorCode,
+                messageText,
+                messageId,
+                conversationId,
+                operationId,
+                createdAt)));
+    }
+}
