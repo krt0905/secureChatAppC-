@@ -335,6 +335,63 @@ internal sealed class FakeChatTransport : IChatTransport
     }
 
     // ------------------------------------------------------------------
+    // M4-T3: friend list & remove simulation
+    // ------------------------------------------------------------------
+
+    /// <summary>Accepted friends the fake "server" holds, keyed by
+    /// username (the caller is always "self").</summary>
+    public ConcurrentDictionary<string, (string DisplayName, string? AvatarPath)>
+        Friends { get; } = new();
+
+    /// <summary>When true, friend-list/remove requests fail with
+    /// "unauthorized".</summary>
+    public bool FailFriendList { get; set; }
+
+    /// <summary>When true, remove attempts report "not_found".</summary>
+    public bool FailFriendRemove { get; set; }
+
+    public Task<Contracts.FriendsListResult> ListFriendsAsync(
+        CancellationToken cancellationToken = default)
+    {
+        if (FailFriendList)
+        {
+            return Task.FromResult(new Contracts.FriendsListResult(
+                false, "unauthorized", "Authentication required.", []));
+        }
+
+        var items = Friends
+            .OrderBy(kv => kv.Key, StringComparer.OrdinalIgnoreCase)
+            .Select(kv => new Contracts.FriendsListItem(
+                kv.Key, kv.Value.DisplayName, kv.Value.AvatarPath))
+            .ToList();
+
+        return Task.FromResult(new Contracts.FriendsListResult(
+            true, "ok", $"You have {items.Count} friend(s).", items));
+    }
+
+    public Task<Contracts.FriendsResult> RemoveFriendAsync(
+        string username,
+        CancellationToken cancellationToken = default)
+    {
+        if (FailFriendList)
+        {
+            return Task.FromResult(new Contracts.FriendsResult(
+                false, "unauthorized", "Authentication required.", []));
+        }
+
+        if (FailFriendRemove || !Friends.ContainsKey(username))
+        {
+            return Task.FromResult(new Contracts.FriendsResult(
+                false, "not_found", "No friendship with this user.", []));
+        }
+
+        Friends.TryRemove(username, out _);
+
+        return Task.FromResult(new Contracts.FriendsResult(
+            true, "ok", $"Removed {username} from your friends.", []));
+    }
+
+    // ------------------------------------------------------------------
     // M3-T4: avatar token/upload/download simulation
     // ------------------------------------------------------------------
 
