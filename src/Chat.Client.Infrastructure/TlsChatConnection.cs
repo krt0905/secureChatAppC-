@@ -191,6 +191,22 @@ public sealed class TlsChatConnection : IChatTransport
     }
 
     /// <summary>
+    /// Sends users.search and awaits the correlated
+    /// users.search_result (15 s timeout). M4-T1.
+    /// </summary>
+    public async Task<Contracts.UsersSearchResult> SearchUsersAsync(
+        string query,
+        CancellationToken cancellationToken = default)
+    {
+        ChatMessage response = await SendProfileRequestAsync(
+            MessageTypes.UsersSearch,
+            new Contracts.UsersSearch(query),
+            cancellationToken);
+
+        return response.GetPayload<Contracts.UsersSearchResult>();
+    }
+
+    /// <summary>
     /// Requests a single-use avatar upload token (M3-T4). The token
     /// response is correlated by RequestId like the profile flow.
     /// </summary>
@@ -426,8 +442,10 @@ public sealed class TlsChatConnection : IChatTransport
                 // M3-T3: correlated profile responses.
                 // M3-T4: avatar token results share the same
                 // request/response correlation map.
+                // M4-T1: users.search_result joins the same map.
                 if (message.Type == MessageTypes.UsersProfileResult ||
-                    message.Type == MessageTypes.UsersAvatarTokenResult)
+                    message.Type == MessageTypes.UsersAvatarTokenResult ||
+                    message.Type == MessageTypes.UsersSearchResult)
                 {
                     if (_pendingProfile.TryGetValue(
                             message.RequestId, out var profileWaiter))
