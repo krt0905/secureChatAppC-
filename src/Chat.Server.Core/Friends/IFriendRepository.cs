@@ -75,6 +75,42 @@ public sealed record FriendSummary(
     string DisplayName,
     string? AvatarPath);
 
+/// <summary>Outcome of a block attempt (M4-T4).</summary>
+public enum BlockUserStatus
+{
+    /// <summary>The block row was created (or already existed —
+    /// blocking is idempotent). Any friendship between the pair was
+    /// removed in the same transaction.</summary>
+    Created,
+
+    /// <summary>The caller addressed themselves.</summary>
+    SelfBlock,
+
+    /// <summary>The target account does not exist.</summary>
+    TargetNotFound,
+
+    /// <summary>The database rejected the write concurrently.</summary>
+    ConcurrencyConflict
+}
+
+/// <summary>Outcome of an unblock attempt (M4-T4).</summary>
+public enum UnblockUserStatus
+{
+    /// <summary>The block row was deleted.</summary>
+    Success,
+
+    /// <summary>No block row exists for this blocker/target pair
+    /// (also covers unknown usernames — no enumeration).</summary>
+    NotFound
+}
+
+/// <summary>One blocked user (M4-T4). Public data only.</summary>
+public sealed record BlockedUserSummary(
+    long BlockedId,
+    string Username,
+    string DisplayName,
+    string? AvatarPath);
+
 /// <summary>
 /// Friend-request persistence contract (M4-T2, P0 FRIEND-02/03/04).
 /// Implemented by <c>EfFriendRepository</c> (Chat.Server.Infrastructure).
@@ -165,5 +201,46 @@ public interface IFriendRepository
     Task<bool> RemoveFriendAsync(
         long userId,
         long friendId,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Blocks <paramref name="blockedId"/> on behalf of
+    /// <paramref name="blockerId"/> (M4-T4, P0 BLOCK-01). Directional:
+    /// only one row (blocker → blocked) is inserted; the reverse
+    /// direction is a separate, independent block. Idempotent: an
+    /// existing identical block is left untouched and reported as
+    /// success. Any friendship between the two accounts is removed in
+    /// the SAME database transaction — block + unfriend commit
+    /// atomically or not at all. Accounts, profiles, messages and
+    /// conversation history are never touched.
+    /// </summary>
+    Task<BlockUserStatus> BlockUserAsync(
+        long blockerId,
+        long blockedId,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Removes the directional block
+    /// (<paramref name="blockerId"/> → <paramref name="blockedId"/>)
+    /// (M4-T4, P0 BLOCK-02). Only the blocker's own row is deleted;
+    /// a non-existent pair returns <see cref="UnblockUserStatus.NotFound"/>
+    /// (idempotent rejection, no enumeration). Returns
+    /// <see cref="UnblockUserStatus.Success"/> when the row existed
+    /// and was deleted.
+    /// </summary>
+    Task<UnblockUserStatus> UnblockUserAsync(
+        long blockerId,
+        long blockedId,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Returns the users <paramref name="blockerId"/> has blocked
+    /// (M4-T4, P0 BLOCK-03), ordered by username. Public data only
+    /// (username, display name, avatar reference). The reverse
+    /// direction (who blocked the caller) is NOT included — blocking
+    /// is directional.
+    /// </summary>
+    Task<IReadOnlyList<BlockedUserSummary>> ListBlockedUsersAsync(
+        long blockerId,
         CancellationToken cancellationToken = default);
 }
