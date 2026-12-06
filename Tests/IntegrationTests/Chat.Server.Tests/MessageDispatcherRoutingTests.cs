@@ -45,6 +45,9 @@ public class MessageDispatcherRoutingTests : IDisposable
         services.AddSingleton<FriendRespondMessageHandler>();
         services.AddSingleton<FriendListMessageHandler>();
         services.AddSingleton<FriendRemoveMessageHandler>();
+        services.AddSingleton<BlockUserMessageHandler>();
+        services.AddSingleton<UnblockUserMessageHandler>();
+        services.AddSingleton<BlockedListMessageHandler>();
         // Mirror ServerServiceConfig: the dispatcher resolves
         // IEnumerable<IMessageHandler>, so each handler must also be
         // registered under the interface.
@@ -56,6 +59,9 @@ public class MessageDispatcherRoutingTests : IDisposable
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<FriendRespondMessageHandler>());
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<FriendListMessageHandler>());
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<FriendRemoveMessageHandler>());
+        services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<BlockUserMessageHandler>());
+        services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<UnblockUserMessageHandler>());
+        services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<BlockedListMessageHandler>());
         services.AddSingleton<MessageDispatcher>();
 
         _provider = services.BuildServiceProvider();
@@ -515,6 +521,156 @@ public class MessageDispatcherRoutingTests : IDisposable
         Assert.Equal(MessageTypes.FriendsResult, sent!.Type);
 
         var result = sent.GetPayload<Contracts.FriendsResult>();
+        Assert.NotNull(result);
+        Assert.False(result!.Success);
+        Assert.Equal("unauthorized", result.ErrorCode);
+    }
+
+    // ------------------------------------------------------------------
+    // M4-T4: blocks.* routing
+    // ------------------------------------------------------------------
+
+    [Fact]
+    public async Task BlocksAdd_RoutesToHandler_AndReplies()
+    {
+        _fakeAccounts.Accounts["alice"] = new AccountRecord(
+            1, "alice", "ALICE", [], [], 600_000);
+        _fakeAccounts.Accounts["bob"] = new AccountRecord(
+            2, "bob", "BOB", [], [], 600_000);
+
+        var context = new FakeMessageContext();
+        context.TrySetAuthenticated("alice");
+
+        bool handled = await Dispatcher.DispatchAsync(
+            context,
+            CreateEnvelope(MessageTypes.BlocksAdd,
+                new { username = "bob" }));
+
+        Assert.True(handled);
+
+        ChatMessage? sent = context.SingleSent();
+        Assert.NotNull(sent);
+        Assert.Equal(MessageTypes.BlocksResult, sent!.Type);
+
+        var result = sent.GetPayload<Contracts.BlocksResult>();
+        Assert.NotNull(result);
+        Assert.True(result!.Success);
+        Assert.Equal("ok", result.ErrorCode);
+    }
+
+    [Fact]
+    public async Task BlocksRemove_RoutesToHandler_AndReplies()
+    {
+        _fakeAccounts.Accounts["alice"] = new AccountRecord(
+            1, "alice", "ALICE", [], [], 600_000);
+        _fakeAccounts.Accounts["bob"] = new AccountRecord(
+            2, "bob", "BOB", [], [], 600_000);
+
+        var context = new FakeMessageContext();
+        context.TrySetAuthenticated("alice");
+
+        bool handled = await Dispatcher.DispatchAsync(
+            context,
+            CreateEnvelope(MessageTypes.BlocksRemove,
+                new { username = "bob" }));
+
+        Assert.True(handled);
+
+        ChatMessage? sent = context.SingleSent();
+        Assert.NotNull(sent);
+        Assert.Equal(MessageTypes.BlocksResult, sent!.Type);
+
+        var result = sent.GetPayload<Contracts.BlocksResult>();
+        Assert.NotNull(result);
+        Assert.True(result!.Success);
+        Assert.Equal("ok", result.ErrorCode);
+    }
+
+    [Fact]
+    public async Task BlocksList_RoutesToHandler_AndReplies()
+    {
+        _fakeAccounts.Accounts["alice"] = new AccountRecord(
+            1, "alice", "ALICE", [], [], 600_000);
+
+        var context = new FakeMessageContext();
+        context.TrySetAuthenticated("alice");
+
+        bool handled = await Dispatcher.DispatchAsync(
+            context,
+            CreateEnvelope(MessageTypes.BlocksList, new { }));
+
+        Assert.True(handled);
+
+        ChatMessage? sent = context.SingleSent();
+        Assert.NotNull(sent);
+        Assert.Equal(MessageTypes.BlocksResult, sent!.Type);
+
+        var result = sent.GetPayload<Contracts.BlocksResult>();
+        Assert.NotNull(result);
+        Assert.True(result!.Success);
+        Assert.Empty(result!.Blocked);
+    }
+
+    [Fact]
+    public async Task Unauthenticated_BlocksAdd_IsRejected_ByDispatcher()
+    {
+        var context = new FakeMessageContext();
+
+        bool handled = await Dispatcher.DispatchAsync(
+            context,
+            CreateEnvelope(MessageTypes.BlocksAdd,
+                new { username = "bob" }));
+
+        Assert.True(handled);
+
+        ChatMessage? sent = context.SingleSent();
+        Assert.NotNull(sent);
+        Assert.Equal(MessageTypes.BlocksResult, sent!.Type);
+
+        var result = sent.GetPayload<Contracts.BlocksResult>();
+        Assert.NotNull(result);
+        Assert.False(result!.Success);
+        Assert.Equal("unauthorized", result.ErrorCode);
+    }
+
+    [Fact]
+    public async Task Unauthenticated_BlocksRemove_IsRejected_ByDispatcher()
+    {
+        var context = new FakeMessageContext();
+
+        bool handled = await Dispatcher.DispatchAsync(
+            context,
+            CreateEnvelope(MessageTypes.BlocksRemove,
+                new { username = "bob" }));
+
+        Assert.True(handled);
+
+        ChatMessage? sent = context.SingleSent();
+        Assert.NotNull(sent);
+        Assert.Equal(MessageTypes.BlocksResult, sent!.Type);
+
+        var result = sent.GetPayload<Contracts.BlocksResult>();
+        Assert.NotNull(result);
+        Assert.False(result!.Success);
+        Assert.Equal("unauthorized", result.ErrorCode);
+    }
+
+    [Fact]
+    public async Task Unauthenticated_BlocksList_IsRejected_ByDispatcher()
+    {
+        var context = new FakeMessageContext();
+
+        bool handled = await Dispatcher.DispatchAsync(
+            context,
+            CreateEnvelope(MessageTypes.BlocksList, new { }));
+
+        Assert.True(handled);
+
+        ChatMessage? sent = context.SingleSent();
+        Assert.NotNull(sent);
+        Assert.Equal(MessageTypes.BlocksResult, sent!.Type);
+
+        var result = sent.GetPayload<Contracts.BlocksResult>();
         Assert.NotNull(result);
         Assert.False(result!.Success);
         Assert.Equal("unauthorized", result.ErrorCode);
