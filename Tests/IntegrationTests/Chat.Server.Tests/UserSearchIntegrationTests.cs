@@ -4,6 +4,7 @@ using Chat.Server.Core.Profiles;
 using Chat.Server.Handlers;
 using Chat.Server.Infrastructure;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Xunit;
 
 namespace Chat.Server.Tests;
@@ -197,6 +198,73 @@ public sealed class UserSearchIntegrationTests : IAsyncLifetime
             "zzz_no_such_user", _selfName, UserSearchMessageHandler.MaxResults);
 
         Assert.Empty(results);
+    }
+
+    // ------------------------------------------------------------------
+    // M4-T1 final verification: literal wildcard handling
+    // ------------------------------------------------------------------
+
+    [Fact]
+    public async Task Search_PercentInQuery_IsLiteral_NotWildcard()
+    {
+        SkipIfNoDatabase();
+
+        // "100%" as a wildcard would match EVERY user (any text
+        // followed by anything); as a literal it must match only the
+        // user whose name actually contains "100%".
+        string literal = await RegisterUserAsync("pct", "Score 100% Final");
+        await RegisterUserAsync("other", "Completely Different");
+
+        var results = await _profiles!.SearchAsync(
+            "100%", _selfName, UserSearchMessageHandler.MaxResults);
+
+        Assert.Contains(results, p => p.Username == literal);
+        Assert.DoesNotContain(results, p => p.Username.EndsWith("other"));
+    }
+
+    [Fact]
+    public async Task Search_UnderscoreInQuery_IsLiteral_NotWildcard()
+    {
+        SkipIfNoDatabase();
+
+        // "_" as a wildcard matches any single character, so "a_c"
+        // would match "abc"/"axc"/...; as a literal it must match only
+        // the username containing a real underscore.
+        string literal = await RegisterUserAsync("a_c");
+        await RegisterUserAsync("abc");
+
+        var results = await _profiles!.SearchAsync(
+            "a_c", _selfName, UserSearchMessageHandler.MaxResults);
+
+        Assert.Contains(results, p => p.Username == literal);
+        Assert.DoesNotContain(results, p => p.Username.EndsWith("abc"));
+    }
+
+    [Fact]
+    public async Task Search_BackslashInQuery_IsLiteral_EscapeCharacter()
+    {
+        SkipIfNoDatabase();
+
+        // A query containing the escape character itself must still
+        // match literally (the backslash is escaped first).
+        string literal = await RegisterUserAsync("bs", "Path C\\Users");
+
+        var results = await _profiles!.SearchAsync(
+            @"C\Users", _selfName, UserSearchMessageHandler.MaxResults);
+
+        Assert.Contains(results, p => p.Username == literal);
+    }
+
+    [Fact]
+    public async Task Search_EscapeHelper_EscapesAllWildcards()
+    {
+        // Pure unit check of the escaping helper (no database).
+        Assert.Equal(@"100\%", EfUserProfileRepository.EscapeLikePattern("100%"));
+        Assert.Equal(@"a\_c", EfUserProfileRepository.EscapeLikePattern("a_c"));
+        Assert.Equal(@"C:\\Users", EfUserProfileRepository.EscapeLikePattern(@"C:\Users"));
+        Assert.Equal("plain", EfUserProfileRepository.EscapeLikePattern("plain"));
+        // Escaping must not break case-insensitive matching inputs.
+        Assert.Equal(@"ALI\%CE", EfUserProfileRepository.EscapeLikePattern("ALI%CE"));
     }
 
     private sealed class DbContextFactoryStub : IDbContextFactory<ChatDbContext>
