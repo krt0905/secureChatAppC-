@@ -46,6 +46,11 @@ public sealed class TlsChatConnection : IChatTransport
     private Task? _receiveTask;
     private bool _disposed;
 
+    // M3-T4.1: host of the authenticated chat connection. When the
+    // server does not advertise a file-transfer host, the transfer
+    // connection reuses this host instead of a hardcoded loopback.
+    private string? _connectedHost;
+
     public event Action<ChatMessage>? MessageReceived;
     public event Action? Disconnected;
 
@@ -76,6 +81,10 @@ public sealed class TlsChatConnection : IChatTransport
         ObjectDisposedException.ThrowIf(_disposed, this);
 
         await _client.ConnectAsync(host, port, cancellationToken);
+
+        // M3-T4.1: remember the chat host for transfer-endpoint
+        // fallback (see ResolveTransferHostAsync).
+        _connectedHost = host;
 
         // The pin is bound to the actual connection target so that the
         // hostname check reflects the host the client really dialed.
@@ -226,16 +235,22 @@ public sealed class TlsChatConnection : IChatTransport
     /// Binary image data never travels through the JSON chat channel.
     /// The transfer connection uses the same certificate pinning
     /// policy as the main connection.
+    ///
+    /// M3-T4.1: when the server does not advertise a transfer host
+    /// (null/empty), the host of the authenticated chat connection is
+    /// used — no hardcoded loopback fallback.
     /// </summary>
     public async Task<bool> UploadAvatarAsync(
         string transferToken,
-        string host,
+        string? host,
         int port,
         byte[] content,
         CancellationToken cancellationToken = default)
     {
+        string resolvedHost = ResolveTransferHost(host);
+
         await using var transfer = new FileTransferClient(_pinnedFingerprint);
-        await transfer.ConnectAsync(host, port, cancellationToken);
+        await transfer.ConnectAsync(resolvedHost, port, cancellationToken);
         return await transfer.UploadAsync(
             transferToken, content, cancellationToken);
     }
@@ -243,18 +258,40 @@ public sealed class TlsChatConnection : IChatTransport
     /// <summary>
     /// Downloads avatar bytes on a SEPARATE TLS connection (M3-T4).
     /// Returns null when the server has no avatar for the user.
+    /// M3-T4.1: same host-resolution rule as upload.
     /// </summary>
     public async Task<(byte[] Content, string ContentType)?>
         DownloadAvatarAsync(
             string transferToken,
-            string host,
+            string? host,
             int port,
             CancellationToken cancellationToken = default)
     {
+        string resolvedHost = ResolveTransferHost(host);
+
         await using var transfer = new FileTransferClient(_pinnedFingerprint);
-        await transfer.ConnectAsync(host, port, cancellationToken);
+        await transfer.ConnectAsync(resolvedHost, port, cancellationToken);
         return await transfer.DownloadAsync(
             transferToken, cancellationToken);
+    }
+
+    /// <summary>
+    /// M3-T4.1: the advertised host wins when present; otherwise the
+    /// host of the authenticated chat connection is reused. Throws
+    /// when neither is available (never falls back to a hardcoded
+    /// address).
+    /// </summary>
+    private string ResolveTransferHost(string? advertisedHost)
+    {
+        if (!string.IsNullOrWhiteSpace(advertisedHost))
+            return advertisedHost.Trim();
+
+        if (!string.IsNullOrWhiteSpace(_connectedHost))
+            return _connectedHost!;
+
+        throw new InvalidOperationException(
+            "No file-transfer host available: the server did not " +
+            "advertise one and the chat connection has no host.");
     }
 
     private async Task<ChatMessage> SendProfileRequestAsync(
