@@ -14,9 +14,11 @@ namespace Chat.Server.Tests;
 /// M4-T5 handler tests for private messaging (P0 MSG-01/02). Pure
 /// in-memory — no TCP, no TLS, no PostgreSQL. Covers the P0 business
 /// rules: unauthorized, invalid payload/text, self-message, unknown
-/// recipient, directional blocking, find-or-create, save-then-ACK,
-/// idempotent operationId, online forwarding, offline recipient,
-/// history authorization and keyset pagination.
+/// recipient, the approved BIDIRECTIONAL blocking policy (either user
+/// blocking the other rejects the send, for both address forms),
+/// find-or-create, save-then-ACK, idempotent operationId, online
+/// forwarding, offline recipient, history authorization and keyset
+/// pagination.
 /// </summary>
 public class PrivateMessageHandlerTests : IDisposable
 {
@@ -235,7 +237,7 @@ public class PrivateMessageHandlerTests : IDisposable
     }
 
     // ------------------------------------------------------------------
-    // private.send — blocking (directional)
+    // private.send — blocking (bidirectional policy)
     // ------------------------------------------------------------------
 
     [Fact]
@@ -244,7 +246,7 @@ public class PrivateMessageHandlerTests : IDisposable
         SeedSender();
         _accounts.Accounts["bob"] = new AccountRecord(
             2, "bob", "BOB", [], [], 600_000);
-        _friends.BlockedResult = true;
+        _friends.BlockedPairs.Add((2, 1)); // bob blocked alice
 
         var context = new FakeMessageContext();
         context.TrySetAuthenticated("alice");
@@ -261,8 +263,9 @@ public class PrivateMessageHandlerTests : IDisposable
         Assert.False(result!.Success);
         Assert.Equal(Contracts.PrivateStatus.Blocked, result.ErrorCode);
 
-        // The block check must be recipient-blocks-sender (2 → 1).
-        Assert.Equal((2L, 1L), _friends.LastBlockCheck);
+        // Both directions were checked (bidirectional policy).
+        Assert.Contains((1L, 2L), _friends.BlockChecks);
+        Assert.Contains((2L, 1L), _friends.BlockChecks);
 
         // Nothing was persisted and no conversation was created.
         Assert.Empty(_messages.SavedPrivateCalls);
@@ -270,14 +273,67 @@ public class PrivateMessageHandlerTests : IDisposable
     }
 
     [Fact]
-    public async Task Send_SenderBlockedRecipient_StillAllowed()
+    public async Task Send_SenderBlockedRecipient_RejectsWithBlocked()
     {
-        // Directional: the SENDER blocking the recipient does not
-        // prevent the send (only recipient-blocks-sender does).
+        // Bidirectional policy: the SENDER blocking the recipient ALSO
+        // prevents the send (approved policy change).
         SeedSender();
         _accounts.Accounts["bob"] = new AccountRecord(
             2, "bob", "BOB", [], [], 600_000);
-        _friends.BlockedResult = false;
+        _friends.BlockedPairs.Add((1, 2)); // alice blocked bob
+
+        var context = new FakeMessageContext();
+        context.TrySetAuthenticated("alice");
+
+        bool handled = await Dispatcher.DispatchAsync(
+            context,
+            CreateEnvelope(MessageTypes.PrivateSend,
+                new Contracts.PrivateSendRequest(null, "bob", Guid.NewGuid(), "hi")));
+
+        Assert.True(handled);
+
+        var result = ReadSendResult(context);
+        Assert.NotNull(result);
+        Assert.False(result!.Success);
+        Assert.Equal(Contracts.PrivateStatus.Blocked, result.ErrorCode);
+
+        // Nothing was persisted and no conversation was created.
+        Assert.Empty(_messages.SavedPrivateCalls);
+        Assert.Null(_conversations.LastFindOrCreate);
+    }
+
+    [Fact]
+    public async Task Send_BothBlocked_RejectsWithBlocked()
+    {
+        SeedSender();
+        _accounts.Accounts["bob"] = new AccountRecord(
+            2, "bob", "BOB", [], [], 600_000);
+        _friends.BlockedPairs.Add((1, 2));
+        _friends.BlockedPairs.Add((2, 1));
+
+        var context = new FakeMessageContext();
+        context.TrySetAuthenticated("alice");
+
+        bool handled = await Dispatcher.DispatchAsync(
+            context,
+            CreateEnvelope(MessageTypes.PrivateSend,
+                new Contracts.PrivateSendRequest(null, "bob", Guid.NewGuid(), "hi")));
+
+        Assert.True(handled);
+
+        var result = ReadSendResult(context);
+        Assert.NotNull(result);
+        Assert.False(result!.Success);
+        Assert.Equal(Contracts.PrivateStatus.Blocked, result.ErrorCode);
+        Assert.Empty(_messages.SavedPrivateCalls);
+    }
+
+    [Fact]
+    public async Task Send_NoBlock_Succeeds()
+    {
+        SeedSender();
+        _accounts.Accounts["bob"] = new AccountRecord(
+            2, "bob", "BOB", [], [], 600_000);
         _conversations.FindOrCreateResult = (
             PrivateConversationStatus.Found, new PrivateConversation(10, 1, 2));
         _messages.SavedPrivateResult = new SavedPrivateMessage(
@@ -296,6 +352,66 @@ public class PrivateMessageHandlerTests : IDisposable
         var result = ReadSendResult(context);
         Assert.NotNull(result);
         Assert.True(result!.Success);
+        Assert.Single(_messages.SavedPrivateCalls);
+    }
+
+    [Fact]
+    public async Task Send_ByConversationId_BidirectionalBlockEnforced()
+    {
+        // The conversationId address form enforces the same policy.
+        SeedSender();
+        _friends.BlockedPairs.Add((2, 1)); // bob blocked alice
+        _conversations.FindByIdResult = new PrivateConversation(10, 1, 2);
+        _conversations.ParticipantResult = true;
+        _conversations.OtherMemberUsername = "bob";
+
+        var context = new FakeMessageContext();
+        context.TrySetAuthenticated("alice");
+
+        bool handled = await Dispatcher.DispatchAsync(
+            context,
+            CreateEnvelope(MessageTypes.PrivateSend,
+                new Contracts.PrivateSendRequest(10, null, Guid.NewGuid(), "hi")));
+
+        Assert.True(handled);
+
+        var result = ReadSendResult(context);
+        Assert.NotNull(result);
+        Assert.False(result!.Success);
+        Assert.Equal(Contracts.PrivateStatus.Blocked, result.ErrorCode);
+
+        // Both directions were checked against the other member (id 2).
+        Assert.Contains((1L, 2L), _friends.BlockChecks);
+        Assert.Contains((2L, 1L), _friends.BlockChecks);
+
+        // Nothing was persisted.
+        Assert.Empty(_messages.SavedPrivateCalls);
+    }
+
+    [Fact]
+    public async Task Send_ByConversationId_NoBlock_Succeeds()
+    {
+        SeedSender();
+        _conversations.FindByIdResult = new PrivateConversation(10, 1, 2);
+        _conversations.ParticipantResult = true;
+        _conversations.OtherMemberUsername = "bob";
+        _messages.SavedPrivateResult = new SavedPrivateMessage(
+            100, 10, 1, "hi", DateTimeOffset.UtcNow, WasDuplicate: false);
+
+        var context = new FakeMessageContext();
+        context.TrySetAuthenticated("alice");
+
+        bool handled = await Dispatcher.DispatchAsync(
+            context,
+            CreateEnvelope(MessageTypes.PrivateSend,
+                new Contracts.PrivateSendRequest(10, null, Guid.NewGuid(), "hi")));
+
+        Assert.True(handled);
+
+        var result = ReadSendResult(context);
+        Assert.NotNull(result);
+        Assert.True(result!.Success);
+        Assert.Single(_messages.SavedPrivateCalls);
     }
 
     // ------------------------------------------------------------------
@@ -593,6 +709,10 @@ public class PrivateMessageHandlerTests : IDisposable
 
         public bool ParticipantResult { get; set; }
 
+        public PrivateConversation? FindByIdResult { get; set; }
+
+        public string? OtherMemberUsername { get; set; }
+
         public List<(long ConversationId, long AccountId)> ParticipantCalls { get; } = new();
 
         public Task<(PrivateConversationStatus, PrivateConversation?)> FindOrCreatePrivateAsync(
@@ -611,7 +731,7 @@ public class PrivateMessageHandlerTests : IDisposable
 
         public Task<PrivateConversation?> FindPrivateByIdAsync(
             long conversationId, CancellationToken cancellationToken = default)
-            => Task.FromResult<PrivateConversation?>(null);
+            => Task.FromResult(FindByIdResult);
 
         public Task<bool> IsParticipantAsync(
             long conversationId, long accountId, CancellationToken cancellationToken = default)
@@ -622,7 +742,7 @@ public class PrivateMessageHandlerTests : IDisposable
 
         public Task<string?> GetOtherMemberUsernameAsync(
             long conversationId, long accountId, CancellationToken cancellationToken = default)
-            => Task.FromResult<string?>(null);
+            => Task.FromResult(OtherMemberUsername);
     }
 
     /// <summary>Dictionary-backed IAccountRepository fake so tests can
@@ -646,15 +766,16 @@ public class PrivateMessageHandlerTests : IDisposable
     /// private handlers use; other members throw (unused).</summary>
     private sealed class FakePrivateFriendRepository : IFriendRepository
     {
-        public bool BlockedResult { get; set; }
+        /// <summary>Directional block rows: (blockerId, blockedId).</summary>
+        public HashSet<(long Blocker, long Blocked)> BlockedPairs { get; } = new();
 
-        public (long Blocker, long Blocked)? LastBlockCheck { get; private set; }
+        public List<(long Blocker, long Blocked)> BlockChecks { get; } = new();
 
         public Task<bool> IsBlockedAsync(
             long blockerId, long blockedId, CancellationToken cancellationToken = default)
         {
-            LastBlockCheck = (blockerId, blockedId);
-            return Task.FromResult(BlockedResult);
+            BlockChecks.Add((blockerId, blockedId));
+            return Task.FromResult(BlockedPairs.Contains((blockerId, blockedId)));
         }
 
         public Task<FriendRequestSendStatus> SendRequestAsync(
