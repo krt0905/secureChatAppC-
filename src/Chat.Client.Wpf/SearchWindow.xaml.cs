@@ -1,0 +1,150 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Input;
+using Chat.Client.Core;
+using Chat.Protocol;
+
+namespace Chat.Client.Wpf;
+
+/// <summary>
+/// M4-T1 user search dialog (P0 USER-04). Searches for other accounts
+/// by username or display name (partial, case-insensitive; server
+/// enforces the same rules) and opens the existing public
+/// ProfileWindow for a selected result.
+///
+/// Results contain public data only — the server never returns
+/// password material, session data or private settings. The
+/// requesting user is excluded server-side.
+///
+/// Theming: only semantic DynamicResource brushes are used, so the
+/// window follows the runtime Dark/Light theme like the other windows.
+/// </summary>
+public partial class SearchWindow : Window
+{
+    /// <summary>Row model for the results list.</summary>
+    public sealed record SearchRow(
+        string Username,
+        string DisplayName,
+        string? AvatarPath)
+    {
+        /// <summary>First letter shown in the avatar placeholder.</summary>
+        public string Initial =>
+            string.IsNullOrEmpty(Username) ? "?" : Username[..1].ToUpperInvariant();
+    }
+
+    private readonly IChatTransport _connection;
+
+    public SearchWindow(IChatTransport connection)
+    {
+        InitializeComponent();
+
+        _connection = connection;
+
+        Owner = Application.Current.Windows
+            .OfType<Window>()
+            .FirstOrDefault(w => w.IsActive);
+
+        Loaded += (_, _) => QueryBox.Focus();
+    }
+
+    private async void SearchButton_Click(
+        object sender, RoutedEventArgs e)
+    {
+        await SearchAsync();
+    }
+
+    private async void QueryBox_KeyDown(
+        object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter)
+        {
+            e.Handled = true;
+            await SearchAsync();
+        }
+    }
+
+    private async Task SearchAsync()
+    {
+        string query = QueryBox.Text.Trim();
+
+        if (query.Length == 0)
+        {
+            ResultsList.ItemsSource = null;
+            StatusText.Text = "Nhập tên đăng nhập hoặc tên hiển thị để tìm kiếm.";
+            return;
+        }
+
+        SearchButton.IsEnabled = false;
+        StatusText.Text = "Đang tìm kiếm...";
+
+        try
+        {
+            Contracts.UsersSearchResult result =
+                await _connection.SearchUsersAsync(query);
+
+            if (!result.Success)
+            {
+                ResultsList.ItemsSource = null;
+                StatusText.Text = result.Message;
+                return;
+            }
+
+            ResultsList.ItemsSource = result.Users
+                .Select(u => new SearchRow(u.Username, u.DisplayName, u.AvatarPath))
+                .ToList();
+
+            StatusText.Text = result.Users.Count == 0
+                ? "Không tìm thấy người dùng nào phù hợp."
+                : $"Tìm thấy {result.Users.Count} người dùng.";
+        }
+        catch (Exception ex) when (
+            ex is IOException ||
+            ex is InvalidOperationException ||
+            ex is TimeoutException ||
+            ex is ObjectDisposedException)
+        {
+            ResultsList.ItemsSource = null;
+            StatusText.Text = "Không thực hiện được tìm kiếm. Vui lòng thử lại.";
+        }
+        finally
+        {
+            SearchButton.IsEnabled = _connection.IsConnected;
+        }
+    }
+
+    private async void ResultsList_MouseDoubleClick(
+        object sender, MouseButtonEventArgs e)
+    {
+        if (ResultsList.SelectedItem is not SearchRow row ||
+            string.IsNullOrWhiteSpace(row.Username))
+        {
+            return;
+        }
+
+        var window = new ProfileWindow(_connection, row.Username, isOwnProfile: false)
+        {
+            Owner = this
+        };
+
+        // Load before showing so failures surface as a message box
+        // instead of an empty dialog (same pattern as ChatWindow).
+        bool loaded = await window.LoadAsync();
+
+        if (!loaded)
+        {
+            MessageBox.Show(
+                this,
+                "Không tải được hồ sơ. Người dùng có thể không tồn tại.",
+                "Hồ sơ",
+                MessageBoxButton.OK,
+                MessageBoxImage.Warning);
+            return;
+        }
+
+        window.ShowDialog();
+    }
+}
