@@ -223,6 +223,69 @@ public static class Contracts
     }
 
     // ------------------------------------------------------------------
+    // Blocking & unblocking (M4-T4, P0 BLOCK-01/02/03)
+    // ------------------------------------------------------------------
+
+    /// <summary>Payload for "blocks.add". The target is addressed by
+    /// username; the server resolves the blocker id from the
+    /// authenticated session, never from client input. Blocking is
+    /// directional and removes any existing friendship atomically.</summary>
+    public sealed record BlocksAddRequest(string Username);
+
+    /// <summary>Payload for "blocks.remove". Only the blocker may
+    /// unblock; a non-blocker receives "not_found" (no enumeration).</summary>
+    public sealed record BlocksRemoveRequest(string Username);
+
+    /// <summary>Payload for "blocks.list". Empty — the server always
+    /// returns the CALLER's blocked users; there is no way to address
+    /// another user's block list.</summary>
+    public sealed record BlocksListRequest();
+
+    /// <summary>One blocked user inside "blocks.result" (list
+    /// variant). Public data only: username, display name and the
+    /// avatar reference (same public shape as FriendsListItem).</summary>
+    public sealed record BlockedListItem(
+        string Username,
+        string DisplayName,
+        string? AvatarPath);
+
+    /// <summary>Payload for "blocks.result" — the single response
+    /// type for blocks.add, blocks.remove and blocks.list.
+    /// Success=false carries an ErrorCode (e.g. "unauthorized",
+    /// "invalid_username", "self_block", "not_found",
+    /// "unavailable"). Items is non-empty only for a successful
+    /// blocks.list.</summary>
+    public sealed record BlocksResult(
+        bool Success,
+        string ErrorCode,
+        string Message,
+        IReadOnlyList<BlockedListItem> Blocked);
+
+    /// <summary>Outcome codes for block/unblock attempts (M4-T4).</summary>
+    public static class BlockStatus
+    {
+        /// <summary>The block was created (or already existed —
+        /// blocking is idempotent).</summary>
+        public const string Ok = "ok";
+
+        /// <summary>The block row did not exist (also returned when
+        /// the username is unknown — no enumeration).</summary>
+        public const string NotFound = "not_found";
+
+        /// <summary>The caller addressed themselves.</summary>
+        public const string SelfBlock = "self_block";
+
+        /// <summary>Authentication required.</summary>
+        public const string Unauthorized = "unauthorized";
+
+        /// <summary>Malformed username.</summary>
+        public const string InvalidUsername = "invalid_username";
+
+        /// <summary>Transient storage failure.</summary>
+        public const string Unavailable = "unavailable";
+    }
+
+    // ------------------------------------------------------------------
     // File transfer / avatar (M3-T4, P0 USER-03)
     // ------------------------------------------------------------------
 
