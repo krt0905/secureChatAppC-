@@ -316,6 +316,107 @@ public static class Contracts
         long? SizeBytes);
 
     // ------------------------------------------------------------------
+    // Private messaging (M4-T5, P0 MSG-01/02)
+    // ------------------------------------------------------------------
+
+    /// <summary>Payload for "private.send". Exactly one address form is
+    /// required: an existing conversation id OR a recipient username
+    /// (the server finds-or-creates the unique PRIVATE conversation for
+    /// the pair). operationId is the client idempotency token — a retry
+    /// with the same (sender, operationId) returns the original message
+    /// instead of duplicating it (UX_messages_sender_operation).</summary>
+    public sealed record PrivateSendRequest(
+        long? ConversationId,
+        string? RecipientUsername,
+        Guid OperationId,
+        string Text);
+
+    /// <summary>Payload for "private.result" — the ACK to private.send.
+    /// Success=false carries an ErrorCode (see PrivateStatus) and zero
+    /// ids. Success=true always carries the persisted message id, the
+    /// conversation id and the creation timestamp of the stored row.</summary>
+    public sealed record PrivateSendResult(
+        bool Success,
+        string ErrorCode,
+        string Message,
+        long MessageId,
+        long ConversationId,
+        Guid OperationId,
+        DateTimeOffset CreatedAtUtc);
+
+    /// <summary>Payload for "private.received" — the server-push event
+    /// delivered to the ONLINE recipient after the message is persisted
+    /// and the sender ACKed. RequestId is empty (unsolicited event).</summary>
+    public sealed record PrivateReceivedEvent(
+        long MessageId,
+        long ConversationId,
+        long SenderAccountId,
+        string SenderUsername,
+        string Text,
+        DateTimeOffset CreatedAtUtc);
+
+    /// <summary>Payload for "private.history_get". Keyset pagination:
+    /// beforeMessageId=null returns the NEWEST page; otherwise messages
+    /// with id &lt; beforeMessageId. Limit is clamped server-side to
+    /// 1..50 (default 50).</summary>
+    public sealed record PrivateHistoryRequest(
+        long ConversationId,
+        long? BeforeMessageId,
+        int? Limit);
+
+    /// <summary>One message row inside "private.history_result".
+    /// Public data only.</summary>
+    public sealed record PrivateMessageItem(
+        long MessageId,
+        long SenderAccountId,
+        string SenderUsername,
+        string Text,
+        DateTimeOffset CreatedAtUtc);
+
+    /// <summary>Payload for "private.history_result". Messages are
+    /// ordered oldest → newest within the page (same convention as
+    /// history.result).</summary>
+    public sealed record PrivateHistoryResult(
+        bool Success,
+        string ErrorCode,
+        string Message,
+        IReadOnlyList<PrivateMessageItem> Messages,
+        bool HasMore);
+
+    /// <summary>Outcome codes for private messaging (M4-T5).</summary>
+    public static class PrivateStatus
+    {
+        /// <summary>The message was persisted (or already existed for
+        /// this operationId — idempotent retry).</summary>
+        public const string Ok = "ok";
+
+        /// <summary>Authentication required.</summary>
+        public const string Unauthorized = "unauthorized";
+
+        /// <summary>The caller addressed themselves.</summary>
+        public const string SelfMessage = "self_message";
+
+        /// <summary>The recipient username or conversation id does not
+        /// exist (no enumeration of other users' conversations).</summary>
+        public const string NotFound = "not_found";
+
+        /// <summary>The recipient has blocked the sender (directional
+        /// block enforced server-side). The sender is never told WHO
+        /// blocked them beyond this generic code.</summary>
+        public const string Blocked = "blocked";
+
+        /// <summary>Malformed text (empty or over 4000 chars).</summary>
+        public const string InvalidText = "invalid_text";
+
+        /// <summary>Malformed request: neither conversationId nor
+        /// recipientUsername was supplied, or operationId is empty.</summary>
+        public const string InvalidRequest = "invalid_request";
+
+        /// <summary>Transient storage failure.</summary>
+        public const string Unavailable = "unavailable";
+    }
+
+    // ------------------------------------------------------------------
     // Errors
     // ------------------------------------------------------------------
 
