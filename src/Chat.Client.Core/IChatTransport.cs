@@ -130,6 +130,34 @@ public interface IChatTransport : IAsyncDisposable
         CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Sends blocks.add and awaits the correlated blocks.result
+    /// (15 s timeout). M4-T4. The caller is always the blocker; the
+    /// server resolves the target from the username. Blocking is
+    /// directional and removes any existing friendship atomically.
+    /// </summary>
+    Task<Contracts.BlocksResult> BlockUserAsync(
+        string username,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Sends blocks.remove and awaits the correlated blocks.result
+    /// (15 s timeout). M4-T4. Only the blocker may unblock; the
+    /// server enforces this.
+    /// </summary>
+    Task<Contracts.BlocksResult> UnblockUserAsync(
+        string username,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Sends blocks.list and awaits the correlated blocks.result
+    /// (15 s timeout). M4-T4. Returns the caller's blocked users
+    /// with public data only; the reverse direction (who blocked the
+    /// caller) is never included.
+    /// </summary>
+    Task<Contracts.BlocksResult> ListBlockedUsersAsync(
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Requests a single-use avatar upload token on the main
     /// connection (users.avatar_upload_token →
     /// users.avatar_token_result, 15 s timeout). M3-T4. The actual
