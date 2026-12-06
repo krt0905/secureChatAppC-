@@ -1,0 +1,137 @@
+namespace Chat.Server.Core.Friends;
+
+/// <summary>Outcome of a friend-request send attempt (M4-T2).</summary>
+public enum FriendRequestSendStatus
+{
+    /// <summary>The request was stored as PENDING.</summary>
+    Created,
+
+    /// <summary>The target account does not exist.</summary>
+    TargetNotFound,
+
+    /// <summary>The sender addressed themselves.</summary>
+    SelfRequest,
+
+    /// <summary>A PENDING request already exists between the two
+    /// accounts in either direction (expression-index uniqueness).</summary>
+    DuplicatePending,
+
+    /// <summary>The receiver rejected a previous request from this
+    /// sender less than 24 hours ago (cooldown).</summary>
+    Cooldown,
+
+    /// <summary>The two accounts are already friends.</summary>
+    AlreadyFriends,
+
+    /// <summary>The receiver's friend_request_visibility setting
+    /// prevents this sender from requesting (NOBODY, or FRIENDS
+    /// without an existing friendship).</summary>
+    NotAllowed,
+
+    /// <summary>The database rejected the insert concurrently (unique
+    /// index race); the caller should surface a retry hint.</summary>
+    ConcurrencyConflict
+}
+
+/// <summary>Outcome of an accept/reject attempt (M4-T2).</summary>
+public enum FriendRequestRespondStatus
+{
+    /// <summary>The action was applied (request no longer PENDING).</summary>
+    Success,
+
+    /// <summary>The request id does not exist.</summary>
+    NotFound,
+
+    /// <summary>The request exists but is not addressed to the caller
+    /// (only the intended receiver may respond).</summary>
+    Forbidden,
+
+    /// <summary>The request is no longer PENDING.</summary>
+    NotPending,
+
+    /// <summary>The action string is not accept/reject.</summary>
+    InvalidAction,
+
+    /// <summary>Accept failed because the friendship row already
+    /// exists (concurrent double-accept).</summary>
+    AlreadyFriends,
+
+    /// <summary>The database rejected the write concurrently.</summary>
+    ConcurrencyConflict
+}
+
+/// <summary>One pending incoming friend request (M4-T2).</summary>
+public sealed record FriendRequestSummary(
+    long RequestId,
+    long SenderId,
+    string SenderUsername,
+    string SenderDisplayName,
+    DateTimeOffset CreatedAtUtc);
+
+/// <summary>
+/// Friend-request persistence contract (M4-T2, P0 FRIEND-02/03/04).
+/// Implemented by <c>EfFriendRepository</c> (Chat.Server.Infrastructure).
+///
+/// Directional semantics are preserved end to end: sender_id is the
+/// requesting account, receiver_id the addressed account; no method
+/// ever reorders these fields. Unordered uniqueness of PENDING pairs
+/// is enforced by the PostgreSQL expression index
+/// UX_friend_requests_pending_pair (LEAST/GREATEST WHERE status =
+/// 'PENDING'), not by application logic.
+/// </summary>
+public interface IFriendRepository
+{
+    /// <summary>
+    /// Stores a PENDING friend request from <paramref name="senderId"/>
+    /// to <paramref name="receiverId"/> after checking the business
+    /// rules (self, duplicate pending in either direction, 24-hour
+    /// rejection cooldown, existing friendship). The receiver's
+    /// friend_request_visibility is NOT evaluated here — handlers own
+    /// that policy decision.
+    /// </summary>
+    Task<FriendRequestSendStatus> SendRequestAsync(
+        long senderId,
+        long receiverId,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Returns the caller's PENDING incoming requests, oldest first,
+    /// with public sender data only.
+    /// </summary>
+    Task<IReadOnlyList<FriendRequestSummary>> ListIncomingAsync(
+        long receiverId,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Accepts a PENDING request inside a single database transaction:
+    /// the request status becomes ACCEPTED (with reviewed_at) and the
+    /// canonical friendship row is inserted; both commit atomically or
+    /// not at all. Only a request addressed to
+    /// <paramref name="receiverId"/> may be accepted.
+    /// </summary>
+    Task<FriendRequestRespondStatus> AcceptRequestAsync(
+        long requestId,
+        long receiverId,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Rejects a PENDING request addressed to
+    /// <paramref name="receiverId"/>: status becomes REJECTED with
+    /// reviewed_at set (starting the sender's 24-hour cooldown). The
+    /// row is preserved for cooldown evaluation.
+    /// </summary>
+    Task<FriendRequestRespondStatus> RejectRequestAsync(
+        long requestId,
+        long receiverId,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Returns true when the two accounts share a friendship row
+    /// (either canonical direction). Used by handlers for visibility
+    /// checks and by tests.
+    /// </summary>
+    Task<bool> AreFriendsAsync(
+        long userId1,
+        long userId2,
+        CancellationToken cancellationToken = default);
+}
