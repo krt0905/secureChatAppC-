@@ -46,6 +46,21 @@ public partial class ChatWindow : Window
         Loaded += async (_, _) => await LoadHistoryAsync(older: false);
     }
 
+    /// <summary>
+    /// M3-T5: runtime theme switch. Toggles Light/Dark and persists
+    /// the choice locally. Client-only state: nothing is sent to the
+    /// server.
+    /// </summary>
+    private void ThemeToggleButton_Click(
+        object sender, RoutedEventArgs e)
+    {
+        ThemeManager.Toggle();
+        ThemeToggleButton.Content =
+            ThemeManager.Current == ThemeManager.Light
+                ? "🌙 Chế độ tối"
+                : "☀️ Chế độ sáng";
+    }
+
     private void OnMessageReceived(ChatMessage message)
     {
         Dispatcher.BeginInvoke(() =>
