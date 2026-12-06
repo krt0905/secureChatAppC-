@@ -104,6 +104,15 @@
                         Style="{StaticResource OnPanelButtonStyle}"
                         Click="ThemeToggleButton_Click"/>
 
+                <Button x:Name="SearchUsersButton"
+                        DockPanel.Dock="Bottom"
+                        Content="Tìm người dùng"
+                        Margin="0,12,0,0"
+                        Padding="12,7"
+                        Style="{StaticResource OnPanelButtonStyle}"
+                        AutomationProperties.AutomationId="SearchUsersButton"
+                        Click="SearchUsersButton_Click"/>
+
                 <Button x:Name="ProfileButton"
                         DockPanel.Dock="Bottom"
                         Content="Hồ sơ của tôi"
