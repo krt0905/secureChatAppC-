@@ -733,6 +733,24 @@ public sealed class FileTransferLoopbackTests : IDisposable
             Profiles[match.Username] = match with { AvatarPath = storageName };
             return Task.FromResult((true, previous));
         }
+
+        public Task<IReadOnlyList<UserProfileRecord>> SearchAsync(
+            string query, string excludeNormalizedUsername, int maxResults,
+            CancellationToken cancellationToken = default)
+        {
+            string normalizedExcluded = excludeNormalizedUsername.Trim().ToUpperInvariant();
+
+            List<UserProfileRecord> matches = Profiles.Values
+                .Where(p =>
+                    !p.Username.ToUpperInvariant().Equals(normalizedExcluded) &&
+                    (p.Username.Contains(query.Trim(), StringComparison.OrdinalIgnoreCase) ||
+                     p.DisplayName.Contains(query.Trim(), StringComparison.OrdinalIgnoreCase)))
+                .OrderBy(p => p.Username, StringComparer.Ordinal)
+                .Take(maxResults)
+                .ToList();
+
+            return Task.FromResult<IReadOnlyList<UserProfileRecord>>(matches);
+        }
     }
 
     /// <summary>
