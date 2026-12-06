@@ -469,9 +469,11 @@ public sealed class EfFriendRepository : IFriendRepository
             await _contextFactory.CreateDbContextAsync(cancellationToken);
 
         // Directional: only the exact (blocker → blocked) row matches.
-        // The reverse row (blocked → blocker) does NOT count, so a
-        // user who blocked nobody can still be blocked by the other
-        // party — and vice versa (M4-T5 private-send rule).
+        // The reverse row (blocked → blocker) does NOT match. The
+        // private-send path enforces the approved BIDIRECTIONAL
+        // communication-blocking policy by calling this in BOTH
+        // directions (sender→recipient OR recipient→sender); this
+        // method itself never creates or removes rows.
         return await context.BlockedUsers
             .AsNoTracking()
             .AnyAsync(
