@@ -147,4 +147,63 @@ public partial class SearchWindow : Window
 
         window.ShowDialog();
     }
+
+    /// <summary>
+    /// M4-T2: sends a friend request to the row's user. The button's
+    /// Tag carries the SearchRow, so the click works regardless of
+    /// which row is selected.
+    /// </summary>
+    private async void AddFriendButton_Click(
+        object sender, RoutedEventArgs e)
+    {
+        if (sender is not System.Windows.Controls.Button button ||
+            button.Tag is not SearchRow row ||
+            string.IsNullOrWhiteSpace(row.Username))
+        {
+            return;
+        }
+
+        button.IsEnabled = false;
+        StatusText.Text = $"Đang gửi lời mời kết bạn đến {row.Username}...";
+
+        try
+        {
+            Contracts.FriendsResult result =
+                await _connection.SendFriendRequestAsync(row.Username);
+
+            StatusText.Text = result.Success
+                ? $"Đã gửi lời mời kết bạn đến {row.Username}."
+                : FriendErrorToVietnamese(result.ErrorCode, result.Message);
+        }
+        catch (Exception ex) when (
+            ex is IOException ||
+            ex is InvalidOperationException ||
+            ex is TimeoutException ||
+            ex is ObjectDisposedException)
+        {
+            StatusText.Text = "Không gửi được lời mời kết bạn. Vui lòng thử lại.";
+        }
+        finally
+        {
+            button.IsEnabled = _connection.IsConnected;
+        }
+    }
+
+    /// <summary>
+    /// M4-T2: maps server error codes to clear Vietnamese feedback.
+    /// </summary>
+    private static string FriendErrorToVietnamese(
+        string errorCode, string serverMessage) => errorCode switch
+    {
+        "unauthorized" => "Phiên đăng nhập đã hết. Vui lòng đăng nhập lại.",
+        "invalid_username" => "Tên đăng nhập không hợp lệ.",
+        "not_found" => "Không tìm thấy người dùng này.",
+        "self_request" => "Bạn không thể tự kết bạn với chính mình.",
+        "duplicate_pending" => "Đã có lời mời kết bạn đang chờ giữa hai người.",
+        "cooldown" => "Người này đã từ chối lời mời trước đây. Vui lòng thử lại sau.",
+        "already_friends" => "Hai người đã là bạn bè.",
+        "not_allowed" => "Người này không nhận lời mời kết bạn.",
+        "unavailable" => "Máy chủ tạm thời không phản hồi. Vui lòng thử lại.",
+        _ => serverMessage
+    };
 }
