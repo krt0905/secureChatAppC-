@@ -97,6 +97,32 @@ public static class Contracts
         string? Bio);
 
     // ------------------------------------------------------------------
+    // User search (M4-T1, P0 USER-04)
+    // ------------------------------------------------------------------
+
+    /// <summary>Payload for "users.search". The query is matched
+    /// partially and case-insensitively against username and display
+    /// name; the requesting user is always excluded from the results.</summary>
+    public sealed record UsersSearch(string Query);
+
+    /// <summary>One entry of a "users.search_result". Public data only:
+    /// username, display name and the avatar reference. Password
+    /// material, session data and private settings are never included.</summary>
+    public sealed record UsersSearchItem(
+        string Username,
+        string DisplayName,
+        string? AvatarPath);
+
+    /// <summary>Payload for "users.search_result". Success=false
+    /// carries an ErrorCode (e.g. "unauthorized", "invalid_query",
+    /// "unavailable") and an empty user list.</summary>
+    public sealed record UsersSearchResult(
+        bool Success,
+        string ErrorCode,
+        string Message,
+        IReadOnlyList<UsersSearchItem> Users);
+
+    // ------------------------------------------------------------------
     // File transfer / avatar (M3-T4, P0 USER-03)
     // ------------------------------------------------------------------
 
