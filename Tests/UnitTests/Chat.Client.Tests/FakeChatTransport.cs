@@ -234,6 +234,107 @@ internal sealed class FakeChatTransport : IChatTransport
     }
 
     // ------------------------------------------------------------------
+    // M4-T2: friend-request simulation
+    // ------------------------------------------------------------------
+
+    /// <summary>Pending incoming requests the fake "server" holds,
+    /// keyed by request id (receiver is always "self").</summary>
+    public ConcurrentDictionary<long, (string SenderUsername, string SenderDisplayName, DateTimeOffset CreatedAt)>
+        PendingFriendRequests { get; } = new();
+
+    /// <summary>Next id the fake "server" assigns to a new request.</summary>
+    public long NextFriendRequestId { get; set; } = 1;
+
+    /// <summary>When true, friend requests fail with "unauthorized".</summary>
+    public bool FailFriendRequests { get; set; }
+
+    /// <summary>Error code the fake "server" returns for sends when
+    /// non-null (e.g. "duplicate_pending", "cooldown").</summary>
+    public string? FriendRequestErrorCode { get; set; }
+
+    public Task<Contracts.FriendsResult> SendFriendRequestAsync(
+        string username,
+        CancellationToken cancellationToken = default)
+    {
+        if (FailFriendRequests)
+        {
+            return Task.FromResult(new Contracts.FriendsResult(
+                false, "unauthorized", "Authentication required.", []));
+        }
+
+        if (FriendRequestErrorCode is not null)
+        {
+            return Task.FromResult(new Contracts.FriendsResult(
+                false, FriendRequestErrorCode,
+                "Friend request rejected.", []));
+        }
+
+        long id = NextFriendRequestId++;
+        PendingFriendRequests[id] = (username, username, DateTimeOffset.UtcNow);
+
+        return Task.FromResult(new Contracts.FriendsResult(
+            true, "ok", "Friend request sent.", []));
+    }
+
+    public Task<Contracts.FriendsResult> ListIncomingFriendRequestsAsync(
+        CancellationToken cancellationToken = default)
+    {
+        if (FailFriendRequests)
+        {
+            return Task.FromResult(new Contracts.FriendsResult(
+                false, "unauthorized", "Authentication required.", []));
+        }
+
+        var items = PendingFriendRequests
+            .OrderBy(kv => kv.Key)
+            .Select(kv => new Contracts.FriendsRequestItem(
+                kv.Key, kv.Value.SenderUsername,
+                kv.Value.SenderDisplayName, kv.Value.CreatedAt))
+            .ToList();
+
+        return Task.FromResult(new Contracts.FriendsResult(
+            true, "ok",
+            $"You have {items.Count} pending request(s).", items));
+    }
+
+    public Task<Contracts.FriendsResult> RespondToFriendRequestAsync(
+        long requestId,
+        string action,
+        CancellationToken cancellationToken = default)
+    {
+        if (FailFriendRequests)
+        {
+            return Task.FromResult(new Contracts.FriendsResult(
+                false, "unauthorized", "Authentication required.", []));
+        }
+
+        if (!PendingFriendRequests.ContainsKey(requestId))
+        {
+            return Task.FromResult(new Contracts.FriendsResult(
+                false, "not_found", "Friend request not found.", []));
+        }
+
+        if (action == Contracts.FriendRequestActions.Accept)
+        {
+            PendingFriendRequests.TryRemove(requestId, out _);
+            return Task.FromResult(new Contracts.FriendsResult(
+                true, "accepted",
+                "Friend request accepted. You are now friends.", []));
+        }
+
+        if (action == Contracts.FriendRequestActions.Reject)
+        {
+            PendingFriendRequests.TryRemove(requestId, out _);
+            return Task.FromResult(new Contracts.FriendsResult(
+                true, "rejected", "Friend request rejected.", []));
+        }
+
+        return Task.FromResult(new Contracts.FriendsResult(
+            false, "invalid_action",
+            "Action must be 'accept' or 'reject'.", []));
+    }
+
+    // ------------------------------------------------------------------
     // M3-T4: avatar token/upload/download simulation
     // ------------------------------------------------------------------
 
