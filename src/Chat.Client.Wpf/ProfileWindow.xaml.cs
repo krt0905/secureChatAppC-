@@ -4,6 +4,7 @@ using System.Linq;
 using System.Media;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Media.Imaging;
 using Chat.Client.Core;
 using Chat.Protocol;
@@ -226,7 +227,9 @@ public partial class ProfileWindow : Window
             }
 
             ShowAvatar(content);
-            StatusText.Foreground = System.Windows.Media.Brushes.SeaGreen;
+            // M3-T5: theme-aware success color.
+            StatusText.SetResourceReference(
+                TextBlock.ForegroundProperty, "SuccessAccentBrush");
             StatusText.Text = "Đã cập nhật ảnh đại diện.";
         }
         catch (Exception ex) when (
@@ -280,8 +283,9 @@ public partial class ProfileWindow : Window
             }
 
             DisplayNameBox.Text = result.DisplayName ?? displayName;
-            StatusText.Foreground =
-                System.Windows.Media.Brushes.SeaGreen;
+            // M3-T5: theme-aware success color.
+            StatusText.SetResourceReference(
+                TextBlock.ForegroundProperty, "SuccessAccentBrush");
             StatusText.Text = "Đã cập nhật tên hiển thị.";
         }
         catch (Exception ex) when (
