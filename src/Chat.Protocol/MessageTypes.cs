@@ -30,6 +30,10 @@ public static class MessageTypes
     public const string UsersUpdateProfile = "users.update_profile";
     public const string UsersProfileResult = "users.profile_result";
 
+    // User search (M4-T1, P0 USER-04).
+    public const string UsersSearch = "users.search";
+    public const string UsersSearchResult = "users.search_result";
+
     // File transfer (M3-T4, P0 USER-03 avatar upload/download).
     // users.avatar_upload_token / users.avatar_download_token are
     // request/response envelopes on the MAIN chat connection; they
