@@ -430,4 +430,28 @@ internal sealed class FakeUserProfileRepository : IUserProfileRepository
         Profiles[match.Username] = match with { AvatarPath = storageName };
         return Task.FromResult((true, match.AvatarPath));
     }
+
+    /// <summary>
+    /// M4-T1: in-memory partial case-insensitive search over username
+    /// and display name, excluding the requesting user, ordered by
+    /// username (ordinal) and capped at maxResults.
+    /// </summary>
+    public Task<IReadOnlyList<UserProfileRecord>> SearchAsync(
+        string query, string excludeNormalizedUsername, int maxResults,
+        CancellationToken cancellationToken = default)
+    {
+        string normalizedQuery = query.Trim().ToUpperInvariant();
+        string normalizedExcluded = excludeNormalizedUsername.Trim().ToUpperInvariant();
+
+        List<UserProfileRecord> matches = Profiles.Values
+            .Where(p =>
+                !p.Username.ToUpperInvariant().Equals(normalizedExcluded) &&
+                (p.Username.Contains(normalizedQuery, StringComparison.OrdinalIgnoreCase) ||
+                 p.DisplayName.Contains(normalizedQuery, StringComparison.OrdinalIgnoreCase)))
+            .OrderBy(p => p.Username, StringComparer.Ordinal)
+            .Take(maxResults)
+            .ToList();
+
+        return Task.FromResult<IReadOnlyList<UserProfileRecord>>(matches);
+    }
 }
