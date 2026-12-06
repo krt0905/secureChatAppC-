@@ -1331,6 +1331,23 @@ public class FriendHandlerTests : IDisposable
                 .ToList();
             return Task.FromResult(rows);
         }
+
+        // ------------------------------------------------------------------
+        // M4-T5: directional block check for private messaging
+        // ------------------------------------------------------------------
+
+        /// <summary>Result returned by the next IsBlockedAsync call.</summary>
+        public bool BlockedResult { get; set; }
+
+        public (long Blocker, long Blocked)? LastBlockCheck { get; private set; }
+
+        public Task<bool> IsBlockedAsync(
+            long blockerId, long blockedId,
+            CancellationToken cancellationToken = default)
+        {
+            LastBlockCheck = (blockerId, blockedId);
+            return Task.FromResult(BlockedResult);
+        }
     }
 
     /// <summary>In-memory IAccountRepository fake.</summary>
