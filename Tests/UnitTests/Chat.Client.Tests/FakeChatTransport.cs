@@ -553,6 +553,132 @@ internal sealed class FakeChatTransport : IChatTransport
             (content, "image/png"));
     }
 
+    // ------------------------------------------------------------------
+    // M4-T5: private messaging simulation
+    // ------------------------------------------------------------------
+
+    /// <summary>When true, private send/history requests fail with
+    /// "unauthorized".</summary>
+    public bool FailPrivateRequests { get; set; }
+
+    /// <summary>Recipient usernames that have blocked the caller —
+    /// private.send to them returns "blocked".</summary>
+    public ConcurrentDictionary<string, bool> BlockedMe { get; } = new();
+
+    /// <summary>Messages the fake "server" has persisted, keyed by
+    /// conversation id (oldest first).</summary>
+    public List<Contracts.PrivateMessageItem> PrivateMessages { get; } = new();
+
+    /// <summary>Next message id the fake "server" assigns.</summary>
+    public long NextPrivateMessageId { get; set; } = 1;
+
+    /// <summary>Next conversation id the fake "server" assigns.</summary>
+    public long NextPrivateConversationId { get; set; } = 1;
+
+    /// <summary>Conversations the fake "server" knows, keyed by
+    /// conversation id → (recipient username, messages).</summary>
+    public ConcurrentDictionary<long, string> PrivateConversations { get; } = new();
+
+    /// <summary>When non-null, the next private.send pushes this event
+    /// to MessageReceived (simulates the online recipient path).</summary>
+    public Contracts.PrivateReceivedEvent? SimulatedIncomingPrivate { get; set; }
+
+    public async Task<Contracts.PrivateSendResult> SendPrivateMessageAsync(
+        long? conversationId,
+        string? recipientUsername,
+        Guid operationId,
+        string text,
+        CancellationToken cancellationToken = default)
+    {
+        // Record the outgoing frame like the real server would receive it.
+        Sent.Add(ChatPayload.Create(
+            MessageTypes.PrivateSend,
+            new
+            {
+                conversationId,
+                recipientUsername,
+                operationId,
+                text
+            }));
+
+        if (FailPrivateRequests)
+        {
+            return new Contracts.PrivateSendResult(
+                false, "unauthorized", "Authentication required.",
+                0, 0, operationId, DateTimeOffset.MinValue);
+        }
+
+        if (recipientUsername == "self")
+        {
+            return new Contracts.PrivateSendResult(
+                false, "self_message", "You cannot message yourself.",
+                0, 0, operationId, DateTimeOffset.MinValue);
+        }
+
+        if (recipientUsername is not null && BlockedMe.ContainsKey(recipientUsername))
+        {
+            return new Contracts.PrivateSendResult(
+                false, "blocked", "The message could not be delivered.",
+                0, 0, operationId, DateTimeOffset.MinValue);
+        }
+
+        long convId = conversationId ?? NextPrivateConversationId++;
+
+        if (recipientUsername is not null)
+        {
+            PrivateConversations[convId] = recipientUsername;
+        }
+
+        var item = new Contracts.PrivateMessageItem(
+            NextPrivateMessageId++, 0, "me", text, DateTimeOffset.UtcNow);
+        PrivateMessages.Add(item);
+
+        if (SimulatedIncomingPrivate is not null)
+        {
+            var evt = SimulatedIncomingPrivate;
+            SimulatedIncomingPrivate = null;
+            MessageReceived?.Invoke(new ChatMessage
+            {
+                Type = MessageTypes.PrivateReceived,
+                RequestId = string.Empty,
+                Payload = JsonSerializer.SerializeToElement(evt)
+            });
+        }
+
+        return await Task.FromResult(new Contracts.PrivateSendResult(
+            true, "ok", "Message sent.",
+            item.MessageId, convId, operationId, item.CreatedAtUtc));
+    }
+
+    public Task<Contracts.PrivateHistoryResult> GetPrivateHistoryAsync(
+        long conversationId,
+        long? beforeMessageId,
+        int? limit,
+        CancellationToken cancellationToken = default)
+    {
+        if (FailPrivateRequests)
+        {
+            return Task.FromResult(new Contracts.PrivateHistoryResult(
+                false, "unauthorized", "Authentication required.", [], false));
+        }
+
+        int fetchLimit = Math.Clamp(limit ?? 50, 1, 50);
+
+        var page = PrivateMessages
+            .Where(m => m.MessageId < (beforeMessageId ?? long.MaxValue))
+            .OrderByDescending(m => m.MessageId)
+            .Take(fetchLimit)
+            .OrderBy(m => m.MessageId)
+            .ToList();
+
+        bool hasMore = PrivateMessages.Count > 0 &&
+            PrivateMessages.Min(m => m.MessageId) <
+            (page.Count > 0 ? page[0].MessageId : long.MaxValue);
+
+        return Task.FromResult(new Contracts.PrivateHistoryResult(
+            true, "ok", "History loaded.", page, hasMore));
+    }
+
     /// <summary>Simulates a connection drop.</summary>
     public void SimulateDisconnect()
     {
