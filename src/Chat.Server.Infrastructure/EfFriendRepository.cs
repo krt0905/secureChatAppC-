@@ -325,6 +325,138 @@ public sealed class EfFriendRepository : IFriendRepository
         return true;
     }
 
+    public async Task<BlockUserStatus> BlockUserAsync(
+        long blockerId,
+        long blockedId,
+        CancellationToken cancellationToken = default)
+    {
+        if (blockerId == blockedId)
+            return BlockUserStatus.SelfBlock;
+
+        await using var context =
+            await _contextFactory.CreateDbContextAsync(cancellationToken);
+
+        // The target must exist. Unknown target is a distinct outcome
+        // so the handler can answer "not_found" without enumerating.
+        bool targetExists = await context.Accounts
+            .AnyAsync(a => a.Id == blockedId, cancellationToken);
+        if (!targetExists)
+            return BlockUserStatus.TargetNotFound;
+
+        // Atomicity (M4-T4 requirement 6): the block insert and the
+        // friendship removal commit in ONE transaction — a failure in
+        // either write rolls back both, so a block never coexists with
+        // a friendship.
+        await using var transaction =
+            await context.Database.BeginTransactionAsync(cancellationToken);
+
+        try
+        {
+            // Idempotency: an existing identical directional block is
+            // left untouched and still reported as success.
+            bool alreadyBlocked = await context.BlockedUsers
+                .AnyAsync(b =>
+                    b.BlockerId == blockerId && b.BlockedId == blockedId,
+                    cancellationToken);
+
+            if (!alreadyBlocked)
+            {
+                context.BlockedUsers.Add(new BlockedUserEntity
+                {
+                    BlockerId = blockerId,
+                    BlockedId = blockedId,
+                    CreatedAt = DateTimeOffset.UtcNow
+                });
+            }
+
+            // Blocking removes the existing friendship (rule 4). The
+            // canonical pair lookup mirrors RemoveFriendAsync; when no
+            // friendship exists this is a no-op.
+            long id1 = Math.Min(blockerId, blockedId);
+            long id2 = Math.Max(blockerId, blockedId);
+
+            var friendship = await context.Friendships
+                .SingleOrDefaultAsync(
+                    f => f.UserId1 == id1 && f.UserId2 == id2,
+                    cancellationToken);
+
+            if (friendship is not null)
+                context.Friendships.Remove(friendship);
+
+            await context.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+            return BlockUserStatus.Created;
+        }
+        catch (DbUpdateException ex) when (IsUniqueViolation(ex))
+        {
+            // Lost a race against a concurrent identical block insert
+            // (composite PK). The other writer's block stands, which
+            // is exactly the idempotent outcome — report success.
+            return BlockUserStatus.Created;
+        }
+    }
+
+    public async Task<UnblockUserStatus> UnblockUserAsync(
+        long blockerId,
+        long blockedId,
+        CancellationToken cancellationToken = default)
+    {
+        if (blockerId == blockedId)
+            return UnblockUserStatus.NotFound;
+
+        await using var context =
+            await _contextFactory.CreateDbContextAsync(cancellationToken);
+
+        // Directional lookup: only the blocker's own row matches, so
+        // a non-blocker's unblock attempt finds no row and returns
+        // NotFound (no block-list enumeration).
+        var block = await context.BlockedUsers
+            .SingleOrDefaultAsync(
+                b => b.BlockerId == blockerId && b.BlockedId == blockedId,
+                cancellationToken);
+
+        if (block is null)
+            return UnblockUserStatus.NotFound;
+
+        // Only the block row is deleted. Accounts, profiles, messages
+        // and conversation history are untouched (rule 5).
+        context.BlockedUsers.Remove(block);
+        await context.SaveChangesAsync(cancellationToken);
+        return UnblockUserStatus.Success;
+    }
+
+    public async Task<IReadOnlyList<BlockedUserSummary>> ListBlockedUsersAsync(
+        long blockerId,
+        CancellationToken cancellationToken = default)
+    {
+        await using var context =
+            await _contextFactory.CreateDbContextAsync(cancellationToken);
+
+        // Directional: only rows where the caller is the blocker.
+        // Rows where the caller is the blocked party are invisible —
+        // a user cannot discover who blocked them.
+        List<BlockedUserSummary> rows = await context.BlockedUsers
+            .AsNoTracking()
+            .Where(b => b.BlockerId == blockerId)
+            .OrderBy(b => b.BlockedId)
+            .Select(b => new BlockedUserSummary(
+                b.BlockedId,
+                b.Blocked.Username,
+                context.UserProfiles
+                    .Where(p => p.UserId == b.BlockedId)
+                    .Select(p => p.DisplayName)
+                    .FirstOrDefault() ?? b.Blocked.Username,
+                context.UserProfiles
+                    .Where(p => p.UserId == b.BlockedId)
+                    .Select(p => p.AvatarPath)
+                    .FirstOrDefault()))
+            .ToListAsync(cancellationToken);
+
+        return rows
+            .OrderBy(r => r.Username, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
+
     private static async Task<bool> AreFriendsTrackedAsync(
         ChatDbContext context,
         long userId1,
