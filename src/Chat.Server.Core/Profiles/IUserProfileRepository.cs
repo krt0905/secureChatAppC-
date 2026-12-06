@@ -55,4 +55,19 @@ public interface IUserProfileRepository
         long userId,
         string displayName,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Replaces the avatar reference of the given account with the
+    /// server-side storage id of the NEWLY stored file (M3-T4). The
+    /// caller invokes this only AFTER the file was successfully
+    /// stored, so a failed upload can never leave an invalid avatar
+    /// reference. Returns the previous storage id (so the caller can
+    /// delete the old file after the swap) or null when there was no
+    /// previous avatar; returns null-with-false semantics via the
+    /// boolean when the account or profile row does not exist.
+    /// </summary>
+    Task<(bool Success, string? PreviousStorageName)> UpdateAvatarPathAsync(
+        long userId,
+        string storageName,
+        CancellationToken cancellationToken = default);
 }
