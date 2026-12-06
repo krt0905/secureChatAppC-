@@ -5,7 +5,71 @@
         Height="650" Width="1000"
         MinHeight="500" MinWidth="750"
         WindowStartupLocation="CenterScreen"
-        Background="#F3F6FB">
+        Background="{DynamicResource WindowBackgroundBrush}">
+
+    <Window.Resources>
+        <!-- M3-T5: theme-aware implicit styles. -->
+        <Style TargetType="Button">
+            <Setter Property="Background"
+                    Value="{DynamicResource AccentBrush}"/>
+            <Setter Property="Foreground"
+                    Value="{DynamicResource AccentForegroundBrush}"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="border"
+                                Background="{TemplateBinding Background}"
+                                CornerRadius="6">
+                            <ContentPresenter
+                                HorizontalAlignment="Center"
+                                VerticalAlignment="Center"
+                                Margin="{TemplateBinding Padding}"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="border"
+                                        Property="Opacity" Value="0.9"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="border"
+                                        Property="Opacity" Value="0.5"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="OnPanelButtonStyle" TargetType="Button"
+               BasedOn="{StaticResource {x:Type Button}}">
+            <Setter Property="Background"
+                    Value="{DynamicResource OnPanelButtonBackgroundBrush}"/>
+            <Setter Property="Foreground"
+                    Value="{DynamicResource OnPanelButtonForegroundBrush}"/>
+        </Style>
+
+        <Style TargetType="TextBox">
+            <Setter Property="Background"
+                    Value="{DynamicResource InputBackgroundBrush}"/>
+            <Setter Property="Foreground"
+                    Value="{DynamicResource PrimaryTextBrush}"/>
+            <Setter Property="BorderBrush"
+                    Value="{DynamicResource InputBorderBrush}"/>
+            <Setter Property="CaretBrush"
+                    Value="{DynamicResource PrimaryTextBrush}"/>
+        </Style>
+
+        <Style TargetType="ListBox">
+            <Setter Property="Background"
+                    Value="{DynamicResource ListBackgroundBrush}"/>
+            <Setter Property="Foreground"
+                    Value="{DynamicResource PrimaryTextBrush}"/>
+            <Setter Property="BorderBrush"
+                    Value="{DynamicResource ListBorderBrush}"/>
+        </Style>
+    </Window.Resources>
 
     <Grid>
         <Grid.ColumnDefinitions>
@@ -13,7 +77,7 @@
             <ColumnDefinition Width="*"/>
         </Grid.ColumnDefinitions>
 
-        <Border Grid.Column="0" Background="#18263A" Padding="20">
+        <Border Grid.Column="0" Background="{DynamicResource PanelBackgroundBrush}" Padding="20">
             <DockPanel>
                 <StackPanel DockPanel.Dock="Top">
                     <TextBlock Text="ChatApp"
@@ -22,24 +86,30 @@
                                FontWeight="Bold"/>
 
                     <TextBlock x:Name="UsernameLabel"
-                               Foreground="#B9C6D8"
+                               Foreground="{DynamicResource PanelMutedTextBrush}"
                                Margin="0,8,0,24"/>
 
                     <TextBlock Text="ĐANG TRỰC TUYẾN"
-                               Foreground="#A8E6CF"
+                               Foreground="{DynamicResource SuccessAccentBrush}"
                                FontSize="11"
                                FontWeight="Bold"
                                Margin="0,0,0,10"/>
                 </StackPanel>
+
+                <Button x:Name="ThemeToggleButton"
+                        DockPanel.Dock="Bottom"
+                        Content="🌙 Chế độ tối"
+                        Margin="0,12,0,0"
+                        Padding="12,7"
+                        Style="{StaticResource OnPanelButtonStyle}"
+                        Click="ThemeToggleButton_Click"/>
 
                 <Button x:Name="ProfileButton"
                         DockPanel.Dock="Bottom"
                         Content="Hồ sơ của tôi"
                         Margin="0,12,0,0"
                         Padding="12,7"
-                        Background="#25364D"
-                        Foreground="White"
-                        BorderThickness="0"
+                        Style="{StaticResource OnPanelButtonStyle}"
                         AutomationProperties.AutomationId="ProfileButton"
                         Click="ProfileButton_Click"/>
 
@@ -48,15 +118,12 @@
                         Content="Đăng xuất"
                         Margin="0,12,0,0"
                         Padding="12,7"
-                        Background="#3978F6"
-                        Foreground="White"
                         FontWeight="SemiBold"
-                        BorderThickness="0"
                         AutomationProperties.AutomationId="LogoutButton"
                         Click="LogoutButton_Click"/>
 
                 <ListBox x:Name="OnlineUsersList"
-                         Background="#25364D"
+                         Background="{DynamicResource PanelItemBackgroundBrush}"
                          Foreground="White"
                          BorderThickness="0"
                          Padding="4"
@@ -77,13 +144,11 @@
                        Text="Trò chuyện"
                        FontSize="25"
                        FontWeight="Bold"
-                       Foreground="#172033"
+                       Foreground="{DynamicResource PrimaryTextBrush}"
                        Margin="0,0,0,16"/>
 
             <ListBox x:Name="MessagesList"
                      Grid.Row="1"
-                     Background="White"
-                     BorderBrush="#E4E7EC"
                      Padding="12"
                      ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                      DisplayMemberPath="Text"/>
@@ -117,10 +182,7 @@
                         Grid.Column="1"
                         Content="Gửi"
                         Margin="10,0,0,0"
-                        Background="#3978F6"
-                        Foreground="White"
                         FontWeight="SemiBold"
-                        BorderThickness="0"
                         Click="SendButton_Click"/>
             </Grid>
         </Grid>
