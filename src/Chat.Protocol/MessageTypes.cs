@@ -30,6 +30,18 @@ public static class MessageTypes
     public const string UsersUpdateProfile = "users.update_profile";
     public const string UsersProfileResult = "users.profile_result";
 
+    // File transfer (M3-T4, P0 USER-03 avatar upload/download).
+    // users.avatar_upload_token / users.avatar_download_token are
+    // request/response envelopes on the MAIN chat connection; they
+    // return a short-lived single-use transfer token. The actual bytes
+    // are streamed on a SEPARATE authenticated TLS connection
+    // (file.transfer protocol, see FileTransferProtocol) — binary
+    // image data never travels through the JSON chat channel, whose
+    // framing caps messages at 1 MiB.
+    public const string UsersAvatarUploadToken = "users.avatar_upload_token";
+    public const string UsersAvatarDownloadToken = "users.avatar_download_token";
+    public const string UsersAvatarTokenResult = "users.avatar_token_result";
+
     // Errors
     public const string Error = "error";
 }
