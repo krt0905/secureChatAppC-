@@ -77,6 +77,11 @@ public static class ServerServiceConfig
         services.AddSingleton<UnblockUserMessageHandler>();
         services.AddSingleton<BlockedListMessageHandler>();
 
+        // M4-T5: private messaging (one message type each —
+        // private.send, private.history_get).
+        services.AddSingleton<PrivateMessageHandler>();
+        services.AddSingleton<PrivateHistoryHandler>();
+
         // M3-T4: avatar file transfer. The token service and storage
         // are singletons so issued tickets and stored files outlive
         // individual connections. M3-T4.1: the advertised transfer
@@ -105,6 +110,8 @@ public static class ServerServiceConfig
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<BlockUserMessageHandler>());
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<UnblockUserMessageHandler>());
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<BlockedListMessageHandler>());
+        services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<PrivateMessageHandler>());
+        services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<PrivateHistoryHandler>());
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<AvatarUploadTokenMessageHandler>());
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<AvatarDownloadTokenMessageHandler>());
 
