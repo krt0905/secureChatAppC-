@@ -200,7 +200,6 @@ public partial class ProfileWindow : Window
         }
 
         UploadAvatarButton.IsEnabled = false;
-        RemoveAvatarButton.IsEnabled = false;
         StatusText.Text = "";
 
         try
@@ -242,19 +241,18 @@ public partial class ProfileWindow : Window
         }
         finally
         {
-            bool connected = _connection.IsConnected;
-            UploadAvatarButton.IsEnabled = connected;
-            RemoveAvatarButton.IsEnabled = connected;
+            UploadAvatarButton.IsEnabled = _connection.IsConnected;
         }
     }
 
-    private async void RemoveAvatarButton_Click(
+    /// <summary>
+    /// Avatar removal is NOT part of P0 (M3-T4 final verification):
+    /// the button is permanently hidden in XAML; this handler exists
+    /// only because the XAML references it. It must never run.
+    /// </summary>
+    private void RemoveAvatarButton_Click(
         object sender, RoutedEventArgs e)
     {
-        // P0 scope: avatar removal is not part of M3-T4 requirements;
-        // the button is hidden until an approved decision adds it.
-        StatusText.Text = "Chức năng xóa ảnh đại diện sẽ có ở giai đoạn sau.";
-        await Task.CompletedTask;
     }
 
     private async void SaveButton_Click(object sender, RoutedEventArgs e)
