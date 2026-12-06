@@ -23,8 +23,7 @@ public class AvatarUploadTokenMessageHandler : MessageHandlerBase
 {
     private readonly IFileTransferTokenService _tokens;
     private readonly IUserProfileRepository _profiles;
-    private readonly string _transferHost;
-    private readonly int _transferPort;
+    private readonly FileTransferEndpointOptions _endpoint;
 
     public override string MessageType =>
         MessageTypes.UsersAvatarUploadToken;
@@ -33,14 +32,12 @@ public class AvatarUploadTokenMessageHandler : MessageHandlerBase
         IFileTransferTokenService tokens,
         IUserProfileRepository profiles,
         ILogger<AvatarUploadTokenMessageHandler> logger,
-        string transferHost = "127.0.0.1",
-        int transferPort = 5001)
+        FileTransferEndpointOptions endpointOptions)
         : base(logger)
     {
         _tokens = tokens;
         _profiles = profiles;
-        _transferHost = transferHost;
-        _transferPort = transferPort;
+        _endpoint = endpointOptions;
     }
 
     public override async Task HandleAsync(
@@ -94,7 +91,7 @@ public class AvatarUploadTokenMessageHandler : MessageHandlerBase
 
         SendTokenResult(context, message.RequestId,
             true, "ok", "Upload token issued.",
-            ticket.Token, _transferHost, _transferPort,
+            ticket.Token, _endpoint.AdvertisedHost, _endpoint.Port,
             own.AvatarPath, null, null);
     }
 
