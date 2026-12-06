@@ -7,7 +7,79 @@
         MinHeight="520"
         MinWidth="800"
         WindowStartupLocation="CenterScreen"
-        Background="#F3F6FB">
+        Background="{DynamicResource WindowBackgroundBrush}">
+
+    <Window.Resources>
+        <!-- M3-T5: theme-aware implicit styles (buttons, text inputs).
+             DynamicResource keeps every view theme-switchable at
+             runtime without code changes. -->
+        <Style TargetType="Button">
+            <Setter Property="Background"
+                    Value="{DynamicResource AccentBrush}"/>
+            <Setter Property="Foreground"
+                    Value="{DynamicResource AccentForegroundBrush}"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="border"
+                                Background="{TemplateBinding Background}"
+                                CornerRadius="6">
+                            <ContentPresenter
+                                HorizontalAlignment="Center"
+                                VerticalAlignment="Center"
+                                Margin="{TemplateBinding Padding}"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="border"
+                                        Property="Opacity" Value="0.9"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="border"
+                                        Property="Opacity" Value="0.5"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Secondary (outlined) button style. -->
+        <Style x:Key="SecondaryButtonStyle" TargetType="Button"
+               BasedOn="{StaticResource {x:Type Button}}">
+            <Setter Property="Background"
+                    Value="{DynamicResource SecondaryButtonBackgroundBrush}"/>
+            <Setter Property="Foreground"
+                    Value="{DynamicResource SecondaryButtonForegroundBrush}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="BorderBrush"
+                    Value="{DynamicResource SecondaryButtonBorderBrush}"/>
+        </Style>
+
+        <Style TargetType="TextBox">
+            <Setter Property="Background"
+                    Value="{DynamicResource InputBackgroundBrush}"/>
+            <Setter Property="Foreground"
+                    Value="{DynamicResource PrimaryTextBrush}"/>
+            <Setter Property="BorderBrush"
+                    Value="{DynamicResource InputBorderBrush}"/>
+            <Setter Property="CaretBrush"
+                    Value="{DynamicResource PrimaryTextBrush}"/>
+        </Style>
+
+        <Style TargetType="PasswordBox">
+            <Setter Property="Background"
+                    Value="{DynamicResource InputBackgroundBrush}"/>
+            <Setter Property="Foreground"
+                    Value="{DynamicResource PrimaryTextBrush}"/>
+            <Setter Property="BorderBrush"
+                    Value="{DynamicResource InputBorderBrush}"/>
+            <Setter Property="CaretBrush"
+                    Value="{DynamicResource PrimaryTextBrush}"/>
+        </Style>
+    </Window.Resources>
 
     <Grid>
         <Grid.ColumnDefinitions>
@@ -16,7 +88,7 @@
         </Grid.ColumnDefinitions>
 
         <!-- Left branding panel -->
-        <Border Grid.Column="0" Background="#18263A">
+        <Border Grid.Column="0" Background="{DynamicResource PanelBackgroundBrush}">
             <Grid Margin="44">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto"/>
@@ -27,7 +99,7 @@
                 <StackPanel Orientation="Horizontal">
                     <Border Width="42" Height="42"
                             CornerRadius="12"
-                            Background="#3978F6">
+                            Background="{DynamicResource AccentBrush}">
                         <TextBlock Text="C"
                                    Foreground="White"
                                    FontSize="25"
@@ -51,21 +123,21 @@
                                FontWeight="Bold"
                                TextWrapping="Wrap"/>
                     <TextBlock Text="Một không gian trò chuyện riêng của bạn."
-                               Foreground="#B9C6D8"
+                               Foreground="{DynamicResource PanelMutedTextBrush}"
                                FontSize="16"
                                Margin="0,18,0,0"
                                TextWrapping="Wrap"/>
-                    <Border Background="#25364D"
+                    <Border Background="{DynamicResource CardBackgroundBrush}"
                             CornerRadius="12"
                             Padding="16"
                             Margin="0,32,0,0">
                         <StackPanel>
                             <TextBlock Text="●  Kết nối bảo mật"
-                                       Foreground="#A8E6CF"
+                                       Foreground="{DynamicResource SuccessAccentBrush}"
                                        FontSize="14"
                                        FontWeight="SemiBold"/>
                             <TextBlock Text="Được bảo vệ bằng kết nối TLS."
-                                       Foreground="#D2DBE8"
+                                       Foreground="{DynamicResource PanelSubTextBrush}"
                                        Margin="0,8,0,0"
                                        FontSize="13"/>
                         </StackPanel>
@@ -74,7 +146,7 @@
 
                 <TextBlock Grid.Row="2"
                            Text="ChatApp · .NET 8"
-                           Foreground="#8494AA"
+                           Foreground="{DynamicResource PanelFooterTextBrush}"
                            FontSize="12"/>
             </Grid>
         </Border>
@@ -88,43 +160,39 @@
                 <TextBlock Text="Chào mừng trở lại"
                            FontSize="29"
                            FontWeight="Bold"
-                           Foreground="#172033"/>
+                           Foreground="{DynamicResource PrimaryTextBrush}"/>
 
                 <TextBlock Text="Đăng nhập để tiếp tục trò chuyện."
                            FontSize="14"
-                           Foreground="#667085"
+                           Foreground="{DynamicResource SecondaryTextBrush}"
                            Margin="0,10,0,30"/>
 
                 <TextBlock Text="Tên tài khoản"
                            FontWeight="SemiBold"
-                           Foreground="#344054"
+                           Foreground="{DynamicResource LabelBrush}"
                            Margin="0,0,0,8"/>
 
                 <TextBox x:Name="UsernameTextBox"
                          Height="44"
                          FontSize="15"
                          Padding="12,8"
-                         BorderBrush="#D0D5DD"
-                         Background="White"
                          VerticalContentAlignment="Center"
                          ToolTip="Nhập tên tài khoản"/>
 
                 <TextBlock Text="Mật khẩu"
                            FontWeight="SemiBold"
-                           Foreground="#344054"
+                           Foreground="{DynamicResource LabelBrush}"
                            Margin="0,20,0,8"/>
 
                 <PasswordBox x:Name="PasswordInput"
                              Height="44"
                              FontSize="15"
                              Padding="12,8"
-                             BorderBrush="#D0D5DD"
-                             Background="White"
                              VerticalContentAlignment="Center"/>
 
                 <TextBlock x:Name="StatusTextBlock"
                            Text=""
-                           Foreground="#D92D20"
+                           Foreground="{DynamicResource ErrorTextBrush}"
                            TextWrapping="Wrap"
                            Margin="0,14,0,0"/>
 
@@ -132,30 +200,32 @@
                         Content="Đăng nhập"
                         Height="46"
                         Margin="0,22,0,0"
-                        Background="#3978F6"
-                        Foreground="White"
                         FontSize="15"
                         FontWeight="SemiBold"
-                        BorderThickness="0"
-                        Cursor="Hand"
                         Click="LoginButton_Click"/>
 
                 <Button x:Name="RegisterButton"
                         Content="Tạo tài khoản"
                         Height="44"
                         Margin="0,12,0,0"
-                        Background="White"
-                        Foreground="#344054"
                         FontSize="14"
-                        BorderBrush="#D0D5DD"
-                        Cursor="Hand"
+                        Style="{StaticResource SecondaryButtonStyle}"
                         Click="RegisterButton_Click"/>
 
                 <TextBlock Text="Kết nối tới máy chủ ChatApp"
-                           Foreground="#98A2B3"
+                           Foreground="{DynamicResource MutedTextBrush}"
                            FontSize="12"
                            HorizontalAlignment="Center"
                            Margin="0,28,0,0"/>
+
+                <!-- M3-T5: runtime theme switch (persisted locally). -->
+                <Button x:Name="ThemeToggleButton"
+                        Content="🌙 Chế độ tối"
+                        FontSize="13"
+                        Height="36"
+                        Margin="0,20,0,0"
+                        Style="{StaticResource SecondaryButtonStyle}"
+                        Click="ThemeToggleButton_Click"/>
             </StackPanel>
         </Grid>
     </Grid>
