@@ -214,7 +214,7 @@ internal sealed class FakeChatTransport : IChatTransport
 
         return Task.FromResult(new Contracts.UsersAvatarTokenResult(
             true, "ok", "Upload token issued.",
-            "fake-upload-token", "127.0.0.1", 5001, null, null, null));
+            "fake-upload-token", null, 5001, null, null, null));
     }
 
     public Task<Contracts.UsersAvatarTokenResult> RequestAvatarDownloadTokenAsync(
@@ -231,13 +231,13 @@ internal sealed class FakeChatTransport : IChatTransport
 
         return Task.FromResult(new Contracts.UsersAvatarTokenResult(
             true, "ok", "Download token issued.",
-            "fake-download-token", "127.0.0.1", 5001,
+            "fake-download-token", null, 5001,
             "stored-avatar", null, null));
     }
 
     public Task<bool> UploadAvatarAsync(
         string transferToken,
-        string host,
+        string? host,
         int port,
         byte[] content,
         CancellationToken cancellationToken = default)
@@ -251,7 +251,7 @@ internal sealed class FakeChatTransport : IChatTransport
 
     public Task<(byte[] Content, string ContentType)?> DownloadAvatarAsync(
         string transferToken,
-        string host,
+        string? host,
         int port,
         CancellationToken cancellationToken = default)
     {
