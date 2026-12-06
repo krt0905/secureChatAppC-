@@ -242,6 +242,21 @@ public partial class ChatWindow : Window
         await ShowProfileAsync(_username, isOwnProfile: true);
     }
 
+    // ------------------------------------------------------------------
+    // M4-T1: user search (P0 USER-04)
+    // ------------------------------------------------------------------
+
+    private void SearchUsersButton_Click(
+        object sender, RoutedEventArgs e)
+    {
+        var window = new SearchWindow(_connection)
+        {
+            Owner = this
+        };
+
+        window.ShowDialog();
+    }
+
     private async void OnlineUsersList_MouseDoubleClick(
         object sender, MouseButtonEventArgs e)
     {
