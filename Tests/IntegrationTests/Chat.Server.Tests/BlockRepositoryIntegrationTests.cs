@@ -261,7 +261,13 @@ public sealed class BlockRepositoryIntegrationTests : IAsyncLifetime
             await _friends!.BlockUserAsync(alice, bob));
 
         await using var context = await _factory!.CreateDbContextAsync();
-        Assert.False(await context.Friendships.AnyAsync());
+
+        // Scope to this test's accounts: concurrent xUnit classes
+        // share the database and may hold unrelated friendships.
+        long id1 = Math.Min(alice, bob);
+        long id2 = Math.Max(alice, bob);
+        Assert.False(await context.Friendships.AnyAsync(
+            f => f.UserId1 == id1 && f.UserId2 == id2));
     }
 
     [Fact]
