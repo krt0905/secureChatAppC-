@@ -79,6 +79,26 @@ public static class MessageTypes
     public const string UsersAvatarDownloadToken = "users.avatar_download_token";
     public const string UsersAvatarTokenResult = "users.avatar_token_result";
 
+    // Private messaging (M4-T5, P0 MSG-01/02).
+    // private.send          — send a text message to another user by
+    //                         username (or an existing conversation id);
+    //                         the server finds-or-creates the unique
+    //                         PRIVATE conversation for the pair.
+    // private.result        — ACK to private.send: carries the persisted
+    //                         message id and conversation id (idempotent
+    //                         on the client-supplied operationId).
+    // private.received      — server-push event to the ONLINE recipient
+    //                         after the message is saved and the sender
+    //                         ACKed (save → ACK → forward).
+    // private.history_get   — keyset-paginated history of one PRIVATE
+    //                         conversation; only participants authorized.
+    // private.history_result— response to private.history_get.
+    public const string PrivateSend = "private.send";
+    public const string PrivateResult = "private.result";
+    public const string PrivateReceived = "private.received";
+    public const string PrivateHistoryGet = "private.history_get";
+    public const string PrivateHistoryResult = "private.history_result";
+
     // Errors
     public const string Error = "error";
 }
