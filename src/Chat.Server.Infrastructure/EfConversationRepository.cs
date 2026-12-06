@@ -136,6 +136,32 @@ public sealed class EfConversationRepository : IConversationRepository
             : new PrivateConversation(row.Id, low, high);
     }
 
+    public async Task<PrivateConversation?> FindPrivateByIdAsync(
+        long conversationId,
+        CancellationToken cancellationToken = default)
+    {
+        await using var context =
+            await _contextFactory.CreateDbContextAsync(cancellationToken);
+
+        var row = await context.Conversations
+            .AsNoTracking()
+            .Where(c =>
+                c.Id == conversationId &&
+                c.Type == TypePrivate &&
+                c.DeletedAt == null)
+            .Select(c => new
+            {
+                c.Id,
+                Low = EF.Property<long?>(c, "UserLowId"),
+                High = EF.Property<long?>(c, "UserHighId")
+            })
+            .SingleOrDefaultAsync(cancellationToken);
+
+        return row is null || row.Low is null || row.High is null
+            ? null
+            : new PrivateConversation(row.Id, row.Low.Value, row.High.Value);
+    }
+
     public async Task<bool> IsParticipantAsync(
         long conversationId,
         long accountId,
@@ -151,6 +177,24 @@ public sealed class EfConversationRepository : IConversationRepository
                       cm.AccountId == accountId &&
                       cm.LeftAt == null,
                 cancellationToken);
+    }
+
+    public async Task<string?> GetOtherMemberUsernameAsync(
+        long conversationId,
+        long accountId,
+        CancellationToken cancellationToken = default)
+    {
+        await using var context =
+            await _contextFactory.CreateDbContextAsync(cancellationToken);
+
+        return await context.ConversationMembers
+            .AsNoTracking()
+            .Where(cm =>
+                cm.ConversationId == conversationId &&
+                cm.AccountId != accountId &&
+                cm.LeftAt == null)
+            .Select(cm => cm.Account.Username)
+            .FirstOrDefaultAsync(cancellationToken);
     }
 
     /// <summary>
