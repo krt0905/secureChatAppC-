@@ -158,6 +158,14 @@ public sealed class EfUserProfileRepository : IUserProfileRepository
     /// deterministically by username (ordinal) and capped at
     /// maxResults. Only public columns are projected.
     /// </summary>
+    /// <remarks>
+    /// M4-T1 final verification: the user input is treated as a
+    /// LITERAL substring. PostgreSQL LIKE/ILIKE wildcard characters
+    /// (<c>%</c>, <c>_</c>) and the escape character (<c>\</c>) in the
+    /// query are escaped before the pattern is built, so a search for
+    /// "100%" matches the literal text "100%" and not "100" followed
+    /// by anything.
+    /// </remarks>
     public async Task<IReadOnlyList<UserProfileRecord>> SearchAsync(
         string query,
         string excludeNormalizedUsername,
@@ -167,17 +175,21 @@ public sealed class EfUserProfileRepository : IUserProfileRepository
         string normalizedQuery = AccountNormalizer.NormalizeUsername(query);
         string normalizedExcluded =
             AccountNormalizer.NormalizeUsername(excludeNormalizedUsername);
-        string pattern = $"%{normalizedQuery}%";
+        string pattern = $"%{EscapeLikePattern(normalizedQuery)}%";
 
         await using var context =
             await _contextFactory.CreateDbContextAsync(cancellationToken);
 
+        // The escape character must be passed explicitly: EF.Functions.ILike
+        // with only two arguments emits "ILIKE ... ESCAPE ''" (escaping
+        // disabled), which would treat our backslash escapes as literal
+        // backslashes and break literal wildcard matching.
         List<UserProfileRecord> rows = await context.UserProfiles
             .AsNoTracking()
             .Where(p =>
                 p.User.NormalizedUsername != normalizedExcluded &&
-                (EF.Functions.ILike(p.User.NormalizedUsername, pattern) ||
-                 EF.Functions.ILike(p.DisplayName, pattern)))
+                (EF.Functions.ILike(p.User.NormalizedUsername, pattern, @"\") ||
+                 EF.Functions.ILike(p.DisplayName, pattern, @"\")))
             .OrderBy(p => p.User.Username)
             .Take(maxResults)
             .Select(p => new UserProfileRecord(
@@ -190,4 +202,18 @@ public sealed class EfUserProfileRepository : IUserProfileRepository
 
         return rows;
     }
+
+    /// <summary>
+    /// Escapes PostgreSQL LIKE/ILIKE wildcard characters so the user
+    /// input matches as a literal substring. <c>%</c> (any sequence),
+    /// <c>_</c> (any single character) and the escape character
+    /// <c>\</c> itself are prefixed with a backslash. The escaped
+    /// pattern is still passed as an ADO.NET parameter — escaping only
+    /// changes LIKE semantics, never the parameterization.
+    /// </summary>
+    public static string EscapeLikePattern(string input) =>
+        input
+            .Replace(@"\", @"\\", StringComparison.Ordinal)
+            .Replace(@"%", @"\%", StringComparison.Ordinal)
+            .Replace(@"_", @"\_", StringComparison.Ordinal);
 }
