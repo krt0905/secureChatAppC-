@@ -207,6 +207,60 @@ public sealed class TlsChatConnection : IChatTransport
     }
 
     /// <summary>
+    /// Sends friends.request and awaits the correlated
+    /// friends.result (15 s timeout). M4-T2.
+    /// </summary>
+    public async Task<Contracts.FriendsResult> SendFriendRequestAsync(
+        string username,
+        CancellationToken cancellationToken = default)
+    {
+        ChatMessage response = await SendProfileRequestAsync(
+            MessageTypes.FriendsRequest,
+            new Contracts.FriendsSendRequest(username),
+            cancellationToken);
+
+        return response.GetPayload<Contracts.FriendsResult>()
+            ?? new Contracts.FriendsResult(
+                false, "unavailable", "Empty response from server.", []);
+    }
+
+    /// <summary>
+    /// Sends friends.list_incoming and awaits the correlated
+    /// friends.result (15 s timeout). M4-T2.
+    /// </summary>
+    public async Task<Contracts.FriendsResult> ListIncomingFriendRequestsAsync(
+        CancellationToken cancellationToken = default)
+    {
+        ChatMessage response = await SendProfileRequestAsync(
+            MessageTypes.FriendsListIncoming,
+            new Contracts.FriendsListIncomingRequest(),
+            cancellationToken);
+
+        return response.GetPayload<Contracts.FriendsResult>()
+            ?? new Contracts.FriendsResult(
+                false, "unavailable", "Empty response from server.", []);
+    }
+
+    /// <summary>
+    /// Sends friends.respond and awaits the correlated
+    /// friends.result (15 s timeout). M4-T2.
+    /// </summary>
+    public async Task<Contracts.FriendsResult> RespondToFriendRequestAsync(
+        long requestId,
+        string action,
+        CancellationToken cancellationToken = default)
+    {
+        ChatMessage response = await SendProfileRequestAsync(
+            MessageTypes.FriendsRespond,
+            new Contracts.FriendsRespondRequest(requestId, action),
+            cancellationToken);
+
+        return response.GetPayload<Contracts.FriendsResult>()
+            ?? new Contracts.FriendsResult(
+                false, "unavailable", "Empty response from server.", []);
+    }
+
+    /// <summary>
     /// Requests a single-use avatar upload token (M3-T4). The token
     /// response is correlated by RequestId like the profile flow.
     /// </summary>
@@ -443,9 +497,11 @@ public sealed class TlsChatConnection : IChatTransport
                 // M3-T4: avatar token results share the same
                 // request/response correlation map.
                 // M4-T1: users.search_result joins the same map.
+                // M4-T2: friends.result joins the same map.
                 if (message.Type == MessageTypes.UsersProfileResult ||
                     message.Type == MessageTypes.UsersAvatarTokenResult ||
-                    message.Type == MessageTypes.UsersSearchResult)
+                    message.Type == MessageTypes.UsersSearchResult ||
+                    message.Type == MessageTypes.FriendsResult)
                 {
                     if (_pendingProfile.TryGetValue(
                             message.RequestId, out var profileWaiter))
