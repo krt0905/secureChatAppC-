@@ -23,6 +23,10 @@
   <ItemGroup>
     <ProjectReference Include="..\..\..\src\Chat.Client.Core\Chat.Client.Core.csproj" />
     <ProjectReference Include="..\..\..\src\Chat.Client.Infrastructure\Chat.Client.Infrastructure.csproj" />
+    <!-- M3-T4: the file-transfer loopback tests run the REAL server
+         (FileTransferServer) against the REAL client
+         (FileTransferClient) over an in-memory TLS loopback. -->
+    <ProjectReference Include="..\..\..\src\Chat.Server\Chat.Server.csproj" />
   </ItemGroup>
 
 </Project>
