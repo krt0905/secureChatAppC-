@@ -51,6 +51,7 @@ using System.IO;
 using System.Net.Sockets;
 using System.Security.Authentication;
 using System.Windows;
+using System.Windows.Controls;
 using Chat.Client.Core;
 using Chat.Client.Infrastructure;
 
@@ -64,6 +65,7 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        UpdateThemeToggleLabel();
     }
 
     /// <summary>
@@ -268,9 +270,31 @@ public partial class MainWindow : Window
     private void ShowStatus(string text, bool isError = true)
     {
         StatusTextBlock.Text = text;
-        StatusTextBlock.Foreground = isError
-            ? System.Windows.Media.Brushes.Firebrick
-            : System.Windows.Media.Brushes.ForestGreen;
+        // M3-T5: theme-aware status colors (dynamic resource lookup so
+        // the color follows the active theme).
+        StatusTextBlock.SetResourceReference(
+            TextBlock.ForegroundProperty,
+            isError ? "ErrorTextBrush" : "SuccessAccentBrush");
+    }
+
+    /// <summary>
+    /// M3-T5: runtime theme switch. Toggles Light/Dark, persists the
+    /// choice locally and updates the button label. Client-only state:
+    /// nothing is sent to the server.
+    /// </summary>
+    private void ThemeToggleButton_Click(
+        object sender, RoutedEventArgs e)
+    {
+        ThemeManager.Toggle();
+        UpdateThemeToggleLabel();
+    }
+
+    /// <summary>Shows the theme the button will switch TO.</summary>
+    private void UpdateThemeToggleLabel()
+    {
+        ThemeToggleButton.Content = ThemeManager.Current == ThemeManager.Light
+            ? "🌙 Chế độ tối"
+            : "☀️ Chế độ sáng";
     }
 
     private void SetBusy(bool busy)
