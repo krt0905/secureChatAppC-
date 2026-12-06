@@ -737,6 +737,11 @@ public class MessageDispatcherRoutingTests : IDisposable
             long blockerId,
             CancellationToken cancellationToken = default)
             => Task.FromResult<IReadOnlyList<BlockedUserSummary>>([]);
+
+        public Task<bool> IsBlockedAsync(
+            long blockerId, long blockedId,
+            CancellationToken cancellationToken = default)
+            => Task.FromResult(false);
     }
 
     /// <summary>In-memory IAccountRepository for routing tests.</summary>
