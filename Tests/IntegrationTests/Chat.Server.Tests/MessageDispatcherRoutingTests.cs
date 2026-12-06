@@ -43,6 +43,8 @@ public class MessageDispatcherRoutingTests : IDisposable
         services.AddSingleton<FriendRequestMessageHandler>();
         services.AddSingleton<FriendListIncomingMessageHandler>();
         services.AddSingleton<FriendRespondMessageHandler>();
+        services.AddSingleton<FriendListMessageHandler>();
+        services.AddSingleton<FriendRemoveMessageHandler>();
         // Mirror ServerServiceConfig: the dispatcher resolves
         // IEnumerable<IMessageHandler>, so each handler must also be
         // registered under the interface.
@@ -52,6 +54,8 @@ public class MessageDispatcherRoutingTests : IDisposable
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<FriendRequestMessageHandler>());
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<FriendListIncomingMessageHandler>());
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<FriendRespondMessageHandler>());
+        services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<FriendListMessageHandler>());
+        services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<FriendRemoveMessageHandler>());
         services.AddSingleton<MessageDispatcher>();
 
         _provider = services.BuildServiceProvider();
@@ -410,10 +414,118 @@ public class MessageDispatcherRoutingTests : IDisposable
         Assert.Equal("unauthorized", result.ErrorCode);
     }
 
+    // ------------------------------------------------------------------
+    // M4-T3: friends.list / friends.remove routing (every new message
+    // type must be registered or the envelope is silently dropped and
+    // the client times out).
+    // ------------------------------------------------------------------
+
+    [Fact]
+    public async Task FriendsList_RoutesToHandler_AndReplies()
+    {
+        _fakeAccounts.Accounts["alice"] = new AccountRecord(
+            1, "alice", "ALICE", [], [], 600_000);
+        _fakeFriends.Friends[2] = new FriendSummary(
+            2, "bob", "Bob B", null);
+
+        var context = new FakeMessageContext();
+        context.TrySetAuthenticated("alice");
+
+        bool handled = await Dispatcher.DispatchAsync(
+            context,
+            CreateEnvelope(MessageTypes.FriendsList,
+                new { }));
+
+        Assert.True(handled);
+
+        ChatMessage? sent = context.SingleSent();
+        Assert.NotNull(sent);
+        Assert.Equal(MessageTypes.FriendsListResult, sent!.Type);
+
+        var result = sent.GetPayload<Contracts.FriendsListResult>();
+        Assert.NotNull(result);
+        Assert.True(result!.Success);
+        Assert.Single(result.Friends);
+        Assert.Equal("bob", result.Friends[0].Username);
+    }
+
+    [Fact]
+    public async Task FriendsRemove_RoutesToHandler_AndReplies()
+    {
+        _fakeAccounts.Accounts["alice"] = new AccountRecord(
+            1, "alice", "ALICE", [], [], 600_000);
+        _fakeAccounts.Accounts["bob"] = new AccountRecord(
+            2, "bob", "BOB", [], [], 600_000);
+
+        var context = new FakeMessageContext();
+        context.TrySetAuthenticated("alice");
+
+        bool handled = await Dispatcher.DispatchAsync(
+            context,
+            CreateEnvelope(MessageTypes.FriendsRemove,
+                new { username = "bob" }));
+
+        Assert.True(handled);
+
+        ChatMessage? sent = context.SingleSent();
+        Assert.NotNull(sent);
+        Assert.Equal(MessageTypes.FriendsResult, sent!.Type);
+
+        var result = sent.GetPayload<Contracts.FriendsResult>();
+        Assert.NotNull(result);
+        Assert.True(result!.Success);
+        Assert.Equal("ok", result.ErrorCode);
+    }
+
+    [Fact]
+    public async Task Unauthenticated_FriendsList_IsRejected_ByDispatcher()
+    {
+        var context = new FakeMessageContext();
+
+        bool handled = await Dispatcher.DispatchAsync(
+            context,
+            CreateEnvelope(MessageTypes.FriendsList, new { }));
+
+        Assert.True(handled);
+
+        ChatMessage? sent = context.SingleSent();
+        Assert.NotNull(sent);
+        Assert.Equal(MessageTypes.FriendsListResult, sent!.Type);
+
+        var result = sent.GetPayload<Contracts.FriendsListResult>();
+        Assert.NotNull(result);
+        Assert.False(result!.Success);
+        Assert.Equal("unauthorized", result.ErrorCode);
+    }
+
+    [Fact]
+    public async Task Unauthenticated_FriendsRemove_IsRejected_ByDispatcher()
+    {
+        var context = new FakeMessageContext();
+
+        bool handled = await Dispatcher.DispatchAsync(
+            context,
+            CreateEnvelope(MessageTypes.FriendsRemove,
+                new { username = "bob" }));
+
+        Assert.True(handled);
+
+        ChatMessage? sent = context.SingleSent();
+        Assert.NotNull(sent);
+        Assert.Equal(MessageTypes.FriendsResult, sent!.Type);
+
+        var result = sent.GetPayload<Contracts.FriendsResult>();
+        Assert.NotNull(result);
+        Assert.False(result!.Success);
+        Assert.Equal("unauthorized", result.ErrorCode);
+    }
+
     /// <summary>In-memory IFriendRepository for routing tests.</summary>
     private sealed class FakeFriendRoutingRepository : IFriendRepository
     {
         public Dictionary<long, FriendRequestSummary> Incoming { get; } = new();
+
+        public Dictionary<long, FriendSummary> Friends { get; } = new();
 
         public Task<FriendRequestSendStatus> SendRequestAsync(
             long senderId, long receiverId,
@@ -441,6 +553,19 @@ public class MessageDispatcherRoutingTests : IDisposable
             long userId1, long userId2,
             CancellationToken cancellationToken = default)
             => Task.FromResult(false);
+
+        public Task<IReadOnlyList<FriendSummary>> ListFriendsAsync(
+            long userId,
+            CancellationToken cancellationToken = default)
+        {
+            IReadOnlyList<FriendSummary> rows = Friends.Values.ToList();
+            return Task.FromResult(rows);
+        }
+
+        public Task<bool> RemoveFriendAsync(
+            long userId, long friendId,
+            CancellationToken cancellationToken = default)
+            => Task.FromResult(true);
     }
 
     /// <summary>In-memory IAccountRepository for routing tests.</summary>
