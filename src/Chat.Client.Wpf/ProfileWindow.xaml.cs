@@ -115,8 +115,8 @@ public partial class ProfileWindow : Window
 
             var downloaded = await _connection.DownloadAvatarAsync(
                 token.TransferToken,
-                token.Host ?? "127.0.0.1",
-                token.Port ?? 5001);
+                token.Host,
+                token.Port ?? FileTransferLimits.DefaultTransferPort);
 
             if (downloaded is not null)
                 ShowAvatar(downloaded.Value.Content);
@@ -215,8 +215,8 @@ public partial class ProfileWindow : Window
 
             bool stored = await _connection.UploadAvatarAsync(
                 token.TransferToken,
-                token.Host ?? "127.0.0.1",
-                token.Port ?? 5001,
+                token.Host,
+                token.Port ?? FileTransferLimits.DefaultTransferPort,
                 content);
 
             if (!stored)
