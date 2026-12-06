@@ -415,4 +415,19 @@ internal sealed class FakeUserProfileRepository : IUserProfileRepository
         Profiles[match.Username] = match with { DisplayName = displayName };
         return Task.FromResult(true);
     }
+
+    /// <summary>M3-T4: in-memory avatar swap returning the previous id.</summary>
+    public Task<(bool Success, string? PreviousStorageName)> UpdateAvatarPathAsync(
+        long userId, string storageName,
+        CancellationToken cancellationToken = default)
+    {
+        var match = Profiles.Values
+            .FirstOrDefault(p => p.UserId == userId);
+
+        if (match is null)
+            return Task.FromResult((false, (string?)null));
+
+        Profiles[match.Username] = match with { AvatarPath = storageName };
+        return Task.FromResult((true, match.AvatarPath));
+    }
 }
