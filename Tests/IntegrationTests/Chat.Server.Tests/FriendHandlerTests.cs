@@ -40,6 +40,9 @@ public class FriendHandlerTests : IDisposable
         services.AddSingleton<FriendRespondMessageHandler>();
         services.AddSingleton<FriendListMessageHandler>();
         services.AddSingleton<FriendRemoveMessageHandler>();
+        services.AddSingleton<BlockUserMessageHandler>();
+        services.AddSingleton<UnblockUserMessageHandler>();
+        services.AddSingleton<BlockedListMessageHandler>();
 
         _provider = services.BuildServiceProvider();
     }
@@ -60,6 +63,15 @@ public class FriendHandlerTests : IDisposable
 
     private FriendRemoveMessageHandler RemoveHandler =>
         _provider.GetRequiredService<FriendRemoveMessageHandler>();
+
+    private BlockUserMessageHandler BlockHandler =>
+        _provider.GetRequiredService<BlockUserMessageHandler>();
+
+    private UnblockUserMessageHandler UnblockHandler =>
+        _provider.GetRequiredService<UnblockUserMessageHandler>();
+
+    private BlockedListMessageHandler BlockedListHandler =>
+        _provider.GetRequiredService<BlockedListMessageHandler>();
 
     private static ChatMessage CreateEnvelope(string type, object payload) =>
         new()
@@ -802,6 +814,387 @@ public class FriendHandlerTests : IDisposable
             return null;
 
         return sent.GetPayload<Contracts.FriendsListResult>();
+    }
+
+    /// <summary>Reads a blocks.result from the fake context.</summary>
+    private static Contracts.BlocksResult? ReadBlocksResult(
+        FakeMessageContext context)
+    {
+        ChatMessage? sent = context.SingleSent();
+
+        if (sent is null || sent.Type != MessageTypes.BlocksResult)
+            return null;
+
+        return sent.GetPayload<Contracts.BlocksResult>();
+    }
+
+    // ------------------------------------------------------------------
+    // blocks.add — authentication (M4-T4 rule 1)
+    // ------------------------------------------------------------------
+
+    [Fact]
+    public async Task Block_Unauthenticated_IsRejected()
+    {
+        var context = new FakeMessageContext();
+
+        await BlockHandler.HandleAsync(
+            context,
+            CreateEnvelope(MessageTypes.BlocksAdd,
+                new Contracts.BlocksAddRequest("bob")));
+
+        var result = ReadBlocksResult(context);
+        Assert.NotNull(result);
+        Assert.False(result!.Success);
+        Assert.Equal("unauthorized", result.ErrorCode);
+    }
+
+    // ------------------------------------------------------------------
+    // blocks.add — success and identity resolution (M4-T4 rule 5)
+    // ------------------------------------------------------------------
+
+    [Fact]
+    public async Task Block_ValidUser_Succeeds_AndResolvesCallerFromIdentity()
+    {
+        SeedAccounts();
+        var context = new FakeMessageContext();
+        context.TrySetAuthenticated("alice");
+
+        await BlockHandler.HandleAsync(
+            context,
+            CreateEnvelope(MessageTypes.BlocksAdd,
+                new Contracts.BlocksAddRequest("bob")));
+
+        var result = ReadBlocksResult(context);
+        Assert.NotNull(result);
+        Assert.True(result!.Success);
+        Assert.Equal("ok", result.ErrorCode);
+
+        // Blocker id (1) resolved from the authenticated identity,
+        // target id (2) resolved from the username.
+        Assert.Equal((1L, 2L), _fakeFriends.LastBlock);
+    }
+
+    [Fact]
+    public async Task Block_Duplicate_IsIdempotent_Success()
+    {
+        SeedAccounts();
+        var context = new FakeMessageContext();
+        context.TrySetAuthenticated("alice");
+
+        await BlockHandler.HandleAsync(
+            context,
+            CreateEnvelope(MessageTypes.BlocksAdd,
+                new Contracts.BlocksAddRequest("bob")));
+
+        var first = ReadBlocksResult(context);
+        Assert.NotNull(first);
+        Assert.True(first!.Success);
+
+        // Second identical block: still success (idempotent, rule 9).
+        var context2 = new FakeMessageContext();
+        context2.TrySetAuthenticated("alice");
+
+        await BlockHandler.HandleAsync(
+            context2,
+            CreateEnvelope(MessageTypes.BlocksAdd,
+                new Contracts.BlocksAddRequest("bob")));
+
+        var second = ReadBlocksResult(context2);
+        Assert.NotNull(second);
+        Assert.True(second!.Success);
+        Assert.Equal("ok", second.ErrorCode);
+    }
+
+    // ------------------------------------------------------------------
+    // blocks.add — rejections (M4-T4 rules 2, no enumeration)
+    // ------------------------------------------------------------------
+
+    [Fact]
+    public async Task Block_Self_IsRejected()
+    {
+        SeedAccounts();
+        var context = new FakeMessageContext();
+        context.TrySetAuthenticated("alice");
+
+        await BlockHandler.HandleAsync(
+            context,
+            CreateEnvelope(MessageTypes.BlocksAdd,
+                new Contracts.BlocksAddRequest("alice")));
+
+        var result = ReadBlocksResult(context);
+        Assert.NotNull(result);
+        Assert.False(result!.Success);
+        Assert.Equal("self_block", result.ErrorCode);
+    }
+
+    [Fact]
+    public async Task Block_UnknownUsername_IsNotFound()
+    {
+        SeedAccounts();
+        var context = new FakeMessageContext();
+        context.TrySetAuthenticated("alice");
+
+        await BlockHandler.HandleAsync(
+            context,
+            CreateEnvelope(MessageTypes.BlocksAdd,
+                new Contracts.BlocksAddRequest("nobody")));
+
+        var result = ReadBlocksResult(context);
+        Assert.NotNull(result);
+        Assert.False(result!.Success);
+        Assert.Equal("not_found", result.ErrorCode);
+    }
+
+    [Fact]
+    public async Task Block_EmptyUsername_IsInvalid()
+    {
+        SeedAccounts();
+        var context = new FakeMessageContext();
+        context.TrySetAuthenticated("alice");
+
+        await BlockHandler.HandleAsync(
+            context,
+            CreateEnvelope(MessageTypes.BlocksAdd,
+                new Contracts.BlocksAddRequest("   ")));
+
+        var result = ReadBlocksResult(context);
+        Assert.NotNull(result);
+        Assert.False(result!.Success);
+        Assert.Equal("invalid_username", result.ErrorCode);
+    }
+
+    [Fact]
+    public async Task Block_Response_PreservesEnvelopeRequestId()
+    {
+        SeedAccounts();
+        var context = new FakeMessageContext();
+        context.TrySetAuthenticated("alice");
+
+        await BlockHandler.HandleAsync(
+            context,
+            new ChatMessage
+            {
+                Version = ProtocolVersion.V1,
+                Type = MessageTypes.BlocksAdd,
+                RequestId = "corr-blk-1",
+                Payload = JsonSerializer.SerializeToElement(
+                    new Contracts.BlocksAddRequest("bob"))
+            });
+
+        ChatMessage? sent = context.SingleSent();
+        Assert.NotNull(sent);
+        Assert.Equal(MessageTypes.BlocksResult, sent!.Type);
+        Assert.Equal("corr-blk-1", sent.RequestId);
+    }
+
+    // ------------------------------------------------------------------
+    // blocks.remove — only the blocker may unblock (M4-T4 rule 8)
+    // ------------------------------------------------------------------
+
+    [Fact]
+    public async Task Unblock_Unauthenticated_IsRejected()
+    {
+        var context = new FakeMessageContext();
+
+        await UnblockHandler.HandleAsync(
+            context,
+            CreateEnvelope(MessageTypes.BlocksRemove,
+                new Contracts.BlocksRemoveRequest("bob")));
+
+        var result = ReadBlocksResult(context);
+        Assert.NotNull(result);
+        Assert.False(result!.Success);
+        Assert.Equal("unauthorized", result.ErrorCode);
+    }
+
+    [Fact]
+    public async Task Unblock_ValidBlock_Succeeds_AndResolvesCallerFromIdentity()
+    {
+        SeedAccounts();
+        var context = new FakeMessageContext();
+        context.TrySetAuthenticated("alice");
+
+        await UnblockHandler.HandleAsync(
+            context,
+            CreateEnvelope(MessageTypes.BlocksRemove,
+                new Contracts.BlocksRemoveRequest("bob")));
+
+        var result = ReadBlocksResult(context);
+        Assert.NotNull(result);
+        Assert.True(result!.Success);
+        Assert.Equal("ok", result.ErrorCode);
+
+        // Blocker id (1) resolved from the authenticated identity.
+        Assert.Equal((1L, 2L), _fakeFriends.LastUnblock);
+    }
+
+    [Fact]
+    public async Task Unblock_NotBlocked_IsNotFound()
+    {
+        SeedAccounts();
+        _fakeFriends.UnblockStatus = UnblockUserStatus.NotFound;
+        var context = new FakeMessageContext();
+        context.TrySetAuthenticated("alice");
+
+        await UnblockHandler.HandleAsync(
+            context,
+            CreateEnvelope(MessageTypes.BlocksRemove,
+                new Contracts.BlocksRemoveRequest("bob")));
+
+        var result = ReadBlocksResult(context);
+        Assert.NotNull(result);
+        Assert.False(result!.Success);
+        Assert.Equal("not_found", result.ErrorCode);
+    }
+
+    [Fact]
+    public async Task Unblock_UnknownUsername_IsNotFound()
+    {
+        SeedAccounts();
+        var context = new FakeMessageContext();
+        context.TrySetAuthenticated("alice");
+
+        await UnblockHandler.HandleAsync(
+            context,
+            CreateEnvelope(MessageTypes.BlocksRemove,
+                new Contracts.BlocksRemoveRequest("nobody")));
+
+        var result = ReadBlocksResult(context);
+        Assert.NotNull(result);
+        Assert.False(result!.Success);
+        Assert.Equal("not_found", result.ErrorCode);
+    }
+
+    [Fact]
+    public async Task Unblock_EmptyUsername_IsInvalid()
+    {
+        SeedAccounts();
+        var context = new FakeMessageContext();
+        context.TrySetAuthenticated("alice");
+
+        await UnblockHandler.HandleAsync(
+            context,
+            CreateEnvelope(MessageTypes.BlocksRemove,
+                new Contracts.BlocksRemoveRequest("   ")));
+
+        var result = ReadBlocksResult(context);
+        Assert.NotNull(result);
+        Assert.False(result!.Success);
+        Assert.Equal("invalid_username", result.ErrorCode);
+    }
+
+    [Fact]
+    public async Task Unblock_Response_PreservesEnvelopeRequestId()
+    {
+        SeedAccounts();
+        var context = new FakeMessageContext();
+        context.TrySetAuthenticated("alice");
+
+        await UnblockHandler.HandleAsync(
+            context,
+            new ChatMessage
+            {
+                Version = ProtocolVersion.V1,
+                Type = MessageTypes.BlocksRemove,
+                RequestId = "corr-blk-2",
+                Payload = JsonSerializer.SerializeToElement(
+                    new Contracts.BlocksRemoveRequest("bob"))
+            });
+
+        ChatMessage? sent = context.SingleSent();
+        Assert.NotNull(sent);
+        Assert.Equal(MessageTypes.BlocksResult, sent!.Type);
+        Assert.Equal("corr-blk-2", sent.RequestId);
+    }
+
+    // ------------------------------------------------------------------
+    // blocks.list — own list only (M4-T4 rules 3, 5)
+    // ------------------------------------------------------------------
+
+    [Fact]
+    public async Task BlockedList_Unauthenticated_IsRejected()
+    {
+        var context = new FakeMessageContext();
+
+        await BlockedListHandler.HandleAsync(
+            context,
+            CreateEnvelope(MessageTypes.BlocksList,
+                new Contracts.BlocksListRequest()));
+
+        var result = ReadBlocksResult(context);
+        Assert.NotNull(result);
+        Assert.False(result!.Success);
+        Assert.Equal("unauthorized", result.ErrorCode);
+    }
+
+    [Fact]
+    public async Task BlockedList_Authenticated_ReturnsBlockedWithPublicData()
+    {
+        SeedAccounts();
+        _fakeFriends.Blocked[2] = new BlockedUserSummary(
+            2, "bob", "Bob B", null);
+
+        var context = new FakeMessageContext();
+        context.TrySetAuthenticated("alice");
+
+        await BlockedListHandler.HandleAsync(
+            context,
+            CreateEnvelope(MessageTypes.BlocksList,
+                new Contracts.BlocksListRequest()));
+
+        var result = ReadBlocksResult(context);
+        Assert.NotNull(result);
+        Assert.True(result!.Success);
+        Assert.Equal("ok", result.ErrorCode);
+        Assert.Single(result.Blocked);
+        Assert.Equal("bob", result.Blocked[0].Username);
+        Assert.Equal("Bob B", result.Blocked[0].DisplayName);
+
+        // The blocker id always resolves from the authenticated
+        // identity, never from client input.
+        Assert.Equal(1, _fakeFriends.LastListBlockedBlockerId);
+    }
+
+    [Fact]
+    public async Task BlockedList_Empty_Succeeds()
+    {
+        SeedAccounts();
+        var context = new FakeMessageContext();
+        context.TrySetAuthenticated("alice");
+
+        await BlockedListHandler.HandleAsync(
+            context,
+            CreateEnvelope(MessageTypes.BlocksList,
+                new Contracts.BlocksListRequest()));
+
+        var result = ReadBlocksResult(context);
+        Assert.NotNull(result);
+        Assert.True(result!.Success);
+        Assert.Empty(result.Blocked);
+    }
+
+    [Fact]
+    public async Task BlockedList_Response_PreservesEnvelopeRequestId()
+    {
+        SeedAccounts();
+        var context = new FakeMessageContext();
+        context.TrySetAuthenticated("alice");
+
+        await BlockedListHandler.HandleAsync(
+            context,
+            new ChatMessage
+            {
+                Version = ProtocolVersion.V1,
+                Type = MessageTypes.BlocksList,
+                RequestId = "corr-blk-3",
+                Payload = JsonSerializer.SerializeToElement(
+                    new Contracts.BlocksListRequest())
+            });
+
+        ChatMessage? sent = context.SingleSent();
+        Assert.NotNull(sent);
+        Assert.Equal(MessageTypes.BlocksResult, sent!.Type);
+        Assert.Equal("corr-blk-3", sent.RequestId);
     }
 
     // ------------------------------------------------------------------
