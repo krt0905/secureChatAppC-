@@ -231,6 +231,10 @@ public class AvatarTokenHandlerTests : IDisposable
     private readonly FakeUserProfileRepository _fakeProfiles;
     private readonly FileTransferTokenService _tokens;
 
+    /// <summary>Endpoint options handed to the handlers (mutable per test).</summary>
+    private FileTransferEndpointOptions _endpointOptions =
+        new() { AdvertisedHost = null, Port = 5001 };
+
     public AvatarTokenHandlerTests()
     {
         _fakeProfiles = new FakeUserProfileRepository();
@@ -240,6 +244,7 @@ public class AvatarTokenHandlerTests : IDisposable
         services.AddLogging();
         services.AddSingleton<IFileTransferTokenService>(_tokens);
         services.AddSingleton<IUserProfileRepository>(_fakeProfiles);
+        services.AddSingleton(_ => _endpointOptions);
         services.AddSingleton<AvatarUploadTokenMessageHandler>();
         services.AddSingleton<AvatarDownloadTokenMessageHandler>();
 
@@ -353,6 +358,117 @@ public class AvatarTokenHandlerTests : IDisposable
             result.TransferToken!, FileTransferTokenService.KindUpload));
     }
 
+    // ------------------------------------------------------------------
+    // M3-T4.1: transfer endpoint selection
+    // ------------------------------------------------------------------
+
+    [Fact]
+    public async Task UploadToken_NoAdvertisedHost_HostIsNull()
+    {
+        _fakeProfiles.Profiles["alice"] = new UserProfileRecord(
+            1, "alice", "Alice A", null, null);
+
+        _endpointOptions = new FileTransferEndpointOptions
+        {
+            AdvertisedHost = null,
+            Port = 6001
+        };
+
+        var context = new FakeMessageContext();
+        context.TrySetAuthenticated("alice");
+
+        await UploadHandler.HandleAsync(
+            context, CreateEnvelope(MessageTypes.UsersAvatarUploadToken, new { }));
+
+        var result = ReadResult(context);
+
+        Assert.NotNull(result);
+        Assert.True(result!.Success);
+
+        // No hardcoded 127.0.0.1 advertisement: the client reuses its
+        // chat-connection host when the advertised host is absent.
+        Assert.Null(result.Host);
+        Assert.Equal(6001, result.Port);
+    }
+
+    [Fact]
+    public async Task UploadToken_ConfiguredHost_IsAdvertised()
+    {
+        _fakeProfiles.Profiles["alice"] = new UserProfileRecord(
+            1, "alice", "Alice A", null, null);
+
+        _endpointOptions = new FileTransferEndpointOptions
+        {
+            AdvertisedHost = "chat.example.com",
+            Port = 7002
+        };
+
+        var context = new FakeMessageContext();
+        context.TrySetAuthenticated("alice");
+
+        await UploadHandler.HandleAsync(
+            context, CreateEnvelope(MessageTypes.UsersAvatarUploadToken, new { }));
+
+        var result = ReadResult(context);
+
+        Assert.NotNull(result);
+        Assert.True(result!.Success);
+        Assert.Equal("chat.example.com", result.Host);
+        Assert.Equal(7002, result.Port);
+    }
+
+    [Fact]
+    public async Task DownloadToken_NoAdvertisedHost_HostIsNull()
+    {
+        _fakeProfiles.Profiles["alice"] = new UserProfileRecord(
+            1, "alice", "Alice A", "stored-avatar.png", null);
+
+        _endpointOptions = new FileTransferEndpointOptions
+        {
+            AdvertisedHost = null,
+            Port = 6001
+        };
+
+        var context = new FakeMessageContext();
+        context.TrySetAuthenticated("alice");
+
+        await DownloadHandler.HandleAsync(
+            context,
+            CreateEnvelope(MessageTypes.UsersAvatarDownloadToken, new { }));
+
+        var result = ReadResult(context);
+
+        Assert.NotNull(result);
+        Assert.True(result!.Success);
+        Assert.Null(result.Host);
+        Assert.Equal(6001, result.Port);
+    }
+
+    [Theory]
+    [InlineData(null, null, null, 5001)]      // nothing configured → default port, no host
+    [InlineData("", "", null, 5001)]         // empty values behave like absent
+    [InlineData("chat.example.com", "8100", "chat.example.com", 8100)]
+    [InlineData("  chat.example.com  ", "8100", "chat.example.com", 8100)] // trimmed
+    [InlineData("chat.example.com", "not-a-port", "chat.example.com", 5001)] // bad port → default
+    [InlineData("chat.example.com", "0", "chat.example.com", 5001)]          // out of range → default
+    [InlineData("chat.example.com", "70000", "chat.example.com", 5001)]      // out of range → default
+    public void FromEnvironment_ParsesHostAndPort(
+        string? hostEnv,
+        string? portEnv,
+        string? expectedHost,
+        int expectedPort)
+    {
+        var options = FileTransferEndpointOptions.FromEnvironment(name =>
+            name == FileTransferEndpointOptions.TransferHostVariable
+                ? hostEnv
+                : name == FileTransferEndpointOptions.TransferPortVariable
+                    ? portEnv
+                    : null);
+
+        Assert.Equal(expectedHost, options.AdvertisedHost);
+        Assert.Equal(expectedPort, options.Port);
+    }
+
     [Fact]
     public async Task DownloadToken_OwnAvatar_IssuesToken()
     {
@@ -455,6 +571,11 @@ public class AvatarDispatcherRoutingTests : IDisposable
         services.AddLogging();
         services.AddSingleton<IFileTransferTokenService>(_tokens);
         services.AddSingleton<IUserProfileRepository>(_fakeProfiles);
+        services.AddSingleton(new FileTransferEndpointOptions
+        {
+            AdvertisedHost = null,
+            Port = 5001
+        });
         services.AddSingleton<AvatarUploadTokenMessageHandler>();
         services.AddSingleton<AvatarDownloadTokenMessageHandler>();
         services.AddSingleton<IMessageHandler>(sp =>
