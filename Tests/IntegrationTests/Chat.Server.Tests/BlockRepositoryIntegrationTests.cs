@@ -452,6 +452,101 @@ public sealed class BlockRepositoryIntegrationTests : IAsyncLifetime
     }
 
     // ------------------------------------------------------------------
+    // Transaction rollback (M4-T4 final verification, Part 1)
+    // ------------------------------------------------------------------
+
+    [Fact]
+    public async Task Block_RollsBackCompletely_WhenFriendshipDeleteFails()
+    {
+        SkipIfNoDatabase();
+        long alice = await CreateAccountAsync("rb1");
+        long bob = await CreateAccountAsync("rb2");
+
+        await CreateFriendshipAsync(alice, bob);
+
+        // Install a temporary trigger that makes ANY friendship
+        // DELETE fail. This simulates a storage failure AFTER the
+        // block insert inside the BlockUserAsync transaction: the
+        // block row is written first, then the friendship delete
+        // raises, so the whole transaction must roll back.
+        const string triggerName = "trg_m4t4_rollback_probe";
+        await using (var setup = await _factory!.CreateDbContextAsync())
+        {
+            await setup.Database.ExecuteSqlRawAsync($@"
+                CREATE OR REPLACE FUNCTION {triggerName}_fn() RETURNS trigger AS $$
+                BEGIN
+                    RAISE EXCEPTION 'm4t4 rollback probe: friendship delete blocked';
+                END;
+                $$ LANGUAGE plpgsql;
+                DROP TRIGGER IF EXISTS {triggerName} ON friendships;
+                CREATE TRIGGER {triggerName}
+                    BEFORE DELETE ON friendships
+                    FOR EACH ROW EXECUTE FUNCTION {triggerName}_fn();");
+        }
+
+        try
+        {
+            // Act: the block must NOT be reported as success — the
+            // friendship delete fails inside the transaction.
+            await Assert.ThrowsAnyAsync<Exception>(
+                () => _friends!.BlockUserAsync(alice, bob));
+        }
+        finally
+        {
+            // Remove the probe trigger no matter what happened.
+            await using var teardown =
+                await _factory.CreateDbContextAsync();
+            await teardown.Database.ExecuteSqlRawAsync($@"
+                DROP TRIGGER IF EXISTS {triggerName} ON friendships;
+                DROP FUNCTION IF EXISTS {triggerName}_fn();");
+        }
+
+        // Assert — all three invariants, each in a fresh context:
+        await using var verify = await _factory.CreateDbContextAsync();
+
+        // 1. No partial block row remains (the insert was rolled back).
+        Assert.False(await verify.BlockedUsers.AnyAsync(b =>
+            b.BlockerId == alice && b.BlockedId == bob));
+
+        // 2. The existing friendship remains intact (the delete was
+        //    rolled back).
+        long id1 = Math.Min(alice, bob);
+        long id2 = Math.Max(alice, bob);
+        Assert.True(await verify.Friendships.AnyAsync(
+            f => f.UserId1 == id1 && f.UserId2 == id2));
+
+        // 3. Both accounts remain intact (rule 5 — nothing else was
+        //    touched by the rollback).
+        Assert.Equal(2, await verify.Accounts.CountAsync(
+            a => a.Id == alice || a.Id == bob));
+    }
+
+    [Fact]
+    public async Task Block_SucceedsAfterRollbackScenario_WhenTriggerRemoved()
+    {
+        SkipIfNoDatabase();
+        long alice = await CreateAccountAsync("rb3");
+        long bob = await CreateAccountAsync("rb4");
+
+        await CreateFriendshipAsync(alice, bob);
+
+        // Regression guard for the probe above: with no trigger, the
+        // same block succeeds and removes the friendship — proving
+        // the rollback test failed for the RIGHT reason (the trigger),
+        // not because blocking is broken.
+        Assert.Equal(BlockUserStatus.Created,
+            await _friends!.BlockUserAsync(alice, bob));
+
+        await using var context = await _factory!.CreateDbContextAsync();
+        long id1 = Math.Min(alice, bob);
+        long id2 = Math.Max(alice, bob);
+        Assert.True(await context.BlockedUsers.AnyAsync(
+            b => b.BlockerId == alice && b.BlockedId == bob));
+        Assert.False(await context.Friendships.AnyAsync(
+            f => f.UserId1 == id1 && f.UserId2 == id2));
+    }
+
+    // ------------------------------------------------------------------
     // List
     // ------------------------------------------------------------------
 
