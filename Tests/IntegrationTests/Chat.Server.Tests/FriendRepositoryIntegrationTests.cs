@@ -48,7 +48,8 @@ public sealed class FriendRepositoryIntegrationTests : IAsyncLifetime
         if (_factory is null)
             return;
 
-        // FK-safe cleanup: social tables first, then accounts.
+        // FK-safe cleanup: social tables first, then profiles/messages
+        // (M4-T3 tests seed these), then accounts.
         await using var context = await _factory.CreateDbContextAsync();
         var accountIds = _accountIds.ToList();
 
@@ -59,6 +60,12 @@ public sealed class FriendRepositoryIntegrationTests : IAsyncLifetime
         await context.Friendships
             .Where(f => accountIds.Contains(f.UserId1) ||
                         accountIds.Contains(f.UserId2))
+            .ExecuteDeleteAsync();
+        await context.UserProfiles
+            .Where(p => accountIds.Contains(p.UserId))
+            .ExecuteDeleteAsync();
+        await context.Messages
+            .Where(m => accountIds.Contains(m.SenderAccountId))
             .ExecuteDeleteAsync();
 
         await context.Accounts
@@ -458,6 +465,226 @@ public sealed class FriendRepositoryIntegrationTests : IAsyncLifetime
         Assert.Equal(fromCarol, incoming[1].RequestId);
         Assert.EndsWith("li2", incoming[0].SenderUsername);
         Assert.EndsWith("li3", incoming[1].SenderUsername);
+    }
+
+    // ------------------------------------------------------------------
+    // M4-T3: friend list & remove
+    // ------------------------------------------------------------------
+
+    /// <summary>Creates a canonical friendship row directly.</summary>
+    private async Task CreateFriendshipAsync(long userId1, long userId2)
+    {
+        await using var context = await _factory!.CreateDbContextAsync();
+        context.Friendships.Add(new FriendshipEntity
+        {
+            UserId1 = Math.Min(userId1, userId2),
+            UserId2 = Math.Max(userId1, userId2),
+            CreatedAt = DateTimeOffset.UtcNow
+        });
+        await context.SaveChangesAsync();
+    }
+
+    [Fact]
+    public async Task ListFriends_Bidirectional_VisibleToBothParticipants()
+    {
+        SkipIfNoDatabase();
+        long alice = await CreateAccountAsync("fl1");
+        long bob = await CreateAccountAsync("fl2");
+
+        await CreateFriendshipAsync(alice, bob);
+
+        // Both participants see the same single friendship.
+        var aliceFriends = await _friends!.ListFriendsAsync(alice);
+        var bobFriends = await _friends.ListFriendsAsync(bob);
+
+        Assert.Single(aliceFriends);
+        Assert.Single(bobFriends);
+        Assert.Equal(bob, aliceFriends[0].FriendId);
+        Assert.Equal(alice, bobFriends[0].FriendId);
+    }
+
+    [Fact]
+    public async Task ListFriends_NoDuplicates_WithMultipleFriends()
+    {
+        SkipIfNoDatabase();
+        long alice = await CreateAccountAsync("fl3");
+        long bob = await CreateAccountAsync("fl4");
+        long carol = await CreateAccountAsync("fl5");
+
+        await CreateFriendshipAsync(alice, bob);
+        await CreateFriendshipAsync(alice, carol);
+
+        var friends = await _friends!.ListFriendsAsync(alice);
+
+        Assert.Equal(2, friends.Count);
+        Assert.Equal(2, friends.Select(f => f.FriendId).Distinct().Count());
+    }
+
+    [Fact]
+    public async Task ListFriends_IncludesPublicProfileData()
+    {
+        SkipIfNoDatabase();
+        long alice = await CreateAccountAsync("fl6");
+        long bob = await CreateAccountAsync("fl7");
+
+        // Give bob a display name and avatar reference.
+        await using (var context = await _factory!.CreateDbContextAsync())
+        {
+            context.UserProfiles.Add(new UserProfileEntity
+            {
+                UserId = bob,
+                DisplayName = $"{_tag} Bob Display",
+                AvatarPath = "avatars/bob.png",
+                UpdatedAt = DateTimeOffset.UtcNow
+            });
+            await context.SaveChangesAsync();
+        }
+
+        await CreateFriendshipAsync(alice, bob);
+
+        var friends = await _friends!.ListFriendsAsync(alice);
+
+        Assert.Single(friends);
+        Assert.EndsWith("fl7", friends[0].Username);
+        Assert.Equal($"{_tag} Bob Display", friends[0].DisplayName);
+        Assert.Equal("avatars/bob.png", friends[0].AvatarPath);
+    }
+
+    [Fact]
+    public async Task ListFriends_Empty_WhenNoFriendships()
+    {
+        SkipIfNoDatabase();
+        long alice = await CreateAccountAsync("fl8");
+
+        var friends = await _friends!.ListFriendsAsync(alice);
+
+        Assert.Empty(friends);
+    }
+
+    [Fact]
+    public async Task RemoveFriend_ByParticipant_DeletesRow_KeepsAccountsAndMessages()
+    {
+        SkipIfNoDatabase();
+        long alice = await CreateAccountAsync("fr1");
+        long bob = await CreateAccountAsync("fr2");
+
+        await CreateFriendshipAsync(alice, bob);
+
+        // Seed a message from alice so we can prove history survives.
+        long messageId;
+        await using (var context = await _factory!.CreateDbContextAsync())
+        {
+            var message = new MessageEntity
+            {
+                SenderAccountId = alice,
+                Content = "pre-removal message",
+                CreatedAt = DateTimeOffset.UtcNow,
+                MessageType = "TEXT"
+            };
+            context.Messages.Add(message);
+            await context.SaveChangesAsync();
+            messageId = message.Id;
+        }
+
+        // Alice removes bob.
+        bool removed = await _friends!.RemoveFriendAsync(alice, bob);
+        Assert.True(removed);
+
+        await using var verify = await _factory.CreateDbContextAsync();
+
+        // The friendship row is gone.
+        long id1 = Math.Min(alice, bob);
+        long id2 = Math.Max(alice, bob);
+        Assert.False(await verify.Friendships.AnyAsync(
+            f => f.UserId1 == id1 && f.UserId2 == id2));
+
+        // Both accounts remain intact.
+        Assert.Equal(2, await verify.Accounts.CountAsync(
+            a => a.Id == alice || a.Id == bob));
+
+        // Message history remains intact.
+        var surviving = await verify.Messages.SingleAsync(m => m.Id == messageId);
+        Assert.Equal("pre-removal message", surviving.Content);
+    }
+
+    [Fact]
+    public async Task RemoveFriend_ByOtherParticipant_AlsoSucceeds()
+    {
+        SkipIfNoDatabase();
+        long alice = await CreateAccountAsync("fr3");
+        long bob = await CreateAccountAsync("fr4");
+
+        await CreateFriendshipAsync(alice, bob);
+
+        // Bob (the other participant, canonical user_id_2) removes alice.
+        bool removed = await _friends!.RemoveFriendAsync(bob, alice);
+        Assert.True(removed);
+
+        await using var verify = await _factory.CreateDbContextAsync();
+        long id1 = Math.Min(alice, bob);
+        long id2 = Math.Max(alice, bob);
+        Assert.False(await verify.Friendships.AnyAsync(
+            f => f.UserId1 == id1 && f.UserId2 == id2));
+    }
+
+    [Fact]
+    public async Task RemoveFriend_NonParticipant_IsRejected()
+    {
+        SkipIfNoDatabase();
+        long alice = await CreateAccountAsync("fr5");
+        long bob = await CreateAccountAsync("fr6");
+        long carol = await CreateAccountAsync("fr7");
+
+        await CreateFriendshipAsync(alice, bob);
+
+        // Carol is not part of the alice-bob friendship: her remove
+        // attempt must not delete anything.
+        bool removed = await _friends!.RemoveFriendAsync(carol, bob);
+        Assert.False(removed);
+
+        await using var verify = await _factory.CreateDbContextAsync();
+        long id1 = Math.Min(alice, bob);
+        long id2 = Math.Max(alice, bob);
+        Assert.True(await verify.Friendships.AnyAsync(
+            f => f.UserId1 == id1 && f.UserId2 == id2));
+    }
+
+    [Fact]
+    public async Task RemoveFriend_NotFriends_IsRejected()
+    {
+        SkipIfNoDatabase();
+        long alice = await CreateAccountAsync("fr8");
+        long bob = await CreateAccountAsync("fr9");
+
+        bool removed = await _friends!.RemoveFriendAsync(alice, bob);
+        Assert.False(removed);
+    }
+
+    [Fact]
+    public async Task RemoveFriend_Self_IsRejected()
+    {
+        SkipIfNoDatabase();
+        long alice = await CreateAccountAsync("fr10");
+
+        bool removed = await _friends!.RemoveFriendAsync(alice, alice);
+        Assert.False(removed);
+    }
+
+    [Fact]
+    public async Task RemoveFriend_AllowsNewRequestAfterwards()
+    {
+        SkipIfNoDatabase();
+        long alice = await CreateAccountAsync("fr11");
+        long bob = await CreateAccountAsync("fr12");
+
+        await CreateFriendshipAsync(alice, bob);
+        Assert.True(await _friends!.RemoveFriendAsync(alice, bob));
+
+        // After removal the pair can befriend again (no cooldown —
+        // cooldown applies to REJECTED requests, not removals).
+        Assert.Equal(
+            FriendRequestSendStatus.Created,
+            await _friends.SendRequestAsync(alice, bob));
     }
 
     // ------------------------------------------------------------------
