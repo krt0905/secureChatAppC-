@@ -122,6 +122,15 @@
                         AutomationProperties.AutomationId="FriendRequestsButton"
                         Click="FriendRequestsButton_Click"/>
 
+                <Button x:Name="FriendListButton"
+                        DockPanel.Dock="Bottom"
+                        Content="Danh sách bạn bè"
+                        Margin="0,12,0,0"
+                        Padding="12,7"
+                        Style="{StaticResource OnPanelButtonStyle}"
+                        AutomationProperties.AutomationId="FriendListButton"
+                        Click="FriendListButton_Click"/>
+
                 <Button x:Name="ProfileButton"
                         DockPanel.Dock="Bottom"
                         Content="Hồ sơ của tôi"
