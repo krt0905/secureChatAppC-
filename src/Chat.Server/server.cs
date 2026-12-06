@@ -9,11 +9,13 @@ using Chat.Protocol;
 using Chat.Server;
 using Chat.Server.Core;
 using Chat.Server.Core.Auth;
+using Chat.Server.FileTransfer;
 using Chat.Server.Handlers;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 
 const int port = 5000;
+const int fileTransferPort = ServerServiceConfig.FileTransferPort;
 
 string dbConnection =
     Environment.GetEnvironmentVariable("CHATAPP_DB")
@@ -44,19 +46,28 @@ var accounts = serviceProvider.GetRequiredService<IAccountRepository>();
 var hub = serviceProvider.GetRequiredService<ChatHub>();
 var dispatcher = serviceProvider.GetRequiredService<MessageDispatcher>();
 var sessions = serviceProvider.GetRequiredService<SessionManager>();
+var transferServer = serviceProvider.GetRequiredService<FileTransferServer>();
 
 using var shutdown = new CancellationTokenSource();
 using var listener = new TcpListener(IPAddress.Any, port);
+using var fileListener = new TcpListener(IPAddress.Any, fileTransferPort);
 
 Console.CancelKeyPress += (_, e) =>
 {
     e.Cancel = true;
     shutdown.Cancel();
     listener.Stop();
+    fileListener.Stop();
 };
 
 listener.Start();
 Console.WriteLine($"[SERVER] Listening on port {port} (TLS required)");
+
+// M3-T4: dedicated TLS endpoint for binary file transfers (avatars).
+// Binary image data never travels through the JSON chat channel.
+_ = FileTransferListener.RunAsync(
+    fileListener, certificate, transferServer, shutdown.Token);
+Console.WriteLine($"[SERVER] File transfer listening on port {fileTransferPort} (TLS required)");
 
 try
 {
