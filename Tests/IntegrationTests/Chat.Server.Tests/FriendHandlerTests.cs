@@ -38,6 +38,8 @@ public class FriendHandlerTests : IDisposable
         services.AddSingleton<FriendRequestMessageHandler>();
         services.AddSingleton<FriendListIncomingMessageHandler>();
         services.AddSingleton<FriendRespondMessageHandler>();
+        services.AddSingleton<FriendListMessageHandler>();
+        services.AddSingleton<FriendRemoveMessageHandler>();
 
         _provider = services.BuildServiceProvider();
     }
@@ -52,6 +54,12 @@ public class FriendHandlerTests : IDisposable
 
     private FriendRespondMessageHandler RespondHandler =>
         _provider.GetRequiredService<FriendRespondMessageHandler>();
+
+    private FriendListMessageHandler ListFriendsHandler =>
+        _provider.GetRequiredService<FriendListMessageHandler>();
+
+    private FriendRemoveMessageHandler RemoveHandler =>
+        _provider.GetRequiredService<FriendRemoveMessageHandler>();
 
     private static ChatMessage CreateEnvelope(string type, object payload) =>
         new()
@@ -541,6 +549,262 @@ public class FriendHandlerTests : IDisposable
     }
 
     // ------------------------------------------------------------------
+    // M4-T3: friends.list
+    // ------------------------------------------------------------------
+
+    [Fact]
+    public async Task ListFriends_Unauthenticated_IsRejected()
+    {
+        var context = new FakeMessageContext();
+
+        await ListFriendsHandler.HandleAsync(
+            context,
+            CreateEnvelope(MessageTypes.FriendsList,
+                new Contracts.FriendsListRequest()));
+
+        ChatMessage? sent = context.SingleSent();
+        Assert.NotNull(sent);
+        Assert.Equal(MessageTypes.FriendsListResult, sent!.Type);
+
+        var result = sent.GetPayload<Contracts.FriendsListResult>();
+        Assert.NotNull(result);
+        Assert.False(result!.Success);
+        Assert.Equal("unauthorized", result.ErrorCode);
+    }
+
+    [Fact]
+    public async Task ListFriends_Authenticated_ReturnsFriendsWithPublicData()
+    {
+        SeedAccounts();
+        _fakeFriends.Friends[2] = new FriendSummary(
+            2, "bob", "Bob B", "/avatars/bob.png");
+        _fakeFriends.Friends[3] = new FriendSummary(
+            3, "carol", "Carol C", null);
+
+        var context = new FakeMessageContext();
+        context.TrySetAuthenticated("alice");
+
+        await ListFriendsHandler.HandleAsync(
+            context,
+            CreateEnvelope(MessageTypes.FriendsList,
+                new Contracts.FriendsListRequest()));
+
+        ChatMessage? sent = context.SingleSent();
+        Assert.NotNull(sent);
+        Assert.Equal(MessageTypes.FriendsListResult, sent!.Type);
+
+        var result = sent.GetPayload<Contracts.FriendsListResult>();
+        Assert.NotNull(result);
+        Assert.True(result!.Success);
+        Assert.Equal("ok", result.ErrorCode);
+        Assert.Equal(2, result.Friends.Count);
+
+        // Ordered by username; public data only.
+        Assert.Equal("bob", result.Friends[0].Username);
+        Assert.Equal("Bob B", result.Friends[0].DisplayName);
+        Assert.Equal("/avatars/bob.png", result.Friends[0].AvatarPath);
+        Assert.Equal("carol", result.Friends[1].Username);
+        Assert.Equal("Carol C", result.Friends[1].DisplayName);
+        Assert.Null(result.Friends[1].AvatarPath);
+
+        // The owner id resolved from the authenticated identity.
+        Assert.Equal(1, _fakeFriends.LastListFriendsUserId);
+    }
+
+    [Fact]
+    public async Task ListFriends_EmptyList_Succeeds()
+    {
+        SeedAccounts();
+        var context = new FakeMessageContext();
+        context.TrySetAuthenticated("alice");
+
+        await ListFriendsHandler.HandleAsync(
+            context,
+            CreateEnvelope(MessageTypes.FriendsList,
+                new Contracts.FriendsListRequest()));
+
+        var result = ReadListResult(context);
+        Assert.NotNull(result);
+        Assert.True(result!.Success);
+        Assert.Empty(result.Friends);
+    }
+
+    [Fact]
+    public async Task ListFriends_Response_PreservesEnvelopeRequestId()
+    {
+        SeedAccounts();
+        var context = new FakeMessageContext();
+        context.TrySetAuthenticated("alice");
+
+        await ListFriendsHandler.HandleAsync(
+            context,
+            new ChatMessage
+            {
+                Version = ProtocolVersion.V1,
+                Type = MessageTypes.FriendsList,
+                RequestId = "corr-list-9",
+                Payload = JsonSerializer.SerializeToElement(
+                    new Contracts.FriendsListRequest())
+            });
+
+        ChatMessage? sent = context.SingleSent();
+        Assert.NotNull(sent);
+        Assert.Equal(MessageTypes.FriendsListResult, sent!.Type);
+        Assert.Equal("corr-list-9", sent.RequestId);
+    }
+
+    // ------------------------------------------------------------------
+    // M4-T3: friends.remove
+    // ------------------------------------------------------------------
+
+    [Fact]
+    public async Task RemoveFriend_Unauthenticated_IsRejected()
+    {
+        var context = new FakeMessageContext();
+
+        await RemoveHandler.HandleAsync(
+            context,
+            CreateEnvelope(MessageTypes.FriendsRemove,
+                new Contracts.FriendsRemoveRequest("bob")));
+
+        var result = ReadResult(context);
+        Assert.NotNull(result);
+        Assert.False(result!.Success);
+        Assert.Equal("unauthorized", result.ErrorCode);
+    }
+
+    [Fact]
+    public async Task RemoveFriend_ValidFriend_Succeeds_AndResolvesCallerFromIdentity()
+    {
+        SeedAccounts();
+        var context = new FakeMessageContext();
+        context.TrySetAuthenticated("alice");
+
+        await RemoveHandler.HandleAsync(
+            context,
+            CreateEnvelope(MessageTypes.FriendsRemove,
+                new Contracts.FriendsRemoveRequest("bob")));
+
+        var result = ReadResult(context);
+        Assert.NotNull(result);
+        Assert.True(result!.Success);
+        Assert.Equal("ok", result.ErrorCode);
+
+        // Caller id (1) resolved from the authenticated identity,
+        // friend id (2) resolved from the username.
+        Assert.Equal((1L, 2L), _fakeFriends.LastRemove);
+    }
+
+    [Fact]
+    public async Task RemoveFriend_UnknownUsername_IsNotFound()
+    {
+        SeedAccounts();
+        var context = new FakeMessageContext();
+        context.TrySetAuthenticated("alice");
+
+        await RemoveHandler.HandleAsync(
+            context,
+            CreateEnvelope(MessageTypes.FriendsRemove,
+                new Contracts.FriendsRemoveRequest("nobody")));
+
+        var result = ReadResult(context);
+        Assert.NotNull(result);
+        Assert.False(result!.Success);
+        Assert.Equal("not_found", result.ErrorCode);
+    }
+
+    [Fact]
+    public async Task RemoveFriend_Self_IsNotFound()
+    {
+        SeedAccounts();
+        var context = new FakeMessageContext();
+        context.TrySetAuthenticated("alice");
+
+        await RemoveHandler.HandleAsync(
+            context,
+            CreateEnvelope(MessageTypes.FriendsRemove,
+                new Contracts.FriendsRemoveRequest("alice")));
+
+        var result = ReadResult(context);
+        Assert.NotNull(result);
+        Assert.False(result!.Success);
+        Assert.Equal("not_found", result.ErrorCode);
+    }
+
+    [Fact]
+    public async Task RemoveFriend_NoFriendship_IsNotFound()
+    {
+        SeedAccounts();
+        _fakeFriends.RemoveResult = false;
+        var context = new FakeMessageContext();
+        context.TrySetAuthenticated("alice");
+
+        await RemoveHandler.HandleAsync(
+            context,
+            CreateEnvelope(MessageTypes.FriendsRemove,
+                new Contracts.FriendsRemoveRequest("bob")));
+
+        var result = ReadResult(context);
+        Assert.NotNull(result);
+        Assert.False(result!.Success);
+        Assert.Equal("not_found", result.ErrorCode);
+    }
+
+    [Fact]
+    public async Task RemoveFriend_EmptyUsername_IsInvalid()
+    {
+        SeedAccounts();
+        var context = new FakeMessageContext();
+        context.TrySetAuthenticated("alice");
+
+        await RemoveHandler.HandleAsync(
+            context,
+            CreateEnvelope(MessageTypes.FriendsRemove,
+                new Contracts.FriendsRemoveRequest("   ")));
+
+        var result = ReadResult(context);
+        Assert.NotNull(result);
+        Assert.False(result!.Success);
+        Assert.Equal("invalid_username", result.ErrorCode);
+    }
+
+    [Fact]
+    public async Task RemoveFriend_Response_PreservesEnvelopeRequestId()
+    {
+        SeedAccounts();
+        var context = new FakeMessageContext();
+        context.TrySetAuthenticated("alice");
+
+        await RemoveHandler.HandleAsync(
+            context,
+            new ChatMessage
+            {
+                Version = ProtocolVersion.V1,
+                Type = MessageTypes.FriendsRemove,
+                RequestId = "corr-rm-3",
+                Payload = JsonSerializer.SerializeToElement(
+                    new Contracts.FriendsRemoveRequest("bob"))
+            });
+
+        ChatMessage? sent = context.SingleSent();
+        Assert.NotNull(sent);
+        Assert.Equal(MessageTypes.FriendsResult, sent!.Type);
+        Assert.Equal("corr-rm-3", sent.RequestId);
+    }
+
+    /// <summary>Reads a friends.list_result from the fake context.</summary>
+    private static Contracts.FriendsListResult? ReadListResult(
+        FakeMessageContext context)
+    {
+        ChatMessage? sent = context.SingleSent();
+
+        if (sent is null || sent.Type != MessageTypes.FriendsListResult)
+            return null;
+
+        return sent.GetPayload<Contracts.FriendsListResult>();
+    }
+
+    // ------------------------------------------------------------------
     // In-memory fakes
     // ------------------------------------------------------------------
 
@@ -601,6 +865,33 @@ public class FriendHandlerTests : IDisposable
             long id1 = Math.Min(userId1, userId2);
             long id2 = Math.Max(userId1, userId2);
             return Task.FromResult(FriendPairs.Contains((id1, id2)));
+        }
+
+        public Dictionary<long, FriendSummary> Friends { get; } = new();
+
+        public long? LastListFriendsUserId { get; private set; }
+
+        public (long UserId, long FriendId)? LastRemove { get; private set; }
+
+        public bool RemoveResult { get; set; } = true;
+
+        public Task<IReadOnlyList<FriendSummary>> ListFriendsAsync(
+            long userId,
+            CancellationToken cancellationToken = default)
+        {
+            LastListFriendsUserId = userId;
+            IReadOnlyList<FriendSummary> rows = Friends.Values
+                .OrderBy(f => f.Username, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            return Task.FromResult(rows);
+        }
+
+        public Task<bool> RemoveFriendAsync(
+            long userId, long friendId,
+            CancellationToken cancellationToken = default)
+        {
+            LastRemove = (userId, friendId);
+            return Task.FromResult(RemoveResult);
         }
     }
 
