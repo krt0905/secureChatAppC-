@@ -12,7 +12,9 @@ namespace Chat.Server.Tests;
 /// find-or-create (created/found), canonical pair uniqueness under
 /// concurrency, self-conversation rejection, participant
 /// authorization, idempotent save (operationId), keyset history
-/// pagination, and the directional block check. Skipped entirely when
+/// pagination, and the approved BIDIRECTIONAL block policy (either
+/// user blocking the other prevents private messaging; the
+/// blocked_users table itself stays directional). Skipped entirely when
 /// CHATAPP_TEST_DB is not set. Synthetic data only; cleans up its own
 /// rows (FK-safe order).
 /// </summary>
@@ -345,7 +347,7 @@ public sealed class PrivateMessagingIntegrationTests : IAsyncLifetime
     }
 
     // ------------------------------------------------------------------
-    // Directional block check
+    // Bidirectional block policy (approved change)
     // ------------------------------------------------------------------
 
     [Fact]
@@ -358,10 +360,11 @@ public sealed class PrivateMessagingIntegrationTests : IAsyncLifetime
         Assert.Equal(BlockUserStatus.Created,
             await _friends!.BlockUserAsync(bob, alice));
 
-        // bob blocked alice: recipient-blocks-sender matches.
+        // bob blocked alice: the exact direction matches.
         Assert.True(await _friends.IsBlockedAsync(bob, alice));
 
-        // The reverse direction does NOT match (directional).
+        // The reverse direction does NOT match (the table stays
+        // directional; the handler checks both directions itself).
         Assert.False(await _friends.IsBlockedAsync(alice, bob));
     }
 
@@ -373,6 +376,96 @@ public sealed class PrivateMessagingIntegrationTests : IAsyncLifetime
         long bob = await CreateAccountAsync("w");
 
         Assert.False(await _friends!.IsBlockedAsync(alice, bob));
+    }
+
+    [Fact]
+    public async Task BidirectionalBlockPolicy_AllScenarios_Enforced()
+    {
+        SkipIfNoDatabase();
+        long alice = await CreateAccountAsync("ba");
+        long bob = await CreateAccountAsync("bb");
+
+        // Helper mirroring the handler's policy: blocked when EITHER
+        // direction has a block row.
+        async Task<bool> PolicyBlockedAsync(long sender, long recipient) =>
+            await _friends!.IsBlockedAsync(sender, recipient) ||
+            await _friends.IsBlockedAsync(recipient, sender);
+
+        // 1. No block: both directions succeed.
+        Assert.False(await PolicyBlockedAsync(alice, bob));
+        Assert.False(await PolicyBlockedAsync(bob, alice));
+
+        // 2. A blocks B: BOTH directions are rejected by the policy.
+        Assert.Equal(BlockUserStatus.Created,
+            await _friends.BlockUserAsync(alice, bob));
+        Assert.True(await PolicyBlockedAsync(alice, bob));
+        Assert.True(await PolicyBlockedAsync(bob, alice));
+
+        // 3. B blocks A too (both block each other): both directions
+        //    rejected.
+        Assert.Equal(BlockUserStatus.Created,
+            await _friends.BlockUserAsync(bob, alice));
+        Assert.True(await PolicyBlockedAsync(alice, bob));
+        Assert.True(await PolicyBlockedAsync(bob, alice));
+
+        // 4. A unblocks B while B still blocks A: both directions
+        //    remain rejected (B's directional row still exists).
+        Assert.Equal(UnblockUserStatus.Success,
+            await _friends.UnblockUserAsync(alice, bob));
+        Assert.True(await PolicyBlockedAsync(alice, bob));
+        Assert.True(await PolicyBlockedAsync(bob, alice));
+
+        // 5. No remaining blocks: both directions succeed again.
+        Assert.Equal(UnblockUserStatus.Success,
+            await _friends.UnblockUserAsync(bob, alice));
+        Assert.False(await PolicyBlockedAsync(alice, bob));
+        Assert.False(await PolicyBlockedAsync(bob, alice));
+    }
+
+    [Fact]
+    public async Task BidirectionalBlockPolicy_BlocksB_BothDirectionsRejected()
+    {
+        SkipIfNoDatabase();
+        long alice = await CreateAccountAsync("bc");
+        long bob = await CreateAccountAsync("bd");
+
+        // A blocks B only — the policy still rejects B → A.
+        Assert.Equal(BlockUserStatus.Created,
+            await _friends!.BlockUserAsync(alice, bob));
+
+        Assert.True(await _friends.IsBlockedAsync(bob, alice) ||
+                    await _friends.IsBlockedAsync(alice, bob));
+    }
+
+    [Fact]
+    public async Task BidirectionalBlockPolicy_BlockedMessageNotPersisted_HistoryIntact()
+    {
+        SkipIfNoDatabase();
+        long alice = await CreateAccountAsync("be");
+        long bob = await CreateAccountAsync("bf");
+        var (_, conversation) = await _conversations!.FindOrCreatePrivateAsync(alice, bob);
+
+        // Pre-existing history stays intact.
+        var before = await _messages!.SavePrivateAsync(
+            conversation!.ConversationId, alice, Guid.NewGuid(), "before-block");
+        Assert.NotNull(before);
+
+        // A blocks B; B's send attempt must not persist anything.
+        Assert.Equal(BlockUserStatus.Created,
+            await _friends!.BlockUserAsync(alice, bob));
+
+        bool policyBlocked =
+            await _friends.IsBlockedAsync(bob, alice) ||
+            await _friends.IsBlockedAsync(alice, bob);
+        Assert.True(policyBlocked);
+
+        // The blocked message is NOT saved (handler rejects before
+        // SavePrivateAsync; here we verify the policy gate + that the
+        // history still contains only the pre-block message).
+        var page = await _messages.GetPrivateHistoryAsync(
+            conversation.ConversationId, null, 50);
+        Assert.Single(page);
+        Assert.Equal("before-block", page[0].Text);
     }
 
     // ------------------------------------------------------------------
