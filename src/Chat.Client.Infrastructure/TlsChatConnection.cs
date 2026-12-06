@@ -296,6 +296,59 @@ public sealed class TlsChatConnection : IChatTransport
     }
 
     /// <summary>
+    /// Sends blocks.add and awaits the correlated blocks.result
+    /// (15 s timeout). M4-T4.
+    /// </summary>
+    public async Task<Contracts.BlocksResult> BlockUserAsync(
+        string username,
+        CancellationToken cancellationToken = default)
+    {
+        ChatMessage response = await SendProfileRequestAsync(
+            MessageTypes.BlocksAdd,
+            new Contracts.BlocksAddRequest(username),
+            cancellationToken);
+
+        return response.GetPayload<Contracts.BlocksResult>()
+            ?? new Contracts.BlocksResult(
+                false, "unavailable", "Empty response from server.", []);
+    }
+
+    /// <summary>
+    /// Sends blocks.remove and awaits the correlated blocks.result
+    /// (15 s timeout). M4-T4.
+    /// </summary>
+    public async Task<Contracts.BlocksResult> UnblockUserAsync(
+        string username,
+        CancellationToken cancellationToken = default)
+    {
+        ChatMessage response = await SendProfileRequestAsync(
+            MessageTypes.BlocksRemove,
+            new Contracts.BlocksRemoveRequest(username),
+            cancellationToken);
+
+        return response.GetPayload<Contracts.BlocksResult>()
+            ?? new Contracts.BlocksResult(
+                false, "unavailable", "Empty response from server.", []);
+    }
+
+    /// <summary>
+    /// Sends blocks.list and awaits the correlated blocks.result
+    /// (15 s timeout). M4-T4.
+    /// </summary>
+    public async Task<Contracts.BlocksResult> ListBlockedUsersAsync(
+        CancellationToken cancellationToken = default)
+    {
+        ChatMessage response = await SendProfileRequestAsync(
+            MessageTypes.BlocksList,
+            new Contracts.BlocksListRequest(),
+            cancellationToken);
+
+        return response.GetPayload<Contracts.BlocksResult>()
+            ?? new Contracts.BlocksResult(
+                false, "unavailable", "Empty response from server.", []);
+    }
+
+    /// <summary>
     /// Requests a single-use avatar upload token (M3-T4). The token
     /// response is correlated by RequestId like the profile flow.
     /// </summary>
@@ -534,11 +587,13 @@ public sealed class TlsChatConnection : IChatTransport
                 // M4-T1: users.search_result joins the same map.
                 // M4-T2: friends.result joins the same map.
                 // M4-T3: friends.list_result joins the same map.
+                // M4-T4: blocks.result joins the same map.
                 if (message.Type == MessageTypes.UsersProfileResult ||
                     message.Type == MessageTypes.UsersAvatarTokenResult ||
                     message.Type == MessageTypes.UsersSearchResult ||
                     message.Type == MessageTypes.FriendsResult ||
-                    message.Type == MessageTypes.FriendsListResult)
+                    message.Type == MessageTypes.FriendsListResult ||
+                    message.Type == MessageTypes.BlocksResult)
                 {
                     if (_pendingProfile.TryGetValue(
                             message.RequestId, out var profileWaiter))
