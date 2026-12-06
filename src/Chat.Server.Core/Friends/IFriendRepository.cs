@@ -243,4 +243,19 @@ public interface IFriendRepository
     Task<IReadOnlyList<BlockedUserSummary>> ListBlockedUsersAsync(
         long blockerId,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Returns true when the directional block
+    /// (<paramref name="blockerId"/> → <paramref name="blockedId"/>)
+    /// exists (M4-T5). Used by the private-send path to enforce the
+    /// approved rule "any authenticated user may directly message
+    /// another, except blocked sender": the check is
+    /// recipient-blocks-sender, i.e. the handler calls this with
+    /// blockerId = recipient, blockedId = sender. Blocking is
+    /// directional — the reverse row does not match.
+    /// </summary>
+    Task<bool> IsBlockedAsync(
+        long blockerId,
+        long blockedId,
+        CancellationToken cancellationToken = default);
 }
