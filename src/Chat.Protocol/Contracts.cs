@@ -97,6 +97,36 @@ public static class Contracts
         string? Bio);
 
     // ------------------------------------------------------------------
+    // File transfer / avatar (M3-T4, P0 USER-03)
+    // ------------------------------------------------------------------
+
+    /// <summary>Payload for "users.avatar_upload_token". Empty — the
+    /// target is always the caller's own profile; there is no way to
+    /// address another user's avatar, so cross-user modification is
+    /// impossible by construction.</summary>
+    public sealed record UsersAvatarUploadToken();
+
+    /// <summary>Payload for "users.avatar_download_token". Username is
+    /// optional: when absent the caller's own avatar is returned.</summary>
+    public sealed record UsersAvatarDownloadToken(string? Username);
+
+    /// <summary>Payload for "users.avatar_token_result". On success it
+    /// carries a single-use, short-lived transfer token plus the host
+    /// and port of the dedicated file-transfer TLS endpoint. The token
+    /// never appears in user_profiles; avatar_path keeps storing only
+    /// the server-side storage id.</summary>
+    public sealed record UsersAvatarTokenResult(
+        bool Success,
+        string ErrorCode,
+        string Message,
+        string? TransferToken,
+        string? Host,
+        int? Port,
+        string? AvatarPath,
+        string? ContentType,
+        long? SizeBytes);
+
+    // ------------------------------------------------------------------
     // Errors
     // ------------------------------------------------------------------
 
