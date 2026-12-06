@@ -113,6 +113,15 @@
                         AutomationProperties.AutomationId="SearchUsersButton"
                         Click="SearchUsersButton_Click"/>
 
+                <Button x:Name="FriendRequestsButton"
+                        DockPanel.Dock="Bottom"
+                        Content="Lời mời kết bạn"
+                        Margin="0,12,0,0"
+                        Padding="12,7"
+                        Style="{StaticResource OnPanelButtonStyle}"
+                        AutomationProperties.AutomationId="FriendRequestsButton"
+                        Click="FriendRequestsButton_Click"/>
+
                 <Button x:Name="ProfileButton"
                         DockPanel.Dock="Bottom"
                         Content="Hồ sơ của tôi"
