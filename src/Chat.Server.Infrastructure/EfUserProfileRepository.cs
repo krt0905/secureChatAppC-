@@ -149,4 +149,45 @@ public sealed class EfUserProfileRepository : IUserProfileRepository
             return (false, null);
         }
     }
+
+    /// <summary>
+    /// M4-T1: partial, case-insensitive search over username and
+    /// display name. The query is executed in the database
+    /// (parameterized EF.Functions.ILike — never an in-memory scan),
+    /// the requesting user is excluded, results are ordered
+    /// deterministically by username (ordinal) and capped at
+    /// maxResults. Only public columns are projected.
+    /// </summary>
+    public async Task<IReadOnlyList<UserProfileRecord>> SearchAsync(
+        string query,
+        string excludeNormalizedUsername,
+        int maxResults,
+        CancellationToken cancellationToken = default)
+    {
+        string normalizedQuery = AccountNormalizer.NormalizeUsername(query);
+        string normalizedExcluded =
+            AccountNormalizer.NormalizeUsername(excludeNormalizedUsername);
+        string pattern = $"%{normalizedQuery}%";
+
+        await using var context =
+            await _contextFactory.CreateDbContextAsync(cancellationToken);
+
+        List<UserProfileRecord> rows = await context.UserProfiles
+            .AsNoTracking()
+            .Where(p =>
+                p.User.NormalizedUsername != normalizedExcluded &&
+                (EF.Functions.ILike(p.User.NormalizedUsername, pattern) ||
+                 EF.Functions.ILike(p.DisplayName, pattern)))
+            .OrderBy(p => p.User.Username)
+            .Take(maxResults)
+            .Select(p => new UserProfileRecord(
+                p.UserId,
+                p.User.Username,
+                p.DisplayName,
+                p.AvatarPath,
+                p.Bio))
+            .ToListAsync(cancellationToken);
+
+        return rows;
+    }
 }
