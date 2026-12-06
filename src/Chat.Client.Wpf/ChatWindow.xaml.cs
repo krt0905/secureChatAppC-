@@ -287,6 +287,21 @@ public partial class ChatWindow : Window
         window.ShowDialog();
     }
 
+    // ------------------------------------------------------------------
+    // M4-T4: blocked users list & unblock (P0 BLOCK-02/03)
+    // ------------------------------------------------------------------
+
+    private void BlockedListButton_Click(
+        object sender, RoutedEventArgs e)
+    {
+        var window = new BlockedListWindow(_connection)
+        {
+            Owner = this
+        };
+
+        window.ShowDialog();
+    }
+
     private async void OnlineUsersList_MouseDoubleClick(
         object sender, MouseButtonEventArgs e)
     {
