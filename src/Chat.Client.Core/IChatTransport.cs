@@ -75,6 +75,16 @@ public interface IChatTransport : IAsyncDisposable
         CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Sends users.search and awaits the correlated
+    /// users.search_result (15 s timeout). M4-T1. Returns public
+    /// data only (username, display name, avatar reference); the
+    /// requesting user is excluded server-side.
+    /// </summary>
+    Task<Contracts.UsersSearchResult> SearchUsersAsync(
+        string query,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Requests a single-use avatar upload token on the main
     /// connection (users.avatar_upload_token →
     /// users.avatar_token_result, 15 s timeout). M3-T4. The actual
