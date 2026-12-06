@@ -34,6 +34,16 @@ public static class MessageTypes
     public const string UsersSearch = "users.search";
     public const string UsersSearchResult = "users.search_result";
 
+    // Friend requests (M4-T2, P0 FRIEND-02/03/04).
+    // friends.request        — send a friend request to a username.
+    // friends.list_incoming  — list the caller's pending incoming requests.
+    // friends.respond        — accept or reject one pending request by id.
+    // friends.result         — response to any of the three requests above.
+    public const string FriendsRequest = "friends.request";
+    public const string FriendsListIncoming = "friends.list_incoming";
+    public const string FriendsRespond = "friends.respond";
+    public const string FriendsResult = "friends.result";
+
     // File transfer (M3-T4, P0 USER-03 avatar upload/download).
     // users.avatar_upload_token / users.avatar_download_token are
     // request/response envelopes on the MAIN chat connection; they
