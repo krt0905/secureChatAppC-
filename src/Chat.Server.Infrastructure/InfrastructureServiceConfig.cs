@@ -1,5 +1,6 @@
 using Chat.Server.Core;
 using Chat.Server.Core.Auth;
+using Chat.Server.Core.Friends;
 using Chat.Server.Core.Profiles;
 using Chat.Server.Infrastructure;
 using Microsoft.EntityFrameworkCore;
@@ -30,6 +31,10 @@ public static class InfrastructureServiceConfig
         services.AddSingleton<IAccountRepository, EfAccountRepository>();
         services.AddSingleton<IMessageRepository, EfMessageRepository>();
         services.AddSingleton<IUserProfileRepository, EfUserProfileRepository>();
+
+        // M4-T2: friend-request persistence (friend_requests /
+        // friendships tables from the M2-T3 schema).
+        services.AddSingleton<IFriendRepository, EfFriendRepository>();
 
         return services;
     }
