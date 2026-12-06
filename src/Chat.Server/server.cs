@@ -11,11 +11,21 @@ using Chat.Server.Core;
 using Chat.Server.Core.Auth;
 using Chat.Server.FileTransfer;
 using Chat.Server.Handlers;
+using Chat.Server.Handlers;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 
 const int port = 5000;
-const int fileTransferPort = ServerServiceConfig.FileTransferPort;
+
+// M3-T4.1: the transfer port is configurable (CHATAPP_TRANSFER_PORT);
+// the same value is advertised to clients in avatar token results.
+int fileTransferPort =
+    int.TryParse(
+        Environment.GetEnvironmentVariable("CHATAPP_TRANSFER_PORT"),
+        out int configuredPort) &&
+    configuredPort is > 0 and <= 65535
+        ? configuredPort
+        : FileTransferLimits.DefaultTransferPort;
 
 string dbConnection =
     Environment.GetEnvironmentVariable("CHATAPP_DB")
