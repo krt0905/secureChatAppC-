@@ -1,0 +1,41 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <!--
+        M3-T5: LIGHT theme palette (P0 USER-04).
+        Semantic brush keys only — views must never hardcode hex colors.
+        Values mirror the original hardcoded colors so the light theme
+        is visually identical to the pre-theme UI.
+    -->
+
+    <SolidColorBrush x:Key="WindowBackgroundBrush" Color="#F3F6FB"/>
+    <SolidColorBrush x:Key="PanelBackgroundBrush" Color="#18263A"/>
+    <SolidColorBrush x:Key="PanelItemBackgroundBrush" Color="#25364D"/>
+    <SolidColorBrush x:Key="CardBackgroundBrush" Color="#25364D"/>
+    <SolidColorBrush x:Key="InputBackgroundBrush" Color="#FFFFFF"/>
+    <SolidColorBrush x:Key="InputDisabledBackgroundBrush" Color="#E4E7EC"/>
+    <SolidColorBrush x:Key="ListBackgroundBrush" Color="#FFFFFF"/>
+    <SolidColorBrush x:Key="ListBorderBrush" Color="#E4E7EC"/>
+    <SolidColorBrush x:Key="InputBorderBrush" Color="#D0D5DD"/>
+    <SolidColorBrush x:Key="AvatarPlaceholderBrush" Color="#E4E7EC"/>
+    <SolidColorBrush x:Key="AvatarPlaceholderBorderBrush" Color="#C6CDD8"/>
+
+    <SolidColorBrush x:Key="PrimaryTextBrush" Color="#172033"/>
+    <SolidColorBrush x:Key="SecondaryTextBrush" Color="#667085"/>
+    <SolidColorBrush x:Key="LabelBrush" Color="#344054"/>
+    <SolidColorBrush x:Key="MutedTextBrush" Color="#98A2B3"/>
+    <SolidColorBrush x:Key="PanelMutedTextBrush" Color="#B9C6D8"/>
+    <SolidColorBrush x:Key="PanelSubTextBrush" Color="#D2DBE8"/>
+    <SolidColorBrush x:Key="PanelFooterTextBrush" Color="#8494AA"/>
+    <SolidColorBrush x:Key="ErrorTextBrush" Color="#D92D20"/>
+    <SolidColorBrush x:Key="SuccessAccentBrush" Color="#A8E6CF"/>
+
+    <SolidColorBrush x:Key="AccentBrush" Color="#3978F6"/>
+    <SolidColorBrush x:Key="AccentForegroundBrush" Color="#FFFFFF"/>
+    <SolidColorBrush x:Key="SecondaryButtonBackgroundBrush" Color="#FFFFFF"/>
+    <SolidColorBrush x:Key="SecondaryButtonForegroundBrush" Color="#344054"/>
+    <SolidColorBrush x:Key="SecondaryButtonBorderBrush" Color="#D0D5DD"/>
+    <SolidColorBrush x:Key="OnPanelButtonBackgroundBrush" Color="#25364D"/>
+    <SolidColorBrush x:Key="OnPanelButtonForegroundBrush" Color="#FFFFFF"/>
+
+</ResourceDictionary>
