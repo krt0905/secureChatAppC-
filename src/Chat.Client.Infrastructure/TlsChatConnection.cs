@@ -424,7 +424,10 @@ public sealed class TlsChatConnection : IChatTransport
                 }
 
                 // M3-T3: correlated profile responses.
-                if (message.Type == MessageTypes.UsersProfileResult)
+                // M3-T4: avatar token results share the same
+                // request/response correlation map.
+                if (message.Type == MessageTypes.UsersProfileResult ||
+                    message.Type == MessageTypes.UsersAvatarTokenResult)
                 {
                     if (_pendingProfile.TryGetValue(
                             message.RequestId, out var profileWaiter))
