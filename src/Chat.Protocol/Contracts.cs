@@ -173,6 +173,56 @@ public static class Contracts
         IReadOnlyList<FriendsRequestItem> Items);
 
     // ------------------------------------------------------------------
+    // Friend list & remove (M4-T3, P0 FRIEND-01/05)
+    // ------------------------------------------------------------------
+
+    /// <summary>Payload for "friends.list". Empty — the server always
+    /// returns the CALLER's accepted friendships; there is no way to
+    /// address another user's friend list.</summary>
+    public sealed record FriendsListRequest();
+
+    /// <summary>One accepted friend inside "friends.list_result".
+    /// Public data only: username, display name and the avatar
+    /// reference (same public shape as UsersSearchItem).</summary>
+    public sealed record FriendsListItem(
+        string Username,
+        string DisplayName,
+        string? AvatarPath);
+
+    /// <summary>Payload for "friends.list_result". Each accepted
+    /// friend appears exactly once (friendship is bidirectional and
+    /// stored canonically). Success=false carries an ErrorCode (e.g.
+    /// "unauthorized", "unavailable") and an empty list.</summary>
+    public sealed record FriendsListResult(
+        bool Success,
+        string ErrorCode,
+        string Message,
+        IReadOnlyList<FriendsListItem> Friends);
+
+    /// <summary>Payload for "friends.remove". The friend is addressed
+    /// by username; the server resolves the account id and checks that
+    /// the CALLER is a participant in the friendship — a non-participant
+    /// receives "not_found" (no friendship enumeration).</summary>
+    public sealed record FriendsRemoveRequest(string Username);
+
+    /// <summary>Outcome of a remove-friend attempt (M4-T3).</summary>
+    public static class FriendRemoveStatus
+    {
+        /// <summary>The friendship row was deleted.</summary>
+        public const string Ok = "ok";
+
+        /// <summary>No friendship exists with that username (also
+        /// returned when the username is unknown — no enumeration).</summary>
+        public const string NotFound = "not_found";
+
+        /// <summary>Authentication required.</summary>
+        public const string Unauthorized = "unauthorized";
+
+        /// <summary>Transient storage failure.</summary>
+        public const string Unavailable = "unavailable";
+    }
+
+    // ------------------------------------------------------------------
     // File transfer / avatar (M3-T4, P0 USER-03)
     // ------------------------------------------------------------------
 
