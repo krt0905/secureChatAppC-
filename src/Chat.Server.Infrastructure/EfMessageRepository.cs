@@ -94,4 +94,150 @@ public sealed class EfMessageRepository : IMessageRepository
 
         return result;
     }
+
+    // ------------------------------------------------------------------
+    // M4-T5: conversation-scoped (private) messaging
+    // ------------------------------------------------------------------
+
+    public async Task<SavedPrivateMessage?> SavePrivateAsync(
+        long conversationId,
+        long senderAccountId,
+        Guid operationId,
+        string text,
+        CancellationToken cancellationToken = default)
+    {
+        await using var context = await _contextFactory.CreateDbContextAsync(cancellationToken);
+
+        // Idempotency fast path: a retry with the same
+        // (sender, operationId) returns the ORIGINAL row without
+        // writing (SDD §6: "Same operationId retry returns original
+        // message"). The unique index UX_messages_sender_operation is
+        // the final consistency boundary for concurrent retries.
+        var existing = await context.Messages
+            .AsNoTracking()
+            .Where(m =>
+                m.SenderAccountId == senderAccountId &&
+                m.OperationId == operationId)
+            .Select(m => new { m.Id, m.ConversationId, m.Content, m.CreatedAt })
+            .SingleOrDefaultAsync(cancellationToken);
+
+        if (existing is not null)
+        {
+            return new SavedPrivateMessage(
+                existing.Id,
+                existing.ConversationId ?? conversationId,
+                senderAccountId,
+                existing.Content,
+                existing.CreatedAt,
+                WasDuplicate: true);
+        }
+
+        var message = new MessageEntity
+        {
+            SenderAccountId = senderAccountId,
+            Content = text,
+            CreatedAt = DateTimeOffset.UtcNow,
+            ConversationId = conversationId,
+            OperationId = operationId,
+            MessageType = "TEXT"
+        };
+
+        context.Messages.Add(message);
+
+        try
+        {
+            await context.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateException ex) when (IsUniqueViolation(ex))
+        {
+            // Lost a race against a concurrent retry with the same
+            // operationId. Re-read the winner's row — the caller gets
+            // the original message, never a duplicate.
+            var winner = await context.Messages
+                .AsNoTracking()
+                .Where(m =>
+                    m.SenderAccountId == senderAccountId &&
+                    m.OperationId == operationId)
+                .Select(m => new { m.Id, m.ConversationId, m.Content, m.CreatedAt })
+                .SingleOrDefaultAsync(cancellationToken);
+
+            if (winner is null)
+                throw;
+
+            return new SavedPrivateMessage(
+                winner.Id,
+                winner.ConversationId ?? conversationId,
+                senderAccountId,
+                winner.Content,
+                winner.CreatedAt,
+                WasDuplicate: true);
+        }
+
+        return new SavedPrivateMessage(
+            message.Id,
+            message.ConversationId!.Value,
+            message.SenderAccountId,
+            message.Content,
+            message.CreatedAt,
+            WasDuplicate: false);
+    }
+
+    public async Task<List<PrivateMessageRow>> GetPrivateHistoryAsync(
+        long conversationId,
+        long? beforeId,
+        int limit,
+        CancellationToken cancellationToken = default)
+    {
+        int fetchLimit = Math.Clamp(limit, 1, 50);
+
+        await using var context = await _contextFactory.CreateDbContextAsync(cancellationToken);
+
+        // Keyset pagination on (conversation_id, id DESC) — the same
+        // convention as the global history: fetch limit+1 rows newest
+        // first, then re-order the page oldest → newest. Soft-deleted
+        // rows are excluded.
+        var query = context.Messages
+            .AsNoTracking()
+            .Join(
+                context.Accounts.AsNoTracking(),
+                m => m.SenderAccountId,
+                a => a.Id,
+                (m, a) => new { m.Id, m.SenderAccountId, m.ConversationId, a.Username, m.Content, m.CreatedAt, m.DeletedAt })
+            .Where(x => x.ConversationId == conversationId &&
+                        x.DeletedAt == null &&
+                        (beforeId == null || x.Id < beforeId.Value))
+            .OrderByDescending(x => x.Id)
+            .Take(fetchLimit)
+            .OrderBy(x => x.Id);
+
+        List<PrivateMessageRow> result = await query
+            .Select(x => new PrivateMessageRow(
+                x.Id,
+                x.SenderAccountId,
+                x.Username,
+                x.Content,
+                x.CreatedAt))
+            .ToListAsync(cancellationToken);
+
+        return result;
+    }
+
+    /// <summary>
+    /// True when the DbUpdateException wraps a PostgreSQL unique
+    /// violation (SQLSTATE 23505) — same mapping rule as
+    /// <see cref="EfFriendRepository"/>.
+    /// </summary>
+    private static bool IsUniqueViolation(DbUpdateException ex)
+    {
+        for (Exception? current = ex; current is not null; current = current.InnerException)
+        {
+            if (current is Npgsql.PostgresException pg &&
+                pg.SqlState == "23505")
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 }
