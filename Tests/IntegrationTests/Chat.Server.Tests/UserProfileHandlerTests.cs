@@ -384,6 +384,10 @@ internal sealed class FakeUserProfileRepository : IUserProfileRepository
     public Dictionary<string, UserProfileRecord> Profiles { get; } =
         new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>M4-T2: server-side settings rows keyed by user id;
+    /// users without an entry return null (column defaults apply).</summary>
+    public Dictionary<long, UserSettingsRecord> Settings { get; } = new();
+
     public Task<UserProfileRecord?> GetByUserIdAsync(
         long userId, CancellationToken cancellationToken = default)
     {
@@ -453,5 +457,14 @@ internal sealed class FakeUserProfileRepository : IUserProfileRepository
             .ToList();
 
         return Task.FromResult<IReadOnlyList<UserProfileRecord>>(matches);
+    }
+
+    /// <summary>M4-T2: in-memory settings read (defaults to EVERYONE).</summary>
+    public Task<UserSettingsRecord?> GetSettingsAsync(
+        long userId, CancellationToken cancellationToken = default)
+    {
+        return Task.FromResult(Settings.TryGetValue(userId, out var s)
+            ? s
+            : null);
     }
 }
