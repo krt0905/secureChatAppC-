@@ -110,4 +110,43 @@ public sealed class EfUserProfileRepository : IUserProfileRepository
             return false;
         }
     }
+
+    /// <summary>
+    /// M3-T4: persists the avatar storage id AFTER the file was stored
+    /// successfully (requirement 9/10: a failed upload must never leave
+    /// an invalid avatar reference). Returns the previous storage id so
+    /// the caller can delete the old file only after the DB swap
+    /// succeeded — the reverse order would leave the DB pointing at a
+    /// deleted file.
+    /// </summary>
+    public async Task<(bool Success, string? PreviousStorageName)>
+        UpdateAvatarPathAsync(
+            long userId,
+            string storageName,
+            CancellationToken cancellationToken = default)
+    {
+        await using var context =
+            await _contextFactory.CreateDbContextAsync(cancellationToken);
+
+        var profile = await context.UserProfiles
+            .SingleOrDefaultAsync(p => p.UserId == userId, cancellationToken);
+
+        if (profile is null)
+            return (false, null);
+
+        string? previous = profile.AvatarPath;
+        profile.AvatarPath = storageName;
+        profile.UpdatedAt = DateTimeOffset.UtcNow;
+
+        try
+        {
+            await context.SaveChangesAsync(cancellationToken);
+            return (true, previous);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            // Profile row deleted concurrently.
+            return (false, null);
+        }
+    }
 }
