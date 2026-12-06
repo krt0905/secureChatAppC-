@@ -74,11 +74,32 @@ public interface IConversationRepository
         CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Returns the live (not soft-deleted) PRIVATE conversation with
+    /// the given id, or null when it does not exist, is a GROUP
+    /// conversation, or is soft-deleted. Used by the send path when
+    /// the caller addresses an existing conversation by id.
+    /// </summary>
+    Task<PrivateConversation?> FindPrivateByIdAsync(
+        long conversationId,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Returns true when <paramref name="accountId"/> is an active
     /// member (left_at IS NULL) of the conversation. Used by the
     /// history handler for server-side authorization.
     /// </summary>
     Task<bool> IsParticipantAsync(
+        long conversationId,
+        long accountId,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Returns the username of the OTHER active member of a PRIVATE
+    /// conversation (the one who is not <paramref name="accountId"/>),
+    /// or null when the caller is not an active member. Used by the
+    /// send path to locate the recipient's online session.
+    /// </summary>
+    Task<string?> GetOtherMemberUsernameAsync(
         long conversationId,
         long accountId,
         CancellationToken cancellationToken = default);
