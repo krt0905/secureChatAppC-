@@ -1,24 +1,34 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Media;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Media.Imaging;
 using Chat.Client.Core;
 using Chat.Protocol;
 
 namespace Chat.Client.Wpf;
 
 /// <summary>
-/// M3-T3 profile dialog (SRS USER-01/USER-02). Shows the immutable
-/// username and lets the owner edit the display name. When opened for
-/// another user the display-name editor is disabled (server-side
+/// M3-T3/M3-T4 profile dialog (SRS USER-01/USER-02/USER-03). Shows the
+/// immutable username, lets the owner edit the display name, and
+/// (M3-T4) displays the avatar with upload/remove for the owner.
+/// When opened for another user the editors are disabled (server-side
 /// authorization would reject the change anyway; the UI mirrors that).
-/// Avatar reference support is prepared in the protocol
-/// (avatar_path field) but file upload is intentionally not
-/// implemented yet.
+///
+/// Avatar bytes never travel through the JSON chat channel: upload and
+/// download go over the dedicated file-transfer TLS connection using a
+/// single-use token requested on the main connection.
 /// </summary>
 public partial class ProfileWindow : Window
 {
+    /// <summary>Maximum avatar size accepted client-side (5 MB).</summary>
+    private const long MaxAvatarBytes = 5 * 1024 * 1024;
+
+    private static readonly string[] AllowedExtensions =
+        [".jpg", ".jpeg", ".png", ".webp"];
+
     private readonly IChatTransport _connection;
     private readonly bool _isOwnProfile;
 
@@ -41,6 +51,8 @@ public partial class ProfileWindow : Window
         {
             DisplayNameBox.IsEnabled = false;
             SaveButton.Visibility = Visibility.Collapsed;
+            UploadAvatarButton.Visibility = Visibility.Collapsed;
+            RemoveAvatarButton.Visibility = Visibility.Collapsed;
         }
 
         Owner = Application.Current.Windows
@@ -49,8 +61,8 @@ public partial class ProfileWindow : Window
     }
 
     /// <summary>
-    /// Loads the profile from the server and fills the fields.
-    /// Returns false when the profile could not be loaded.
+    /// Loads the profile (and avatar) from the server and fills the
+    /// fields. Returns false when the profile could not be loaded.
     /// </summary>
     public async Task<bool> LoadAsync()
     {
@@ -68,6 +80,7 @@ public partial class ProfileWindow : Window
             }
 
             DisplayNameBox.Text = result.DisplayName ?? "";
+            await LoadAvatarAsync();
             return true;
         }
         catch (Exception ex) when (
@@ -83,6 +96,165 @@ public partial class ProfileWindow : Window
         {
             SaveButton.IsEnabled = _isOwnProfile && _connection.IsConnected;
         }
+    }
+
+    /// <summary>
+    /// Downloads the avatar bytes over the file-transfer connection
+    /// and displays them. A missing avatar simply leaves the
+    /// placeholder; a failed download shows a non-fatal status.
+    /// </summary>
+    private async Task LoadAvatarAsync()
+    {
+        try
+        {
+            var token = await _connection.RequestAvatarDownloadTokenAsync(
+                UsernameBox.Text);
+
+            if (!token.Success || token.TransferToken is null)
+                return; // No avatar (or unavailable): keep placeholder.
+
+            var downloaded = await _connection.DownloadAvatarAsync(
+                token.TransferToken,
+                token.Host ?? "127.0.0.1",
+                token.Port ?? 5001);
+
+            if (downloaded is not null)
+                ShowAvatar(downloaded.Value.Content);
+        }
+        catch (Exception ex) when (
+            ex is IOException ||
+            ex is InvalidOperationException ||
+            ex is TimeoutException ||
+            ex is ObjectDisposedException ||
+            ex is System.Net.Sockets.SocketException)
+        {
+            // Avatar is optional: never block the profile dialog.
+            StatusText.Text = "Không tải được ảnh đại diện.";
+        }
+    }
+
+    private void ShowAvatar(byte[] content)
+    {
+        try
+        {
+            var image = new BitmapImage();
+
+            using var stream = new MemoryStream(content);
+            image.BeginInit();
+            image.CacheOption = BitmapCacheOption.OnLoad;
+            image.StreamSource = stream;
+            image.EndInit();
+            image.Freeze();
+
+            AvatarImage.Source = image;
+        }
+        catch (NotSupportedException)
+        {
+            // Corrupt/unsupported image: keep the placeholder.
+        }
+    }
+
+    private async void UploadAvatarButton_Click(
+        object sender, RoutedEventArgs e)
+    {
+        var dialog = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = "Chọn ảnh đại diện",
+            Filter = "Ảnh (JPEG, PNG, WebP)|*.jpg;*.jpeg;*.png;*.webp|Tất cả tệp|*.*"
+        };
+
+        if (dialog.ShowDialog(this) != true)
+            return;
+
+        byte[] content;
+
+        try
+        {
+            content = await File.ReadAllBytesAsync(dialog.FileName);
+        }
+        catch (IOException)
+        {
+            StatusText.Text = "Không đọc được tệp đã chọn.";
+            return;
+        }
+
+        // Client-side pre-checks (server re-validates everything).
+        if (content.Length == 0)
+        {
+            StatusText.Text = "Tệp trống.";
+            return;
+        }
+
+        if (content.LongLength > MaxAvatarBytes)
+        {
+            StatusText.Text = "Ảnh đại diện không được vượt quá 5 MB.";
+            return;
+        }
+
+        string? extension = Path.GetExtension(dialog.FileName)?.ToLowerInvariant();
+
+        if (extension is null || !AllowedExtensions.Contains(extension))
+        {
+            StatusText.Text = "Chỉ chấp nhận ảnh JPEG, PNG hoặc WebP.";
+            return;
+        }
+
+        UploadAvatarButton.IsEnabled = false;
+        RemoveAvatarButton.IsEnabled = false;
+        StatusText.Text = "";
+
+        try
+        {
+            var token = await _connection.RequestAvatarUploadTokenAsync();
+
+            if (!token.Success || token.TransferToken is null)
+            {
+                StatusText.Text = token.Message;
+                return;
+            }
+
+            bool stored = await _connection.UploadAvatarAsync(
+                token.TransferToken,
+                token.Host ?? "127.0.0.1",
+                token.Port ?? 5001,
+                content);
+
+            if (!stored)
+            {
+                StatusText.Text =
+                    "Server từ chối ảnh đại diện (định dạng hoặc kích thước không hợp lệ).";
+                return;
+            }
+
+            ShowAvatar(content);
+            StatusText.Foreground = System.Windows.Media.Brushes.SeaGreen;
+            StatusText.Text = "Đã cập nhật ảnh đại diện.";
+        }
+        catch (Exception ex) when (
+            ex is IOException ||
+            ex is InvalidOperationException ||
+            ex is TimeoutException ||
+            ex is ObjectDisposedException ||
+            ex is System.Net.Sockets.SocketException ||
+            ex is EndOfStreamException)
+        {
+            StatusText.Text = "Không tải lên được ảnh đại diện. Vui lòng thử lại.";
+        }
+        finally
+        {
+            bool connected = _connection.IsConnected;
+            UploadAvatarButton.IsEnabled = connected;
+            RemoveAvatarButton.IsEnabled = connected;
+        }
+    }
+
+    private async void RemoveAvatarButton_Click(
+        object sender, RoutedEventArgs e)
+    {
+        // P0 scope: avatar removal is not part of M3-T4 requirements;
+        // the button is hidden until an approved decision adds it.
+        StatusText.Text = "Chức năng xóa ảnh đại diện sẽ có ở giai đoạn sau.";
+        await Task.CompletedTask;
     }
 
     private async void SaveButton_Click(object sender, RoutedEventArgs e)
