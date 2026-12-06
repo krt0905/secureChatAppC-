@@ -85,6 +85,33 @@ public interface IChatTransport : IAsyncDisposable
         CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Sends friends.request and awaits the correlated
+    /// friends.result (15 s timeout). M4-T2. The caller is always the
+    /// sender; the server resolves the receiver from the username.
+    /// </summary>
+    Task<Contracts.FriendsResult> SendFriendRequestAsync(
+        string username,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Sends friends.list_incoming and awaits the correlated
+    /// friends.result (15 s timeout). M4-T2. Returns the caller's
+    /// pending incoming requests.
+    /// </summary>
+    Task<Contracts.FriendsResult> ListIncomingFriendRequestsAsync(
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Sends friends.respond (accept or reject) and awaits the
+    /// correlated friends.result (15 s timeout). M4-T2. Only the
+    /// receiver of the request may respond; the server enforces this.
+    /// </summary>
+    Task<Contracts.FriendsResult> RespondToFriendRequestAsync(
+        long requestId,
+        string action,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Requests a single-use avatar upload token on the main
     /// connection (users.avatar_upload_token →
     /// users.avatar_token_result, 15 s timeout). M3-T4. The actual
