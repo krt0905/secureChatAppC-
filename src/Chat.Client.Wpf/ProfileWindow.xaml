@@ -47,11 +47,14 @@
                 <Button x:Name="UploadAvatarButton"
                         Content="Tải ảnh đại diện..."
                         Padding="10,5"
-                        Margin="0,0,0,6"
                         Click="UploadAvatarButton_Click"/>
+                <!-- M3-T4 final verification: avatar removal is NOT part
+                     of P0; the button stays hidden until an approved
+                     decision adds the feature. -->
                 <Button x:Name="RemoveAvatarButton"
                         Content="Xóa ảnh đại diện"
                         Padding="10,5"
+                        Visibility="Collapsed"
                         Click="RemoveAvatarButton_Click"/>
             </StackPanel>
         </StackPanel>
