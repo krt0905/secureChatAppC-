@@ -181,6 +181,82 @@ public sealed class TlsChatConnection : IChatTransport
         return response.GetPayload<Contracts.UsersProfileResult>();
     }
 
+    /// <summary>
+    /// Requests a single-use avatar upload token (M3-T4). The token
+    /// response is correlated by RequestId like the profile flow.
+    /// </summary>
+    public Task<Contracts.UsersAvatarTokenResult>
+        RequestAvatarUploadTokenAsync(
+            CancellationToken cancellationToken = default)
+    {
+        return SendAvatarTokenRequestAsync(
+            MessageTypes.UsersAvatarUploadToken,
+            new Contracts.UsersAvatarUploadToken(),
+            cancellationToken);
+    }
+
+    /// <summary>
+    /// Requests a single-use avatar download token (M3-T4).
+    /// </summary>
+    public Task<Contracts.UsersAvatarTokenResult>
+        RequestAvatarDownloadTokenAsync(
+            string? username,
+            CancellationToken cancellationToken = default)
+    {
+        return SendAvatarTokenRequestAsync(
+            MessageTypes.UsersAvatarDownloadToken,
+            new Contracts.UsersAvatarDownloadToken(username),
+            cancellationToken);
+    }
+
+    private async Task<Contracts.UsersAvatarTokenResult>
+        SendAvatarTokenRequestAsync(
+            string type,
+            object payload,
+            CancellationToken cancellationToken)
+    {
+        ChatMessage response = await SendProfileRequestAsync(
+            type, payload, cancellationToken);
+
+        return response.GetPayload<Contracts.UsersAvatarTokenResult>();
+    }
+
+    /// <summary>
+    /// Uploads avatar bytes on a SEPARATE TLS connection (M3-T4).
+    /// Binary image data never travels through the JSON chat channel.
+    /// The transfer connection uses the same certificate pinning
+    /// policy as the main connection.
+    /// </summary>
+    public async Task<bool> UploadAvatarAsync(
+        string transferToken,
+        string host,
+        int port,
+        byte[] content,
+        CancellationToken cancellationToken = default)
+    {
+        await using var transfer = new FileTransferClient(_pinnedFingerprint);
+        await transfer.ConnectAsync(host, port, cancellationToken);
+        return await transfer.UploadAsync(
+            transferToken, content, cancellationToken);
+    }
+
+    /// <summary>
+    /// Downloads avatar bytes on a SEPARATE TLS connection (M3-T4).
+    /// Returns null when the server has no avatar for the user.
+    /// </summary>
+    public async Task<(byte[] Content, string ContentType)?>
+        DownloadAvatarAsync(
+            string transferToken,
+            string host,
+            int port,
+            CancellationToken cancellationToken = default)
+    {
+        await using var transfer = new FileTransferClient(_pinnedFingerprint);
+        await transfer.ConnectAsync(host, port, cancellationToken);
+        return await transfer.DownloadAsync(
+            transferToken, cancellationToken);
+    }
+
     private async Task<ChatMessage> SendProfileRequestAsync(
         string type,
         object payload,
