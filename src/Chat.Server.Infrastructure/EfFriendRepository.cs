@@ -457,6 +457,28 @@ public sealed class EfFriendRepository : IFriendRepository
             .ToList();
     }
 
+    public async Task<bool> IsBlockedAsync(
+        long blockerId,
+        long blockedId,
+        CancellationToken cancellationToken = default)
+    {
+        if (blockerId == blockedId)
+            return false;
+
+        await using var context =
+            await _contextFactory.CreateDbContextAsync(cancellationToken);
+
+        // Directional: only the exact (blocker → blocked) row matches.
+        // The reverse row (blocked → blocker) does NOT count, so a
+        // user who blocked nobody can still be blocked by the other
+        // party — and vice versa (M4-T5 private-send rule).
+        return await context.BlockedUsers
+            .AsNoTracking()
+            .AnyAsync(
+                b => b.BlockerId == blockerId && b.BlockedId == blockedId,
+                cancellationToken);
+    }
+
     private static async Task<bool> AreFriendsTrackedAsync(
         ChatDbContext context,
         long userId1,
