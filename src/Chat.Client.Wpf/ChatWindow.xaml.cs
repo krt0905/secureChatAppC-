@@ -19,6 +19,12 @@ public partial class ChatWindow : Window
 {
     private readonly IChatTransport _connection;
     private readonly string _username;
+
+    /// <summary>
+    /// M4-T5: the logged-in username, readable by child windows
+    /// (SearchWindow → PrivateChatWindow) for display purposes.
+    /// </summary>
+    internal string OwnedUsername => _username;
     private readonly ObservableCollection<ChatLine> _messages = new();
     private readonly ObservableCollection<string> _onlineUsers = new();
     private readonly HashSet<long> _knownMessageIds = new();
@@ -137,6 +143,26 @@ public partial class ChatWindow : Window
                             ReadString(message.Payload, "text") ?? "";
 
                         AddLiveMessage(null, $"[HỆ THỐNG] {text}");
+                        break;
+                    }
+
+                case "private.received":
+                    {
+                        // M4-T5: an incoming private message. The full
+                        // conversation view lives in PrivateChatWindow
+                        // (opened from search); here the global window
+                        // shows a notification line so the message is
+                        // never silently dropped.
+                        string sender =
+                            ReadString(message.Payload, "senderUsername") ?? "?";
+                        string text =
+                            ReadString(message.Payload, "text") ?? "";
+                        long? messageId =
+                            ReadLong(message.Payload, "messageId");
+
+                        AddLiveMessage(
+                            messageId,
+                            $"[RIÊNG] {sender}: {text}");
                         break;
                     }
 
