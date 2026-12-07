@@ -862,6 +862,251 @@ public sealed class GroupApprovalIntegrationTests : IAsyncLifetime
         _conversationIds.Add(c1.ConversationId);
     }
 
+    // ------------------------------------------------------------------
+    // M5-T3 final verification: cross-operation locking regressions.
+    // RespondToInvitationAsync now takes the conversations FOR UPDATE
+    // lock FIRST (same serialization point and lock order as
+    // ReviewInvitationAsync), so respond and review serialize on the
+    // group row instead of racing on the invitation row alone.
+    // ------------------------------------------------------------------
+
+    /// <summary>Invites targetId into groupId and returns the
+    /// invitation id while it is still INVITED (no accept).</summary>
+    private async Task<long> CreateInvitedAsync(
+        long inviterId, long targetId, long groupId)
+    {
+        Assert.Equal(GroupInviteStatus.Created,
+            await _groups!.InviteUserAsync(groupId, inviterId, targetId));
+
+        await using var context = await _factory!.CreateDbContextAsync();
+        var row = await context.GroupJoinRequests
+            .Where(g => g.ConversationId == groupId &&
+                        g.TargetUserId == targetId)
+            .OrderByDescending(g => g.Id)
+            .FirstAsync();
+        return row.Id;
+    }
+
+    [Fact]
+    public async Task Respond_AcceptVsApprove_Concurrent_ConsistentOutcome()
+    {
+        SkipIfNoDatabase();
+        long admin = await CreateAccountAsync("x");
+        long target = await CreateAccountAsync("x2");
+        long groupId = await CreateGroupAsync(admin, "g");
+        long invitationId = await CreateInvitedAsync(admin, target, groupId);
+
+        // The target accepts WHILE an admin approves the same
+        // invitation. Both operations now serialize on the
+        // conversations FOR UPDATE lock, so the outcomes are:
+        // - respond first: WAITING_APPROVAL committed, then approve
+        //   sees it → APPROVED + membership (legitimate two-phase);
+        // - approve first: INVITED still committed → approve returns
+        //   InvalidState (zero writes) and respond then succeeds →
+        //   WAITING_APPROVAL.
+        // Either way: membership exists IFF the invitation ends
+        // APPROVED, and reviewer metadata is set IFF a review won.
+        var respondTask = _groups!.RespondToInvitationAsync(
+            invitationId, target, accept: true);
+        var approveTask = _groups.ReviewInvitationAsync(
+            invitationId, admin, approve: true, shareAllHistory: false);
+        await Task.WhenAll(respondTask, approveTask);
+
+        await using var context = await _factory!.CreateDbContextAsync();
+        var row = await context.GroupJoinRequests
+            .SingleAsync(g => g.Id == invitationId);
+
+        // The invitation ends in a single consistent state.
+        Assert.True(row.Status is "WAITING_APPROVAL" or "APPROVED",
+            $"Unexpected final status {row.Status}");
+
+        bool membershipExists = await context.ConversationMembers
+            .AnyAsync(cm => cm.ConversationId == groupId &&
+                            cm.AccountId == target);
+
+        // Membership IFF APPROVED; reviewer metadata IFF a review
+        // transition won.
+        Assert.Equal(row.Status == "APPROVED", membershipExists);
+        Assert.Equal(row.Status == "APPROVED", row.ReviewedBy != null);
+        Assert.Equal(row.Status == "APPROVED", row.ReviewedAt != null);
+    }
+
+    [Fact]
+    public async Task Respond_AcceptVsReject_Concurrent_NeverAnyMembership()
+    {
+        SkipIfNoDatabase();
+        long admin = await CreateAccountAsync("y");
+        long target = await CreateAccountAsync("y2");
+        long groupId = await CreateGroupAsync(admin, "g");
+        long invitationId = await CreateInvitedAsync(admin, target, groupId);
+
+        // Accept vs reject concurrently: no interleaving may create a
+        // membership (reject never does; approve is not running; a
+        // reject that wins leaves the invitation terminal so the
+        // respond's INVITED guard fails).
+        var respondTask = _groups!.RespondToInvitationAsync(
+            invitationId, target, accept: true);
+        var rejectTask = _groups.ReviewInvitationAsync(
+            invitationId, admin, approve: false, shareAllHistory: true);
+        await Task.WhenAll(respondTask, rejectTask);
+
+        await using var context = await _factory!.CreateDbContextAsync();
+        var row = await context.GroupJoinRequests
+            .SingleAsync(g => g.Id == invitationId);
+
+        Assert.True(row.Status is "WAITING_APPROVAL" or "REJECTED",
+            $"Unexpected final status {row.Status}");
+        Assert.False(await context.ConversationMembers
+            .AnyAsync(cm => cm.ConversationId == groupId &&
+                            cm.AccountId == target));
+    }
+
+    [Fact]
+    public async Task Respond_VsInvite_Concurrent_AtMostOneActiveInvitation()
+    {
+        SkipIfNoDatabase();
+        long admin = await CreateAccountAsync("z");
+        long member = await CreateAccountAsync("z2");
+        long target = await CreateAccountAsync("z3");
+        long groupId = await CreateGroupAsync(admin, "g");
+        await AddMemberAsync(groupId, member, "MEMBER");
+        long invitationId = await CreateInvitedAsync(admin, target, groupId);
+
+        // The target accepts WHILE another member invites the same
+        // target into the same group. UX_group_join_requests_active
+        // (partial unique on active invitations) is the boundary: the
+        // invite either succeeds (the accept committed DECLINED —
+        // impossible here since we accept) or maps to
+        // DuplicateInvitation. Never two active rows, never a leaked
+        // 23505.
+        var respondTask = _groups!.RespondToInvitationAsync(
+            invitationId, target, accept: true);
+        var inviteTask = _groups.InviteUserAsync(groupId, member, target);
+        await Task.WhenAll(respondTask, inviteTask);
+
+        var respondStatus = respondTask.Result;
+        var inviteStatus = inviteTask.Result;
+
+        Assert.Equal(GroupInvitationRespondStatus.Success, respondStatus);
+        // WAITING_APPROVAL is still inside the unique predicate → the
+        // concurrent invite must be rejected as a duplicate.
+        Assert.Equal(GroupInviteStatus.DuplicateInvitation, inviteStatus);
+
+        await using var context = await _factory!.CreateDbContextAsync();
+        Assert.Equal(1, await context.GroupJoinRequests
+            .CountAsync(g => g.ConversationId == groupId &&
+                             g.TargetUserId == target &&
+                             (g.Status == "INVITED" ||
+                              g.Status == "WAITING_APPROVAL")));
+    }
+
+    [Fact]
+    public async Task Review_VsInvite_Concurrent_AtMostOneActiveInvitation()
+    {
+        SkipIfNoDatabase();
+        long admin = await CreateAccountAsync("za");
+        long member = await CreateAccountAsync("za2");
+        long target = await CreateAccountAsync("za3");
+        long groupId = await CreateGroupAsync(admin, "g");
+        await AddMemberAsync(groupId, member, "MEMBER");
+        long invitationId = await CreateWaitingApprovalAsync(admin, target, groupId);
+
+        // An admin approves WHILE another member invites the same
+        // target. The WAITING_APPROVAL row blocks the unique index
+        // until the approval commits; afterwards the target is an
+        // ACTIVE member so the invite fails on BR-07 (AlreadyMember)
+        // or on the unique index — never both a membership AND a
+        // second active invitation.
+        var approveTask = _groups!.ReviewInvitationAsync(
+            invitationId, admin, approve: true, shareAllHistory: false);
+        var inviteTask = _groups.InviteUserAsync(groupId, member, target);
+        await Task.WhenAll(approveTask, inviteTask);
+
+        Assert.Equal(GroupApprovalStatus.Success, approveTask.Result);
+        Assert.True(
+            inviteTask.Result is GroupInviteStatus.AlreadyMember
+                or GroupInviteStatus.DuplicateInvitation,
+            $"Unexpected invite status {inviteTask.Result}");
+
+        await using var context = await _factory!.CreateDbContextAsync();
+        Assert.Equal(1, await context.ConversationMembers
+            .CountAsync(cm => cm.ConversationId == groupId &&
+                             cm.AccountId == target));
+        // At most ONE active invitation: if the invite lost via the
+        // BR-07 AlreadyMember pre-check no second row exists and the
+        // original is APPROVED (0 active); if it lost via the unique
+        // index the original WAITING_APPROVAL row is the only one.
+        Assert.True(await context.GroupJoinRequests
+            .CountAsync(g => g.ConversationId == groupId &&
+                             g.TargetUserId == target &&
+                             (g.Status == "INVITED" ||
+                              g.Status == "WAITING_APPROVAL")) <= 1);
+    }
+
+    [Fact]
+    public async Task ThreeWay_RespondApproveReject_ExactlyOneTerminalOutcome()
+    {
+        SkipIfNoDatabase();
+        long admin = await CreateAccountAsync("zb");
+        long secondAdmin = await CreateAccountAsync("zb2");
+        long target = await CreateAccountAsync("zb3");
+        long groupId = await CreateGroupAsync(admin, "g");
+        await AddMemberAsync(groupId, secondAdmin, "ADMIN");
+        long invitationId = await CreateWaitingApprovalAsync(admin, target, groupId);
+
+        // Accept + approve + reject all in flight: the conversations
+        // FOR UPDATE lock serializes all three; exactly one terminal
+        // outcome survives and every invariant holds.
+        var respondTask = _groups!.RespondToInvitationAsync(
+            invitationId, target, accept: true);
+        var approveTask = _groups.ReviewInvitationAsync(
+            invitationId, secondAdmin, approve: true, shareAllHistory: false);
+        var rejectTask = _groups.ReviewInvitationAsync(
+            invitationId, admin, approve: false, shareAllHistory: true);
+        await Task.WhenAll(respondTask, approveTask, rejectTask);
+
+        await using var context = await _factory!.CreateDbContextAsync();
+        var row = await context.GroupJoinRequests
+            .SingleAsync(g => g.Id == invitationId);
+
+        // WAITING_APPROVAL only if the respond won and BOTH reviews
+        // lost; otherwise a single terminal review state.
+        Assert.True(row.Status is "WAITING_APPROVAL" or "APPROVED" or "REJECTED",
+            $"Unexpected final status {row.Status}");
+
+        bool membershipExists = await context.ConversationMembers
+            .AnyAsync(cm => cm.ConversationId == groupId &&
+                            cm.AccountId == target);
+
+        // Membership IFF APPROVED — never for REJECTED/WAITING.
+        Assert.Equal(row.Status == "APPROVED", membershipExists);
+        Assert.Equal(row.Status == "APPROVED", row.ReviewedBy != null);
+    }
+
+    [Fact]
+    public async Task Respond_SoftDeletedGroup_StillRejected_WithLock()
+    {
+        SkipIfNoDatabase();
+        long admin = await CreateAccountAsync("zc");
+        long target = await CreateAccountAsync("zc2");
+        long groupId = await CreateGroupAsync(admin, "g");
+        long invitationId = await CreateInvitedAsync(admin, target, groupId);
+        await SoftDeleteGroupAsync(groupId);
+
+        // The FOR UPDATE lock query verifies type/deleted_at, so the
+        // soft-deleted group case still maps to GroupNotFound and the
+        // invitation is untouched.
+        Assert.Equal(GroupInvitationRespondStatus.GroupNotFound,
+            await _groups!.RespondToInvitationAsync(
+                invitationId, target, accept: true));
+
+        await using var context = await _factory!.CreateDbContextAsync();
+        var row = await context.GroupJoinRequests
+            .SingleAsync(g => g.Id == invitationId);
+        Assert.Equal("INVITED", row.Status);
+        Assert.Null(row.RespondedAt);
+    }
+
     private sealed class GroupApprovalSkipException : Exception
     {
         public GroupApprovalSkipException(string reason) : base(reason) { }
