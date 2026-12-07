@@ -87,13 +87,16 @@ public sealed record GroupInvitationSummary(
 /// Terminal rows (DECLINED, APPROVED, REJECTED, CANCELLED) are
 /// preserved as history and can never transition again.
 ///
-/// Concurrency: at most one ACTIVE invitation per (conversation,
-/// target) is enforced by the partial unique index
+/// Concurrency (M5-T2.1): at most one ACTIVE invitation per
+/// (conversation, target) is enforced by the partial unique index
 /// UX_group_join_requests_active — the database is the final
 /// consistency boundary; the unique-violation race maps to
-/// DuplicateInvitation. Responses use a conditional UPDATE guarded
-/// on status = 'INVITED' with an affected-rows check, so two
-/// contradictory responses (accept vs decline) can never both win.
+/// DuplicateInvitation. Responses validate the invitation, the
+/// caller and the group state, then apply a conditional UPDATE
+/// guarded on status = 'INVITED' — all inside ONE explicit database
+/// transaction, so a failed response never leaves partially updated
+/// state (no best-effort compensation after a commit). Exactly one
+/// of two contradictory responses can win the row-level UPDATE race.
 /// </summary>
 public interface IGroupInvitationRepository
 {
@@ -130,8 +133,10 @@ public interface IGroupInvitationRepository
     /// reviewed_by/reviewed_at stay NULL (admin review is M5-T3);
     /// NO membership row is created. Only the invitation addressed
     /// to <paramref name="targetId"/> may be responded to, and only
-    /// while its status is INVITED (conditional UPDATE — see the
-    /// interface summary for the concurrency strategy).
+    /// while its status is INVITED. The validation (invitation,
+    /// caller, live GROUP) and the conditional UPDATE run inside one
+    /// explicit transaction: on any failure nothing is written and
+    /// the invitation keeps its previous state (M5-T2.1).
     /// </summary>
     Task<GroupInvitationRespondStatus> RespondToInvitationAsync(
         long invitationId,
