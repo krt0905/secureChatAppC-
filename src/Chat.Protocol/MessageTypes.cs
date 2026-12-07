@@ -112,6 +112,16 @@ public static class MessageTypes
     public const string ConversationsList = "conversations.list";
     public const string ConversationsListResult = "conversations.list_result";
 
+    // Group creation (M5-T1, P0 GROUP-01).
+    // groups.create        — create a new GROUP conversation. The
+    //                        creator resolves from the authenticated
+    //                        identity; only the creator is added (as
+    //                        ADMIN). No other members are added.
+    // groups.create_result — response: the new conversation id and
+    //                        group name, or an error code.
+    public const string GroupsCreate = "groups.create";
+    public const string GroupsCreateResult = "groups.create_result";
+
     // Errors
     public const string Error = "error";
 }
