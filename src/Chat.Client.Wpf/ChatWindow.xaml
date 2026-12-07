@@ -149,6 +149,15 @@
                         AutomationProperties.AutomationId="GroupInvitationsButton"
                         Click="GroupInvitationsButton_Click"/>
 
+                <Button x:Name="GroupApprovalsButton"
+                        DockPanel.Dock="Bottom"
+                        Content="Phê duyệt thành viên"
+                        Margin="0,12,0,0"
+                        Padding="12,7"
+                        Style="{StaticResource OnPanelButtonStyle}"
+                        AutomationProperties.AutomationId="GroupApprovalsButton"
+                        Click="GroupApprovalsButton_Click"/>
+
                 <Button x:Name="FriendListButton"
                         DockPanel.Dock="Bottom"
                         Content="Danh sách bạn bè"
