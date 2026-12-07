@@ -322,6 +322,18 @@ public class PrivateMessageHandler : MessageHandlerBase
             return;
         }
 
+        // M4-T5.1: an operationId identifies exactly one logical
+        // operation. A retry that reused it for a DIFFERENT message
+        // (different text or conversation) is rejected — never ACKed
+        // with the original row's success.
+        if (saved.IsConflict)
+        {
+            SendResult(context, message.RequestId,
+                false, Contracts.PrivateStatus.OperationConflict,
+                "This operationId was already used for a different message.");
+            return;
+        }
+
         // ACK the sender with the persisted ids.
         SendResult(context, message.RequestId,
             true, Contracts.PrivateStatus.Ok,
@@ -333,7 +345,10 @@ public class PrivateMessageHandler : MessageHandlerBase
 
         // Forward to the ONLINE recipient only (single active session
         // per account). Offline recipients recover via history.
-        if (!string.IsNullOrWhiteSpace(recipientUsername))
+        // M4-T5.1: an idempotent retry (WasDuplicate) must NOT push a
+        // second "private.received" event — the recipient already got
+        // the original forward.
+        if (!saved.WasDuplicate && !string.IsNullOrWhiteSpace(recipientUsername))
         {
             var recipientSession = _sessions.Get(recipientUsername);
 
