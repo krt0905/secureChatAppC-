@@ -13,7 +13,22 @@ public interface IMessageRepository
         string text,
         CancellationToken cancellationToken = default);
 
-    Task<List<SavedMessage>> GetHistoryAsync(
+    /// <summary>
+    /// Returns one page of GLOBAL chat history (conversation_id IS NULL)
+    /// using keyset pagination (id &lt; <paramref name="beforeId"/>, newest
+    /// first, limit clamped to 1..50), ordered oldest → newest within
+    /// the page. Private (conversation-scoped) rows are NEVER returned
+    /// by this method.
+    /// </summary>
+    /// <remarks>
+    /// <see cref="GlobalHistoryPage.HasMore"/> is computed with the
+    /// limit+1 probe (M4-T5.2): the repository fetches limit+1 rows and
+    /// reports HasMore=true only when an extra row exists, so an
+    /// exactly-full final page is NOT misreported as having more
+    /// history — the same convention as
+    /// <see cref="GetPrivateHistoryAsync"/>.
+    /// </remarks>
+    Task<GlobalHistoryPage> GetHistoryAsync(
         long? beforeId,
         int limit,
         CancellationToken cancellationToken = default);
@@ -59,6 +74,14 @@ public interface IMessageRepository
         int limit,
         CancellationToken cancellationToken = default);
 }
+
+/// <summary>
+/// One page of GLOBAL chat history plus an accurate has-more
+/// indicator (limit+1 probe, M4-T5.2).
+/// </summary>
+public sealed record GlobalHistoryPage(
+    List<SavedMessage> Page,
+    bool HasMore);
 
 /// <summary>
 /// One page of conversation-scoped history plus an accurate
