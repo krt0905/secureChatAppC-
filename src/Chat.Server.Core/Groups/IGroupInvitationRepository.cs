@@ -74,6 +74,57 @@ public sealed record GroupInvitationSummary(
     DateTimeOffset CreatedAtUtc,
     string Status);
 
+/// <summary>One pending admin approval (M5-T3). Public data
+/// only — group name, invited username, inviter username and
+/// creation time; never reviewer metadata or other groups'
+/// queues.</summary>
+public sealed record GroupApprovalSummary(
+    long InvitationId,
+    long ConversationId,
+    string GroupName,
+    string InvitedUsername,
+    string InviterUsername,
+    DateTimeOffset CreatedAtUtc);
+
+/// <summary>Outcome of an admin approve/reject attempt
+/// (M5-T3). Only an ACTIVE ADMIN of the invitation's group may
+/// review; only WAITING_APPROVAL → APPROVED (with atomic
+/// membership creation) and WAITING_APPROVAL → REJECTED (no
+/// membership) transitions exist.</summary>
+public enum GroupApprovalStatus
+{
+    /// <summary>The review was applied. On approval the target's
+    /// MEMBER membership was created in the same transaction.</summary>
+    Success,
+
+    /// <summary>The invitation id does not exist (no enumeration
+    /// of other groups' queues).</summary>
+    NotFound,
+
+    /// <summary>The caller is not an ACTIVE ADMIN of the
+    /// invitation's group (MEMBER, former member, or admin of a
+    /// different group — one generic outcome).</summary>
+    NotAdmin,
+
+    /// <summary>The invitation is no longer WAITING_APPROVAL
+    /// (invalid state transition).</summary>
+    InvalidState,
+
+    /// <summary>The group is no longer an active GROUP
+    /// conversation (soft-deleted or retyped).</summary>
+    GroupNotFound,
+
+    /// <summary>The target is already an ACTIVE member.</summary>
+    AlreadyMember,
+
+    /// <summary>The group already has the maximum number of
+    /// ACTIVE members (GroupRules.MaxMembers).</summary>
+    GroupFull,
+
+    /// <summary>Unexpected storage failure (rolled back).</summary>
+    Failed
+}
+
 /// <summary>
 /// Group-invitation persistence contract (M5-T2, P0 GROUP-01
 /// workflow). Implemented by <c>EfGroupRepository</c>
@@ -142,5 +193,40 @@ public interface IGroupInvitationRepository
         long invitationId,
         long targetId,
         bool accept,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Returns the WAITING_APPROVAL invitations of all groups where
+    /// <paramref name="adminId"/> is an ACTIVE ADMIN (M5-T3, decision
+    /// M5-T3-D01: an invitation remains valid even if its original
+    /// inviter has left). Oldest first, public data only. Queues of
+    /// groups the caller does not actively administer are never
+    /// returned.
+    /// </summary>
+    Task<IReadOnlyList<GroupApprovalSummary>> ListPendingApprovalsAsync(
+        long adminId,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Applies an ACTIVE ADMIN's review to a WAITING_APPROVAL
+    /// invitation (M5-T3): <paramref name="approve"/> moves it to
+    /// APPROVED and creates the target's MEMBER membership in the
+    /// SAME transaction (max <see cref="GroupRules.MaxMembers"/>
+    /// active members enforced via a FOR UPDATE lock on the group
+    /// row — the serialization point for all membership-mutating
+    /// operations); otherwise to REJECTED with NO membership and
+    /// share_all_history forced false. reviewed_by/reviewed_at are
+    /// set from the admin id and server time. history_access_from
+    /// on the new membership = group created_at when
+    /// <paramref name="shareAllHistory"/> is true (decision
+    /// M5-T3-D02), else the membership's joined_at. Rejoining users
+    /// always get a NEW membership interval — old rows are never
+    /// reactivated and grant no history rights.
+    /// </summary>
+    Task<GroupApprovalStatus> ReviewInvitationAsync(
+        long invitationId,
+        long adminId,
+        bool approve,
+        bool shareAllHistory,
         CancellationToken cancellationToken = default);
 }
