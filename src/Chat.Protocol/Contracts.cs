@@ -412,6 +412,12 @@ public static class Contracts
         /// recipientUsername was supplied, or operationId is empty.</summary>
         public const string InvalidRequest = "invalid_request";
 
+        /// <summary>The operationId was already used for a DIFFERENT
+        /// message (different text or different conversation). An
+        /// operationId identifies exactly one logical operation; the
+        /// retry is rejected instead of ACKed with the original row.</summary>
+        public const string OperationConflict = "operation_conflict";
+
         /// <summary>Transient storage failure.</summary>
         public const string Unavailable = "unavailable";
     }
