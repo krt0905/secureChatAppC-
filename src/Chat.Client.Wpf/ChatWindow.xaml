@@ -113,6 +113,15 @@
                         AutomationProperties.AutomationId="ConversationsButton"
                         Click="ConversationsButton_Click"/>
 
+                <Button x:Name="CreateGroupButton"
+                        DockPanel.Dock="Bottom"
+                        Content="Tạo nhóm"
+                        Margin="0,12,0,0"
+                        Padding="12,7"
+                        Style="{StaticResource OnPanelButtonStyle}"
+                        AutomationProperties.AutomationId="CreateGroupSidebarButton"
+                        Click="CreateGroupButton_Click"/>
+
                 <Button x:Name="SearchUsersButton"
                         DockPanel.Dock="Bottom"
                         Content="Tìm người dùng"
