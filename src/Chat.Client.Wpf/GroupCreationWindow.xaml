@@ -106,6 +106,15 @@
                     Padding="14,6"
                     Click="CreateGroupButton_Click"
                     AutomationProperties.AutomationId="CreateGroupButton"/>
+            <Button x:Name="InviteButton"
+                    Content="Mời vào nhóm"
+                    Margin="8,0,0,0"
+                    Padding="14,6"
+                    Style="{StaticResource SecondaryButtonStyle}"
+                    IsEnabled="False"
+                    Click="InviteButton_Click"
+                    ToolTip="Mời người dùng vào nhóm vừa tạo"
+                    AutomationProperties.AutomationId="InviteToGroupButton"/>
             <Button Content="Đóng"
                     Margin="8,0,0,0"
                     Padding="14,6"
@@ -113,6 +122,21 @@
                     IsCancel="True"
                     Click="CloseButton_Click"
                     AutomationProperties.AutomationId="CloseGroupCreationButton"/>
+        </StackPanel>
+
+        <StackPanel Grid.Row="4"
+                    Orientation="Horizontal"
+                    Margin="0,12,0,0"
+                    x:Name="InvitePanel"
+                    Visibility="Collapsed">
+            <TextBlock Text="Mời người dùng:"
+                       VerticalAlignment="Center"
+                       Foreground="{DynamicResource SecondaryTextBrush}"/>
+            <TextBox x:Name="InviteUsernameBox"
+                     Width="200"
+                     Margin="8,0,0,0"
+                     MaxLength="32"
+                     AutomationProperties.AutomationId="InviteUsernameBox"/>
         </StackPanel>
 
         <TextBlock Grid.Row="5"
