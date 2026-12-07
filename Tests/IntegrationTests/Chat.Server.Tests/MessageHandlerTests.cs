@@ -414,12 +414,15 @@ public class MessageHandlerTests : IDisposable
     {
         var handler = _provider.GetRequiredService<HistoryMessageHandler>();
 
-        // Simulate repository returning limit+1 rows (fetch-one-extra contract).
-        var rows = Enumerable.Range(1, 51)
+        // M4-T5.2: the repository owns the limit+1 probe and drops the
+        // extra row itself; the fake simulates that contract by
+        // returning exactly one page plus HasMore=true.
+        var rows = Enumerable.Range(2, 50)
             .Select(i => new SavedMessage(i, 1, "alice", $"msg-{i}",
                 DateTimeOffset.UtcNow))
             .ToList();
         _fakeMessages.HistoryResult = rows;
+        _fakeMessages.HistoryHasMore = true;
 
         var context = new FakeMessageContext();
         context.TrySetAuthenticated("alice");
@@ -435,9 +438,37 @@ public class MessageHandlerTests : IDisposable
         var messages = response.Payload.GetProperty("messages");
         Assert.Equal(50, messages.GetArrayLength());
 
-        // Oldest (id 1) dropped; newest (id 51) present.
+        // Page passed through unchanged: oldest (id 2) first, newest (id 51) last.
         Assert.Equal(2, messages[0].GetProperty("messageId").GetInt64());
         Assert.Equal(51, messages[49].GetProperty("messageId").GetInt64());
+    }
+
+    [Fact]
+    public async Task HistoryHandler_ExactlyFullFinalPage_HasMoreFromRepository()
+    {
+        // M4-T5.2 regression: hasMore is the repository's limit+1 probe
+        // result, NOT page fullness — an exactly-full final page must
+        // report hasMore=false.
+        var handler = _provider.GetRequiredService<HistoryMessageHandler>();
+
+        var rows = Enumerable.Range(1, 4)
+            .Select(i => new SavedMessage(i, 1, "alice", $"msg-{i}",
+                DateTimeOffset.UtcNow))
+            .ToList();
+        _fakeMessages.HistoryResult = rows;
+        _fakeMessages.HistoryHasMore = false; // repository probe found no extra row
+
+        var context = new FakeMessageContext();
+        context.TrySetAuthenticated("alice");
+
+        var envelope = CreateEnvelope(
+            MessageTypes.HistoryGet, new { limit = 4 });
+
+        await handler.HandleAsync(context, envelope);
+
+        ChatMessage response = Assert.Single(context.Sent);
+        Assert.False(response.Payload.GetProperty("hasMore").GetBoolean());
+        Assert.Equal(4, response.Payload.GetProperty("messages").GetArrayLength());
     }
 
     [Fact]
