@@ -175,10 +175,24 @@ Results (final run, after all fixes):
 | Build | 0 errors (pre-existing warnings only) |
 | Chat.Protocol.Tests | **49 / 49 passed** |
 | Chat.Client.Tests | **63 / 63 passed** |
-| Chat.Server.Tests (incl. PostgreSQL integration) | **467 / 467 passed** |
-| **Total** | **579 passed, 0 failed, 0 skipped** |
+| Chat.Server.Tests (incl. PostgreSQL integration) | **475 / 475 passed** |
+| **Total** | **587 passed, 0 failed, 0 skipped** |
 
 `securechat_dev` was NOT modified by tests. (Note: during E2E setup the empty `securechat_dev` schema was created via `dotnet ef database update` before it was discovered the E2E accounts live in `securechat_test`; no data in `securechat_dev` was altered — it had 0 rows before and after. All E2E and test traffic ran against `securechat_test`.)
+
+### Final verification re-run (2026-12-07, after all follow-up commits through `5106ff7`)
+
+The full build and all three suites were re-run after the global-history follow-up fixes to confirm the final state:
+
+| Suite | Command | Result |
+|-------|---------|--------|
+| Build | `dotnet build ChatApp.sln -p:EnableWindowsTargeting=true --nologo -v q` | **0 errors**, 70 warnings (all pre-existing: NU1900 offline NuGet, CS8602, xUnit1031, EF1002) |
+| Chat.Protocol.Tests | `dotnet test Tests/UnitTests/Chat.Protocol.Tests/Chat.Protocol.Test.csproj --no-build --nologo` | **49 / 49 passed** |
+| Chat.Client.Tests | `dotnet test Tests/UnitTests/Chat.Client.Tests/Chat.Client.Tests.csproj --no-build --nologo` | **63 / 63 passed** |
+| Chat.Server.Tests | `$env:CHATAPP_TEST_DB='…securechat_test…'; dotnet test Tests/IntegrationTests/Chat.Server.Tests/Chat.Server.Tests.csproj --no-build --nologo` | **475 / 475 passed** |
+| **Total** | | **587 / 587 passed** |
+
+Note: one build attempt initially reported MSB3026 file-lock warnings because the E2E server process was still running and holding `Chat.Server.Core.dll`; after stopping the server the rebuild completed with 0 errors. Environment artifact, not a code issue.
 
 ## 8. Remaining risks
 
@@ -187,3 +201,29 @@ Results (final run, after all fixes):
 3. **Conflict detection compares text + conversation only**: a retry with the same text but a different recipient that resolves to the SAME conversation is treated as the same logical operation (idempotent success). This matches the "one conversation per pair" model; flagged for reviewer awareness.
 4. **E2E was manual (UIA-scripted), not automated**: the 18 E2E checks are documented here but not repeatable in CI. The server-side behaviors they exercise are covered by the automated unit/integration suites.
 5. **Pre-existing warning debt** (~80 build warnings, e.g. CS8602 in test files) was not addressed — out of scope for this task.
+6. **UI-level pagination with >50 messages was not exercised in the WPF E2E** (the test conversation had <50 messages, so the "load more" path stayed disabled in the UI). The limit+1 probe and multi-page walking are fully covered by integration tests (`GetPrivateHistory_MultiplePages_NoMissingOrDuplicate`, `GetPrivateHistory_KeysetPagination_WalksPages`); a UI test with 51+ messages would duplicate that coverage.
+7. **True transport-level idempotent retry (same operationId resent over the wire) was not driven through the WPF UI** — the client generates a fresh operationId per send, so the UI cannot naturally produce a duplicate. This path is covered by handler tests (`Send_DuplicateOperationId_AcksWithOriginalMessage`, `Send_DuplicateOperationId_DoesNotForwardToRecipient`) and integration tests (`SavePrivate_IdenticalRetry_ReturnsOriginalRow_NoDuplicate`, `SavePrivate_ConcurrentIdenticalRetries_PersistOneMessage`). The E2E did confirm the adjacent behavior: two separate sends of identical text produce two distinct operation_ids and two distinct messages (rows 6864/6865), delivered exactly twice with no phantom duplicates.
+
+---
+
+## 9. Final verification addendum — second two-client E2E (2026-12-07)
+
+A fresh two-client E2E was executed after all follow-up commits (HEAD `5106ff7`) to close the remaining verification items, using new accounts `m4t51a` / `m4t51b` against `securechat_test`, server on ports 5000/5001 (TLS), clients launched with `CHATAPP_TLS_PIN_SHA256` set to the actual SHA-256 fingerprint of `certs\server.pfx` (`BF7F848B…D80E8`, CN=localhost).
+
+| # | Check | Result |
+|---|-------|--------|
+| 1 | Registration password policy (12–128 chars) enforced via UI | PASS — short password rejected by server: "Password must contain 12-128 characters." |
+| 2 | TLS pinning fail-closed re-confirmed with a stale fingerprint | PASS — "Không xác thực được chứng chỉ TLS của server"; correct pin allowed login |
+| 3 | Friend request A→B, accepted by B | PASS — "Đã gửi lời mời kết bạn đến m4t51b." → "Bạn có 1 người bạn." |
+| 4 | A→B private message persisted + delivered | PASS — UI line `Id=6860`; DB row 6860 with operation_id GUID |
+| 5 | B→A reply delivered live to A (PrivateReceived push, no refresh) | PASS — rows 6863/6866/6868 all appeared live on the receiving client |
+| 6 | Two separate sends of identical text → two distinct messages (fresh operation_id per send) | PASS — rows 6864/6865 with distinct operation_ids; recipient received exactly two, no phantom duplicates |
+| 7 | History pagination state in UI | PASS — `PrivateHistoryButton` disabled with "Đã tải hết lịch sử" on both clients (repository hasMore=false propagated) |
+| 8 | Block via confirm dialog → blocked send rejected, NOT persisted, NOT forwarded | PASS — "Không thể gửi tin nhắn đến người dùng này."; SQL confirmed 0 rows for `e2e-blocked-attempt-1` |
+| 9 | Unblock restores messaging | PASS — next message (row 6866) delivered live to the former blocker's peer |
+| 10 | Over-limit text (4001 chars) rejected server-side | PASS — "Tin nhắn tối đa 4000 ký tự."; SQL confirmed 0 rows |
+| 11 | Empty send guarded | PASS — no message created, no error surfaced |
+
+All previously reported defects (D1–D4) remained fixed throughout this run; no regressions and no new defects were found. No code changes were made in this final verification pass — it was verification-only.
+
+**Status: M4-T5.1 verification COMPLETE.** Not proceeding to M4-T6, not freezing M4. Awaiting review.
