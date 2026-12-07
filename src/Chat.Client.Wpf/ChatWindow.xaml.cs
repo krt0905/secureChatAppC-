@@ -329,6 +329,21 @@ public partial class ChatWindow : Window
     }
 
     // ------------------------------------------------------------------
+    // M5-T2: incoming group invitations (P0 GROUP-01 workflow)
+    // ------------------------------------------------------------------
+
+    private void GroupInvitationsButton_Click(
+        object sender, RoutedEventArgs e)
+    {
+        var window = new GroupInvitationsWindow(_connection)
+        {
+            Owner = this
+        };
+
+        window.ShowDialog();
+    }
+
+    // ------------------------------------------------------------------
     // M4-T3: friend list & remove friend (P0 FRIEND-01/05)
     // ------------------------------------------------------------------
 
