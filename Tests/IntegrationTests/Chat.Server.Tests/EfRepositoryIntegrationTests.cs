@@ -215,15 +215,34 @@ public sealed class EfRepositoryIntegrationTests : IAsyncLifetime
     // M4-T5.2: global history pagination correctness (limit+1 probe)
     // ------------------------------------------------------------------
 
-    [Fact]
-    public async Task GetGlobalHistory_Empty_HasMoreFalse()
+    /// <summary>
+    /// The shared test database contains global rows from earlier runs,
+    /// so the pagination tests are written baseline-relative: they read
+    /// the ordered list of global ids and exercise exact keyset windows
+    /// (oldest rows for final-page assertions, newest rows for
+    /// hasMore=true assertions) instead of assuming an empty table.
+    /// </summary>
+    private async Task<List<long>> GetGlobalIdsAsync()
     {
-        // GH-T01: empty global history → 0 rows, hasMore=false.
+        await using var context = await _factory!.CreateDbContextAsync();
+        return await context.Messages
+            .Where(m => m.ConversationId == null)
+            .OrderBy(m => m.Id)
+            .Select(m => m.Id)
+            .ToListAsync();
+    }
+
+    [Fact]
+    public async Task GetGlobalHistory_EmptyWindow_HasMoreFalse()
+    {
+        // GH-T01: an empty page (keyset boundary below the oldest row)
+        // must report 0 rows and hasMore=false.
         SkipIfNoDatabase();
 
-        Assert.True(await _accounts!.RegisterAsync(_username, _password, _hasher!));
+        List<long> ids = await GetGlobalIdsAsync();
+        long? beforeId = ids.Count > 0 ? ids[0] : null;
 
-        var page = await _messages!.GetHistoryAsync(null, 10);
+        var page = await _messages!.GetHistoryAsync(beforeId, 10);
 
         Assert.Empty(page.Page);
         Assert.False(page.HasMore);
@@ -232,40 +251,45 @@ public sealed class EfRepositoryIntegrationTests : IAsyncLifetime
     [Fact]
     public async Task GetGlobalHistory_PartialFinalPage_HasMoreFalse()
     {
-        // GH-T02: 3 messages, limit 5 → 3 rows, hasMore=false.
+        // GH-T02: a final page holding fewer rows than the limit
+        // (3 oldest rows, limit 5) reports hasMore=false.
         SkipIfNoDatabase();
 
-        Assert.True(await _accounts!.RegisterAsync(_username, _password, _hasher!));
-        for (int i = 1; i <= 3; i++)
-            await _messages!.SaveAsync(_username, $"partial-{i}");
+        List<long> ids = await GetGlobalIdsAsync();
+        Assert.True(ids.Count >= 4, "Test requires at least 4 global rows.");
 
-        var page = await _messages!.GetHistoryAsync(null, 5);
+        // Keyset window: rows with Id < ids[3] → exactly the 3 oldest.
+        var page = await _messages!.GetHistoryAsync(ids[3], 5);
 
         Assert.Equal(3, page.Page.Count);
         Assert.False(page.HasMore);
+        Assert.Equal(ids.Take(3), page.Page.Select(m => m.Id));
     }
 
     [Fact]
     public async Task GetGlobalHistory_ExactlyFullFinalPage_HasMoreFalse()
     {
-        // GH-T03: 4 messages, limit 4 → 4 rows, hasMore=false.
-        // This is the exact defect scenario fixed by the limit+1 probe.
+        // GH-T03: an exactly-full final page (4 oldest rows, limit 4)
+        // reports hasMore=false — the limit+1 probe finds no extra row.
         SkipIfNoDatabase();
 
-        Assert.True(await _accounts!.RegisterAsync(_username, _password, _hasher!));
-        for (int i = 1; i <= 4; i++)
-            await _messages!.SaveAsync(_username, $"full-{i}");
+        List<long> ids = await GetGlobalIdsAsync();
+        Assert.True(ids.Count >= 5, "Test requires at least 5 global rows.");
 
-        var page = await _messages!.GetHistoryAsync(null, 4);
+        // Keyset window: rows with Id < ids[4] → exactly the 4 oldest.
+        var page = await _messages!.GetHistoryAsync(ids[4], 4);
 
         Assert.Equal(4, page.Page.Count);
         Assert.False(page.HasMore);
+        Assert.Equal(ids.Take(4), page.Page.Select(m => m.Id));
     }
 
     [Fact]
     public async Task GetGlobalHistory_NonFinalPage_HasMoreTrue()
     {
-        // GH-T04: 7 messages, limit 3 → 3 rows, hasMore=true.
+        // GH-T04: 7 new messages, limit 3 → the first page holds the 3
+        // newest rows (exactly full) and hasMore=true because older
+        // rows exist below.
         SkipIfNoDatabase();
 
         Assert.True(await _accounts!.RegisterAsync(_username, _password, _hasher!));
@@ -276,13 +300,18 @@ public sealed class EfRepositoryIntegrationTests : IAsyncLifetime
 
         Assert.Equal(3, page.Page.Count);
         Assert.True(page.HasMore);
+        Assert.Equal(
+            new[] { "page-5", "page-6", "page-7" },
+            page.Page.Select(m => m.Text));
     }
 
     [Fact]
     public async Task GetGlobalHistory_MultiplePages_NoMissingOrDuplicate()
     {
-        // GH-T05: 7 messages, limit 3 → walking pages yields all 7
-        // messages exactly once, in ascending id order.
+        // GH-T05: 7 new messages, limit 3 → walking pages from the
+        // newest row to the end of the table yields each of the 7 new
+        // messages exactly once, in ascending id order, and the walk
+        // terminates with hasMore=false.
         SkipIfNoDatabase();
 
         Assert.True(await _accounts!.RegisterAsync(_username, _password, _hasher!));
@@ -305,11 +334,15 @@ public sealed class EfRepositoryIntegrationTests : IAsyncLifetime
             beforeId = page.Page[0].Id;
         }
 
-        Assert.Equal(7, all.Count);
-        Assert.Equal(7, all.Select(m => m.Id).Distinct().Count());
+        // No duplicates anywhere in the walk.
+        Assert.Equal(all.Count, all.Select(m => m.Id).Distinct().Count());
+
+        // All 7 new messages collected exactly once, in order.
+        var mine = all.Where(m => m.Text.StartsWith("walk-")).ToList();
+        Assert.Equal(7, mine.Count);
         Assert.Equal(
             Enumerable.Range(1, 7).Select(i => $"walk-{i}"),
-            all.OrderBy(m => m.Id).Select(m => m.Text));
+            mine.OrderBy(m => m.Id).Select(m => m.Text));
     }
 
     [Fact]
@@ -327,33 +360,59 @@ public sealed class EfRepositoryIntegrationTests : IAsyncLifetime
 
         var page = await _messages!.GetHistoryAsync(boundary, 50);
 
-        Assert.Equal(3, page.Page.Count);
+        // Only the 3 messages saved BEFORE the boundary by this test
+        // (older pre-existing rows may also match Id < boundary, so
+        // assert the invariant rather than an exact count).
         Assert.All(page.Page, m => Assert.True(m.Id < boundary));
-        Assert.False(page.HasMore);
+        Assert.Contains(page.Page, m => m.Text == "boundary-1");
+        Assert.Contains(page.Page, m => m.Text == "boundary-2");
+        Assert.Contains(page.Page, m => m.Text == "boundary-3");
+        Assert.DoesNotContain(page.Page, m => m.Text == "boundary-4");
+        Assert.DoesNotContain(page.Page, m => m.Text == "boundary-5");
     }
 
     [Fact]
     public async Task GetGlobalHistory_ExcludesPrivateMessages_WithPagination()
     {
         // GH-T07: global/private isolation must hold through the
-        // pagination path — private rows never appear, and they do not
-        // disturb the hasMore probe or page contents.
+        // pagination path. The private row is created LAST (highest id
+        // of all), so if the ConversationId == null filter were broken
+        // it would appear in the newest-4 page.
         SkipIfNoDatabase();
 
         Assert.True(await _accounts!.RegisterAsync(_username, _password, _hasher!));
         for (int i = 1; i <= 4; i++)
             await _messages!.SaveAsync(_username, $"global-only-{i}");
 
-        // Private rows interleaved by id between the global ones.
         await using var context = await _factory!.CreateDbContextAsync();
         var account = await context.Accounts.SingleAsync(
             a => a.NormalizedUsername == _username.ToUpperInvariant());
+
+        // PRIVATE conversations require a canonical (low, high) member
+        // pair (CK_conversations_canonical_pair); a second account
+        // provides the "high" side of the pair.
+        var other = new AccountEntity
+        {
+            Username = $"{_username}_o",
+            NormalizedUsername = $"{_username}_o".ToUpperInvariant(),
+            PasswordHash = [1, 2, 3],
+            PasswordSalt = [4, 5, 6],
+            PasswordIterations = 600_000,
+            CreatedAt = DateTimeOffset.UtcNow
+        };
+        context.Accounts.Add(other);
+        await context.SaveChangesAsync();
+
         var conversation = new ConversationEntity
         {
             Type = "PRIVATE",
             CreatedAt = DateTimeOffset.UtcNow
         };
         context.Conversations.Add(conversation);
+        context.Entry(conversation).Property("UserLowId").CurrentValue =
+            Math.Min(account.Id, other.Id);
+        context.Entry(conversation).Property("UserHighId").CurrentValue =
+            Math.Max(account.Id, other.Id);
         await context.SaveChangesAsync();
 
         context.Messages.Add(new MessageEntity
@@ -367,10 +426,14 @@ public sealed class EfRepositoryIntegrationTests : IAsyncLifetime
 
         var page = await _messages!.GetHistoryAsync(null, 4);
 
+        // The newest 4 GLOBAL rows are exactly this test's rows; the
+        // private row (newest of all) must be invisible.
         Assert.Equal(4, page.Page.Count);
-        Assert.False(page.HasMore);
+        Assert.True(page.HasMore); // older global rows exist below
         Assert.DoesNotContain(page.Page, m => m.Text == "secret-private");
-        Assert.All(page.Page, m => Assert.StartsWith("global-only-", m.Text));
+        Assert.Equal(
+            new[] { "global-only-1", "global-only-2", "global-only-3", "global-only-4" },
+            page.Page.Select(m => m.Text));
     }
 
     [Fact]
