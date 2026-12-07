@@ -284,6 +284,21 @@ public partial class ChatWindow : Window
     }
 
     // ------------------------------------------------------------------
+    // M4-T6: conversation list (P0 MSG-03)
+    // ------------------------------------------------------------------
+
+    private void ConversationsButton_Click(
+        object sender, RoutedEventArgs e)
+    {
+        var window = new ConversationListWindow(_connection, _username)
+        {
+            Owner = this
+        };
+
+        window.ShowDialog();
+    }
+
+    // ------------------------------------------------------------------
     // M4-T2: incoming friend requests (P0 FRIEND-03/04)
     // ------------------------------------------------------------------
 
