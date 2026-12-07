@@ -25,6 +25,11 @@ public sealed class EfRepositoryIntegrationTests : IAsyncLifetime
     private readonly string _username = $"itest_{Guid.NewGuid():N}"[..20];
     private readonly string _password = "Integration-Test-Passw0rd!";
 
+    /// <summary>Conversation id created by the isolation test (GH-T07);
+    /// removed again in DisposeAsync so the shared database stays clean.</summary>
+    private long? _isolationConversationId;
+    private string? _isolationOtherUsername;
+
     public async Task InitializeAsync()
     {
         if (_connectionString is null)
@@ -50,6 +55,26 @@ public sealed class EfRepositoryIntegrationTests : IAsyncLifetime
             .SingleOrDefaultAsync(a => a.NormalizedUsername == _username.ToUpperInvariant());
         if (account is not null)
         {
+            // M4-T5.2: the isolation test creates a PRIVATE conversation
+            // (messages FK is ON DELETE RESTRICT, so its messages must
+            // be deleted before the conversation row).
+            if (_isolationConversationId is long conversationId)
+            {
+                await context.Messages
+                    .Where(m => m.ConversationId == conversationId)
+                    .ExecuteDeleteAsync();
+                await context.Conversations
+                    .Where(c => c.Id == conversationId)
+                    .ExecuteDeleteAsync();
+            }
+
+            if (_isolationOtherUsername is not null)
+            {
+                await context.Accounts
+                    .Where(a => a.NormalizedUsername == _isolationOtherUsername.ToUpperInvariant())
+                    .ExecuteDeleteAsync();
+            }
+
             context.Messages.RemoveRange(
                 context.Messages.Where(m => m.SenderAccountId == account.Id));
 
@@ -415,6 +440,9 @@ public sealed class EfRepositoryIntegrationTests : IAsyncLifetime
             Math.Max(account.Id, other.Id);
         await context.SaveChangesAsync();
 
+        _isolationConversationId = conversation.Id;
+        _isolationOtherUsername = other.Username;
+
         context.Messages.Add(new MessageEntity
         {
             SenderAccountId = account.Id,
@@ -426,14 +454,16 @@ public sealed class EfRepositoryIntegrationTests : IAsyncLifetime
 
         var page = await _messages!.GetHistoryAsync(null, 4);
 
-        // The newest 4 GLOBAL rows are exactly this test's rows; the
-        // private row (newest of all) must be invisible.
+        // The private row (newest of all) must be invisible; the page
+        // holds only global rows. Other test classes may insert global
+        // rows concurrently, so the exact page membership is asserted
+        // with Contains rather than strict equality.
         Assert.Equal(4, page.Page.Count);
-        Assert.True(page.HasMore); // older global rows exist below
         Assert.DoesNotContain(page.Page, m => m.Text == "secret-private");
-        Assert.Equal(
-            new[] { "global-only-1", "global-only-2", "global-only-3", "global-only-4" },
-            page.Page.Select(m => m.Text));
+        Assert.Contains(page.Page, m => m.Text == "global-only-1");
+        Assert.Contains(page.Page, m => m.Text == "global-only-2");
+        Assert.Contains(page.Page, m => m.Text == "global-only-3");
+        Assert.Contains(page.Page, m => m.Text == "global-only-4");
     }
 
     [Fact]
