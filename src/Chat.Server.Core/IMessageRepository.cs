@@ -73,6 +73,32 @@ public interface IMessageRepository
         long? beforeId,
         int limit,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Returns one page of a GROUP conversation's message history
+    /// (M5-T5) using keyset pagination (id &lt; <paramref name="beforeId"/>,
+    /// newest first, limit clamped to 1..50), ordered oldest → newest
+    /// within the page. Only messages with created_at &gt;=
+    /// <paramref name="historyAccessFrom"/> are returned (the
+    /// authorized boundary — enforced IN the database query, never by
+    /// client-side filtering); null grants full history. Soft-deleted
+    /// rows are excluded. Authorization (active membership) is the
+    /// handler's responsibility.
+    /// </summary>
+    /// <remarks>
+    /// <see cref="GroupHistoryPage.HasMore"/> is computed with the
+    /// limit+1 probe (same convention as
+    /// <see cref="GetPrivateHistoryAsync"/>): the repository fetches
+    /// limit+1 rows and reports HasMore=true only when an extra row
+    /// exists, so an exactly-full final page is NOT misreported as
+    /// having more history.
+    /// </remarks>
+    Task<GroupHistoryPage> GetGroupHistoryAsync(
+        long conversationId,
+        long? beforeId,
+        int limit,
+        DateTimeOffset? historyAccessFrom,
+        CancellationToken cancellationToken = default);
 }
 
 /// <summary>
@@ -118,3 +144,11 @@ public sealed record PrivateMessageRow(
     string SenderUsername,
     string Text,
     DateTimeOffset CreatedAt);
+
+/// <summary>
+/// One page of GROUP history plus an accurate has-more indicator
+/// (limit+1 probe, M5-T5). Same row shape as private history.
+/// </summary>
+public sealed record GroupHistoryPage(
+    List<PrivateMessageRow> Page,
+    bool HasMore);
