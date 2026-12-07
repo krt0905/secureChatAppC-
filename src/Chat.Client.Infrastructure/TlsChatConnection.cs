@@ -484,6 +484,44 @@ public sealed class TlsChatConnection : IChatTransport
     }
 
     /// <summary>
+    /// Sends groups.list_approvals and awaits the correlated
+    /// groups.approval_result (15 s timeout). M5-T3.
+    /// </summary>
+    public async Task<Contracts.GroupsApprovalResult> ListGroupApprovalsAsync(
+        CancellationToken cancellationToken = default)
+    {
+        ChatMessage response = await SendProfileRequestAsync(
+            MessageTypes.GroupsListApprovals,
+            new Contracts.GroupListApprovalsRequest(),
+            cancellationToken);
+
+        return response.GetPayload<Contracts.GroupsApprovalResult>()
+            ?? new Contracts.GroupsApprovalResult(
+                false, "unavailable", "Empty response from server.", []);
+    }
+
+    /// <summary>
+    /// Sends groups.review_invitation and awaits the correlated
+    /// groups.approval_result (15 s timeout). M5-T3.
+    /// </summary>
+    public async Task<Contracts.GroupsApprovalResult> ReviewGroupInvitationAsync(
+        long invitationId,
+        bool approve,
+        bool shareAllHistory,
+        CancellationToken cancellationToken = default)
+    {
+        ChatMessage response = await SendProfileRequestAsync(
+            MessageTypes.GroupsReviewInvitation,
+            new Contracts.GroupReviewInvitationRequest(
+                invitationId, approve, shareAllHistory),
+            cancellationToken);
+
+        return response.GetPayload<Contracts.GroupsApprovalResult>()
+            ?? new Contracts.GroupsApprovalResult(
+                false, "unavailable", "Empty response from server.", []);
+    }
+
+    /// <summary>
     /// Requests a single-use avatar upload token (M3-T4). The token
     /// response is correlated by RequestId like the profile flow.
     /// </summary>
@@ -740,7 +778,9 @@ public sealed class TlsChatConnection : IChatTransport
                     message.Type == MessageTypes.PrivateHistoryResult ||
                     message.Type == MessageTypes.ConversationsListResult ||
                     message.Type == MessageTypes.GroupsCreateResult ||
-                    message.Type == MessageTypes.GroupsInvitationResult)
+                    message.Type == MessageTypes.GroupsInvitationResult ||
+                    // M5-T3: groups.approval_result joins the same map.
+                    message.Type == MessageTypes.GroupsApprovalResult)
                 {
                     if (_pendingProfile.TryGetValue(
                             message.RequestId, out var profileWaiter))
