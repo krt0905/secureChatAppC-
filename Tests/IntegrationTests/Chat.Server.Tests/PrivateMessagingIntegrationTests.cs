@@ -582,7 +582,7 @@ public sealed class PrivateMessagingIntegrationTests : IAsyncLifetime
         string aliceUsername = $"{_tag}_gl";
         await _messages.SaveAsync(aliceUsername, "public-global");
 
-        var globalPage = await _messages.GetHistoryAsync(null, 50);
+        var globalPage = (await _messages!.GetHistoryAsync(null, 50)).Page;
 
         Assert.Contains(globalPage, m => m.Text == "public-global");
         Assert.DoesNotContain(globalPage, m => m.Text == "secret-private");
