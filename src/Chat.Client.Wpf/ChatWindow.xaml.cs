@@ -299,6 +299,21 @@ public partial class ChatWindow : Window
     }
 
     // ------------------------------------------------------------------
+    // M5-T1: group creation (P0 GROUP-01)
+    // ------------------------------------------------------------------
+
+    private void CreateGroupButton_Click(
+        object sender, RoutedEventArgs e)
+    {
+        var window = new GroupCreationWindow(_connection, _username)
+        {
+            Owner = this
+        };
+
+        window.ShowDialog();
+    }
+
+    // ------------------------------------------------------------------
     // M4-T2: incoming friend requests (P0 FRIEND-03/04)
     // ------------------------------------------------------------------
 
