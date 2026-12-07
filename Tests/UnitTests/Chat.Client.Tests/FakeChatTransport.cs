@@ -679,6 +679,31 @@ internal sealed class FakeChatTransport : IChatTransport
             true, "ok", "History loaded.", page, hasMore));
     }
 
+    // M4-T6: conversation list fake. Returns the configured rows (or
+    // an unauthorized failure when FailPrivateRequests is set) and
+    // records the outgoing frame in Sent like the other methods.
+    public List<Contracts.ConversationListItem> ConversationListResult { get; } = new();
+
+    public bool FailConversationsList { get; set; }
+
+    public Task<Contracts.ConversationsListResult> ListConversationsAsync(
+        CancellationToken cancellationToken = default)
+    {
+        ChatMessage request = ChatPayload.Create(
+            MessageTypes.ConversationsList, new Contracts.ConversationsListRequest());
+
+        Sent.Add(request);
+
+        if (FailPrivateRequests || FailConversationsList)
+        {
+            return Task.FromResult(new Contracts.ConversationsListResult(
+                false, "unauthorized", "Authentication required.", []));
+        }
+
+        return Task.FromResult(new Contracts.ConversationsListResult(
+            true, "ok", "Conversations loaded.", ConversationListResult));
+    }
+
     /// <summary>Simulates a connection drop.</summary>
     public void SimulateDisconnect()
     {
