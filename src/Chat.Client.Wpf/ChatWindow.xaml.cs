@@ -166,6 +166,28 @@ public partial class ChatWindow : Window
                         break;
                     }
 
+                case "groups.received":
+                    {
+                        // M5-T4: an incoming group message. The full
+                        // conversation view lives in GroupChatWindow
+                        // (opened from the sidebar); here the global
+                        // window shows a notification line so the
+                        // message is never silently dropped.
+                        string sender =
+                            ReadString(message.Payload, "senderUsername") ?? "?";
+                        string groupName =
+                            ReadString(message.Payload, "groupName") ?? "?";
+                        string text =
+                            ReadString(message.Payload, "text") ?? "";
+                        long? messageId =
+                            ReadLong(message.Payload, "messageId");
+
+                        AddLiveMessage(
+                            messageId,
+                            $"[NHÓM {groupName}] {sender}: {text}");
+                        break;
+                    }
+
                 case "error":
                     {
                         string text =
@@ -351,6 +373,21 @@ public partial class ChatWindow : Window
         object sender, RoutedEventArgs e)
     {
         var window = new GroupApprovalsWindow(_connection)
+        {
+            Owner = this
+        };
+
+        window.ShowDialog();
+    }
+
+    // ------------------------------------------------------------------
+    // M5-T4: group messaging (P0 GROUP-02)
+    // ------------------------------------------------------------------
+
+    private void GroupChatButton_Click(
+        object sender, RoutedEventArgs e)
+    {
+        var window = new GroupChatEntryWindow(_connection, _username)
         {
             Owner = this
         };
