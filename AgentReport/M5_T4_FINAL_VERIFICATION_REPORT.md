@@ -122,9 +122,7 @@ Final state in `securechat_test` (checked via psql):
 
 | Commit | File |
 |---|---|
-| *(this commit)* | `AgentReport/M5_T4_FINAL_VERIFICATION_REPORT.md` |
-
-(To be filled with the actual hash after committing the report; one file per commit per AGENTS.md.)
+| `660f3f4` | `AgentReport/M5_T4_FINAL_VERIFICATION_REPORT.md` |
 
 ## 10. Remaining Risks
 
