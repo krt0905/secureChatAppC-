@@ -185,6 +185,17 @@ public interface IChatTransport : IAsyncDisposable
         CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Sends conversations.list and awaits the correlated
+    /// conversations.list_result (15 s timeout). M4-T6. Returns the
+    /// caller's own PRIVATE conversations (active participant only,
+    /// resolved server-side from the authenticated identity) with the
+    /// other participant's public data, last message preview and last
+    /// activity timestamp, ordered by most recent activity.
+    /// </summary>
+    Task<Contracts.ConversationsListResult> ListConversationsAsync(
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Requests a single-use avatar upload token on the main
     /// connection (users.avatar_upload_token →
     /// users.avatar_token_result, 15 s timeout). M3-T4. The actual
