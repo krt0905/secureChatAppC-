@@ -131,4 +131,21 @@ public interface IGroupRepository
     Task<IReadOnlyList<string>> GetActiveMemberUsernamesAsync(
         long conversationId,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Returns the ACTIVE membership's history boundary for
+    /// <paramref name="accountId"/> in the given conversation (M5-T5).
+    /// Null means the caller has NO active membership (non-member or
+    /// former member — the handler must reject). A non-null
+    /// DateTimeOffset is the inclusive lower bound for readable
+    /// messages: null (creator membership) grants full history;
+    /// otherwise only messages with created_at &gt;= the boundary are
+    /// authorized (decision M5-T3-D02: share_all_history=true →
+    /// group.created_at; false → the latest interval's joined_at;
+    /// previous intervals never combine).
+    /// </summary>
+    Task<DateTimeOffset?> GetActiveMemberHistoryAccessFromAsync(
+        long conversationId,
+        long accountId,
+        CancellationToken cancellationToken = default);
 }
