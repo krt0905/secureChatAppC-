@@ -229,24 +229,6 @@ public sealed class EfGroupRepository : IGroupRepository, IGroupInvitationReposi
     // Group invitations (M5-T2, P0 GROUP-01 workflow)
     // ------------------------------------------------------------------
 
-    /// <summary>
-    /// True when the conversation is a live (not soft-deleted) GROUP.
-    /// Used by both the invite and respond flows (BR-04).
-    /// </summary>
-    private async Task<bool> IsActiveGroupAsync(
-        ChatDbContext context,
-        long conversationId,
-        CancellationToken cancellationToken)
-    {
-        return await context.Conversations
-            .AsNoTracking()
-            .AnyAsync(
-                c => c.Id == conversationId &&
-                     c.Type == TypeGroup &&
-                     c.DeletedAt == null,
-                cancellationToken);
-    }
-
     public async Task<GroupInviteStatus> InviteUserAsync(
         long conversationId,
         long inviterId,
@@ -259,81 +241,155 @@ public sealed class EfGroupRepository : IGroupRepository, IGroupInvitationReposi
         await using var context =
             await _contextFactory.CreateDbContextAsync(cancellationToken);
 
-        // BR-04: only live GROUP conversations accept invitations.
-        if (!await IsActiveGroupAsync(context, conversationId, cancellationToken))
-            return GroupInviteStatus.GroupNotFound;
-
-        // BR-02/BR-03: the inviter must be an ACTIVE member (either
-        // role may invite). A former member (left_at != NULL) fails
-        // this check.
-        bool inviterIsActive = await context.ConversationMembers
-            .AsNoTracking()
-            .AnyAsync(
-                cm => cm.ConversationId == conversationId &&
-                      cm.AccountId == inviterId &&
-                      cm.LeftAt == null,
-                cancellationToken);
-
-        if (!inviterIsActive)
-            return GroupInviteStatus.NotMember;
-
-        // BR-07: the target must not already be an ACTIVE member.
-        // A past membership (left_at != NULL) does not block.
-        bool targetIsActive = await context.ConversationMembers
-            .AsNoTracking()
-            .AnyAsync(
-                cm => cm.ConversationId == conversationId &&
-                      cm.AccountId == targetId &&
-                      cm.LeftAt == null,
-                cancellationToken);
-
-        if (targetIsActive)
-            return GroupInviteStatus.AlreadyMember;
-
-        // BR-06: the target account must exist (FK would also catch
-        // this, but the explicit check maps to a clean status).
-        bool targetExists = await context.Accounts
-            .AsNoTracking()
-            .AnyAsync(a => a.Id == targetId, cancellationToken);
-
-        if (!targetExists)
-            return GroupInviteStatus.TargetNotFound;
-
-        var request = new GroupJoinRequestEntity
-        {
-            ConversationId = conversationId,
-            TargetUserId = targetId,
-            RequestedBy = inviterId,
-            Status = StatusInvited,
-            RespondedAt = null,
-            ReviewedBy = null,
-            ReviewedAt = null,
-            ShareAllHistory = false,
-            CreatedAt = DateTimeOffset.UtcNow
-        };
-
-        context.GroupJoinRequests.Add(request);
+        // Concurrency strategy (M5-T5.1): the GROUP conversation row
+        // is locked FOR UPDATE FIRST — the same serialization point
+        // and lock order as RespondToInvitationAsync and
+        // ReviewInvitationAsync (conversations row → group_join_requests
+        // → conversation_members). Before this fix the BR-07
+        // target-active pre-check ran unlocked and could race a
+        // concurrent approval: the approval committed (target became
+        // an ACTIVE member, original invitation became terminal
+        // APPROVED) between the check and the INSERT, so the new
+        // INVITED row landed outside the partial unique index
+        // UX_group_join_requests_active (which only covers ACTIVE
+        // statuses) and the invite wrongly returned Created for a
+        // user who was now an active member. Under the conversation
+        // row lock every validation below re-runs AFTER any
+        // concurrent approval has committed, so an invitation can
+        // never be created for an active member.
+        //
+        // The transaction is validate-then-write-then-commit: any
+        // failure or early return before COMMIT rolls back — nothing
+        // was ever written, no post-commit compensation exists.
+        await using IDbContextTransaction transaction =
+            await context.Database.BeginTransactionAsync(cancellationToken);
 
         try
         {
-            await context.SaveChangesAsync(cancellationToken);
+            // Step 1: lock the GROUP conversation row FOR UPDATE (the
+            // serialization point). The raw query verifies the
+            // conversation is a live GROUP (type = 'GROUP',
+            // deleted_at IS NULL) and locks the row until COMMIT.
+            // No row → missing, PRIVATE or soft-deleted →
+            // GroupNotFound (no enumeration). Subsumes the previous
+            // unlocked IsActiveGroupAsync check (BR-04).
+            var lockedIds = await context.Database
+                .SqlQuery<long>($@"
+                    SELECT ""Id"" AS ""Value""
+                    FROM conversations
+                    WHERE ""Id"" = {conversationId}
+                      AND ""type"" = {TypeGroup}
+                      AND ""deleted_at"" IS NULL
+                    FOR UPDATE")
+                .ToListAsync(cancellationToken);
+
+            if (lockedIds.Count == 0)
+                return GroupInviteStatus.GroupNotFound;
+
+            // Step 2a: BR-02/BR-03 — the inviter must be an ACTIVE
+            // member (either role may invite). A former member
+            // (left_at != NULL) fails this check.
+            bool inviterIsActive = await context.ConversationMembers
+                .AsNoTracking()
+                .AnyAsync(
+                    cm => cm.ConversationId == conversationId &&
+                          cm.AccountId == inviterId &&
+                          cm.LeftAt == null,
+                    cancellationToken);
+
+            if (!inviterIsActive)
+                return GroupInviteStatus.NotMember;
+
+            // Step 2b: BR-07 — the target must not already be an
+            // ACTIVE member. A past membership (left_at != NULL) does
+            // not block. Under the conversation row lock this check
+            // can no longer race an approval (M5-T5.1).
+            bool targetIsActive = await context.ConversationMembers
+                .AsNoTracking()
+                .AnyAsync(
+                    cm => cm.ConversationId == conversationId &&
+                          cm.AccountId == targetId &&
+                          cm.LeftAt == null,
+                    cancellationToken);
+
+            if (targetIsActive)
+                return GroupInviteStatus.AlreadyMember;
+
+            // Step 2c: BR-06 — the target account must exist (FK
+            // would also catch this, but the explicit check maps to a
+            // clean status).
+            bool targetExists = await context.Accounts
+                .AsNoTracking()
+                .AnyAsync(a => a.Id == targetId, cancellationToken);
+
+            if (!targetExists)
+                return GroupInviteStatus.TargetNotFound;
+
+            // Step 2d: BR-08 — at most one ACTIVE invitation per
+            // target. Under the conversation row lock this pre-check
+            // is race-free (invite-vs-invite serializes); the partial
+            // unique index UX_group_join_requests_active remains the
+            // database-level backstop.
+            bool activeInvitationExists = await context.GroupJoinRequests
+                .AsNoTracking()
+                .AnyAsync(
+                    g => g.ConversationId == conversationId &&
+                         g.TargetUserId == targetId &&
+                         (g.Status == StatusInvited ||
+                          g.Status == StatusWaitingApproval),
+                    cancellationToken);
+
+            if (activeInvitationExists)
+                return GroupInviteStatus.DuplicateInvitation;
+
+            // Step 3: insert the INVITED row (requested_by = inviter,
+            // target_user_id = target — direction preserved).
+            var request = new GroupJoinRequestEntity
+            {
+                ConversationId = conversationId,
+                TargetUserId = targetId,
+                RequestedBy = inviterId,
+                Status = StatusInvited,
+                RespondedAt = null,
+                ReviewedBy = null,
+                ReviewedAt = null,
+                ShareAllHistory = false,
+                CreatedAt = DateTimeOffset.UtcNow
+            };
+
+            context.GroupJoinRequests.Add(request);
+
+            try
+            {
+                await context.SaveChangesAsync(cancellationToken);
+            }
+            catch (DbUpdateException ex) when (IsUniqueViolation(ex))
+            {
+                // BR-08 backstop: the unique index rejected a second
+                // ACTIVE invitation. Rolled back by the outer catch —
+                // mapped to DuplicateInvitation (never silent data
+                // loss, never a leaked SQL error).
+                return GroupInviteStatus.DuplicateInvitation;
+            }
+
+            // Step 4: COMMIT — the invitation becomes visible
+            // together with the released conversation row lock.
+            await transaction.CommitAsync(cancellationToken);
             return GroupInviteStatus.Created;
-        }
-        catch (DbUpdateException ex) when (IsUniqueViolation(ex))
-        {
-            // BR-08: two members invited the same target
-            // concurrently — UX_group_join_requests_active lets at
-            // most one ACTIVE row exist. The database is the final
-            // consistency boundary; the loser maps to
-            // DuplicateInvitation (never silent data loss, never a
-            // leaked SQL error).
-            return GroupInviteStatus.DuplicateInvitation;
         }
         catch (DbUpdateException)
         {
             // Any other constraint failure (e.g. FK) — rolled back
-            // by disposal; mapped to a generic failure.
+            // below; mapped to a generic failure.
+            await transaction.RollbackAsync(CancellationToken.None);
             return GroupInviteStatus.Failed;
+        }
+        catch
+        {
+            // Any storage failure before COMMIT leaves the invitation
+            // table exactly as it was.
+            await transaction.RollbackAsync(CancellationToken.None);
+            throw;
         }
     }
 
