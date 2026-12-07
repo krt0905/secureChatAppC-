@@ -281,8 +281,8 @@ public sealed class PrivateMessagingIntegrationTests : IAsyncLifetime
         await _messages!.SavePrivateAsync(conversation!.ConversationId, alice, Guid.NewGuid(), "one");
         await _messages.SavePrivateAsync(conversation.ConversationId, bob, Guid.NewGuid(), "two");
 
-        var page = await _messages.GetPrivateHistoryAsync(
-            conversation.ConversationId, null, 50);
+        var page = (await _messages.GetPrivateHistoryAsync(
+            conversation.ConversationId, null, 50)).Page;
 
         Assert.Equal(2, page.Count);
         Assert.Equal("one", page[0].Text);
@@ -305,25 +305,29 @@ public sealed class PrivateMessagingIntegrationTests : IAsyncLifetime
                 conversation!.ConversationId, alice, Guid.NewGuid(), $"msg-{i}");
         }
 
-        // Newest page first (2 items).
+        // Newest page first (2 items); hasMore=true (msg-1..3 remain).
         var newest = await _messages.GetPrivateHistoryAsync(
             conversation.ConversationId, null, 2);
-        Assert.Equal(2, newest.Count);
-        Assert.Equal("msg-4", newest[0].Text);
-        Assert.Equal("msg-5", newest[1].Text);
+        Assert.Equal(2, newest.Page.Count);
+        Assert.True(newest.HasMore);
+        Assert.Equal("msg-4", newest.Page[0].Text);
+        Assert.Equal("msg-5", newest.Page[1].Text);
 
-        // Older page: id < newest page's oldest id.
+        // Older page: id < newest page's oldest id; hasMore=true.
         var older = await _messages.GetPrivateHistoryAsync(
-            conversation.ConversationId, newest[0].Id, 2);
-        Assert.Equal(2, older.Count);
-        Assert.Equal("msg-2", older[0].Text);
-        Assert.Equal("msg-3", older[1].Text);
+            conversation.ConversationId, newest.Page[0].Id, 2);
+        Assert.Equal(2, older.Page.Count);
+        Assert.True(older.HasMore);
+        Assert.Equal("msg-2", older.Page[0].Text);
+        Assert.Equal("msg-3", older.Page[1].Text);
 
-        // Remaining page.
+        // Remaining page: exactly-full final page → hasMore=false
+        // (the limit+1 probe, M4-T5.1).
         var oldest = await _messages.GetPrivateHistoryAsync(
-            conversation.ConversationId, older[0].Id, 2);
-        Assert.Single(oldest);
-        Assert.Equal("msg-1", oldest[0].Text);
+            conversation.ConversationId, older.Page[0].Id, 2);
+        Assert.Single(oldest.Page);
+        Assert.False(oldest.HasMore);
+        Assert.Equal("msg-1", oldest.Page[0].Text);
     }
 
     [Fact]
@@ -339,11 +343,249 @@ public sealed class PrivateMessagingIntegrationTests : IAsyncLifetime
         // A limit above 50 is clamped; a limit below 1 is clamped to 1.
         var page = await _messages.GetPrivateHistoryAsync(
             conversation.ConversationId, null, 500);
-        Assert.Single(page);
+        Assert.Single(page.Page);
+        Assert.False(page.HasMore);
 
         var tiny = await _messages.GetPrivateHistoryAsync(
             conversation.ConversationId, null, 0);
-        Assert.Single(tiny);
+        Assert.Single(tiny.Page);
+        Assert.False(tiny.HasMore);
+    }
+
+    // ------------------------------------------------------------------
+    // M4-T5.1: idempotency (operationId) + accurate hasMore
+    // ------------------------------------------------------------------
+
+    [Fact]
+    public async Task SavePrivate_IdenticalRetry_ReturnsOriginalRow_NoDuplicate()
+    {
+        SkipIfNoDatabase();
+        long alice = await CreateAccountAsync("ia");
+        long bob = await CreateAccountAsync("ib");
+        var (_, conversation) = await _conversations!.FindOrCreatePrivateAsync(alice, bob);
+
+        var operationId = Guid.NewGuid();
+
+        var first = await _messages!.SavePrivateAsync(
+            conversation!.ConversationId, alice, operationId, "same text");
+        var retry = await _messages.SavePrivateAsync(
+            conversation.ConversationId, alice, operationId, "same text");
+
+        Assert.NotNull(first);
+        Assert.NotNull(retry);
+        Assert.Equal(first!.Id, retry!.Id);
+        Assert.False(first.WasDuplicate);
+        Assert.True(retry.WasDuplicate);
+        Assert.False(retry.IsConflict);
+        Assert.Equal("same text", retry.Text);
+
+        // Exactly one row was persisted.
+        var page = await _messages.GetPrivateHistoryAsync(
+            conversation.ConversationId, null, 50);
+        Assert.Single(page.Page);
+    }
+
+    [Fact]
+    public async Task SavePrivate_OperationIdReuse_DifferentText_IsConflict()
+    {
+        SkipIfNoDatabase();
+        long alice = await CreateAccountAsync("ic");
+        long bob = await CreateAccountAsync("id");
+        var (_, conversation) = await _conversations!.FindOrCreatePrivateAsync(alice, bob);
+
+        var operationId = Guid.NewGuid();
+
+        await _messages!.SavePrivateAsync(
+            conversation!.ConversationId, alice, operationId, "original");
+
+        var reused = await _messages.SavePrivateAsync(
+            conversation.ConversationId, alice, operationId, "different text");
+
+        Assert.NotNull(reused);
+        Assert.True(reused!.IsConflict);
+    }
+
+    [Fact]
+    public async Task SavePrivate_OperationIdReuse_DifferentConversation_IsConflict()
+    {
+        SkipIfNoDatabase();
+        long alice = await CreateAccountAsync("ie");
+        long bob = await CreateAccountAsync("if");
+        long carol = await CreateAccountAsync("ig");
+        var (_, withBob) = await _conversations!.FindOrCreatePrivateAsync(alice, bob);
+        var (_, withCarol) = await _conversations.FindOrCreatePrivateAsync(alice, carol);
+
+        var operationId = Guid.NewGuid();
+
+        await _messages!.SavePrivateAsync(
+            withBob!.ConversationId, alice, operationId, "hello");
+
+        // Same operationId, same text, but a DIFFERENT conversation.
+        var reused = await _messages.SavePrivateAsync(
+            withCarol!.ConversationId, alice, operationId, "hello");
+
+        Assert.NotNull(reused);
+        Assert.True(reused!.IsConflict);
+    }
+
+    [Fact]
+    public async Task SavePrivate_ConcurrentIdenticalRetries_PersistOneMessage()
+    {
+        SkipIfNoDatabase();
+        long alice = await CreateAccountAsync("ih");
+        long bob = await CreateAccountAsync("ii");
+        var (_, conversation) = await _conversations!.FindOrCreatePrivateAsync(alice, bob);
+
+        var operationId = Guid.NewGuid();
+
+        // Two concurrent saves with the same (sender, operationId):
+        // the unique index UX_messages_sender_operation lets exactly
+        // one insert win; both callers observe the SAME row.
+        var results = await Task.WhenAll(
+            _messages!.SavePrivateAsync(
+                conversation!.ConversationId, alice, operationId, "raced"),
+            _messages.SavePrivateAsync(
+                conversation.ConversationId, alice, operationId, "raced"));
+
+        Assert.NotNull(results[0]);
+        Assert.NotNull(results[1]);
+        Assert.Equal(results[0]!.Id, results[1]!.Id);
+        Assert.False(results[0]!.IsConflict);
+        Assert.False(results[1]!.IsConflict);
+        Assert.Contains(results, r => r!.WasDuplicate);
+
+        // Exactly one row was persisted.
+        var page = await _messages.GetPrivateHistoryAsync(
+            conversation.ConversationId, null, 50);
+        Assert.Single(page.Page);
+        Assert.Equal("raced", page.Page[0].Text);
+    }
+
+    [Fact]
+    public async Task GetPrivateHistory_EmptyConversation_HasMoreFalse()
+    {
+        SkipIfNoDatabase();
+        long alice = await CreateAccountAsync("ij");
+        long bob = await CreateAccountAsync("ik");
+        var (_, conversation) = await _conversations!.FindOrCreatePrivateAsync(alice, bob);
+
+        var page = await _messages!.GetPrivateHistoryAsync(
+            conversation!.ConversationId, null, 50);
+
+        Assert.Empty(page.Page);
+        Assert.False(page.HasMore);
+    }
+
+    [Fact]
+    public async Task GetPrivateHistory_PartialPage_HasMoreFalse()
+    {
+        SkipIfNoDatabase();
+        long alice = await CreateAccountAsync("il");
+        long bob = await CreateAccountAsync("im");
+        var (_, conversation) = await _conversations!.FindOrCreatePrivateAsync(alice, bob);
+
+        for (int i = 1; i <= 3; i++)
+        {
+            await _messages!.SavePrivateAsync(
+                conversation!.ConversationId, alice, Guid.NewGuid(), $"m{i}");
+        }
+
+        // Limit 5 with only 3 rows: a partial page → hasMore=false.
+        var page = await _messages.GetPrivateHistoryAsync(
+            conversation.ConversationId, null, 5);
+
+        Assert.Equal(3, page.Page.Count);
+        Assert.False(page.HasMore);
+    }
+
+    [Fact]
+    public async Task GetPrivateHistory_ExactlyFullFinalPage_HasMoreFalse()
+    {
+        SkipIfNoDatabase();
+        long alice = await CreateAccountAsync("in");
+        long bob = await CreateAccountAsync("io");
+        var (_, conversation) = await _conversations!.FindOrCreatePrivateAsync(alice, bob);
+
+        for (int i = 1; i <= 4; i++)
+        {
+            await _messages!.SavePrivateAsync(
+                conversation!.ConversationId, alice, Guid.NewGuid(), $"m{i}");
+        }
+
+        // Exactly 4 rows with limit 4: the old heuristic reported
+        // hasMore=true; the limit+1 probe must report false.
+        var page = await _messages.GetPrivateHistoryAsync(
+            conversation.ConversationId, null, 4);
+
+        Assert.Equal(4, page.Page.Count);
+        Assert.False(page.HasMore);
+    }
+
+    [Fact]
+    public async Task GetPrivateHistory_MultiplePages_NoMissingOrDuplicate()
+    {
+        SkipIfNoDatabase();
+        long alice = await CreateAccountAsync("ip");
+        long bob = await CreateAccountAsync("iq");
+        var (_, conversation) = await _conversations!.FindOrCreatePrivateAsync(alice, bob);
+
+        for (int i = 1; i <= 7; i++)
+        {
+            await _messages!.SavePrivateAsync(
+                conversation!.ConversationId, alice, Guid.NewGuid(), $"m{i}");
+        }
+
+        // Walk all pages of size 3 and collect every row.
+        var all = new List<PrivateMessageRow>();
+        long? beforeId = null;
+        bool hasMore = true;
+
+        while (hasMore)
+        {
+            var page = await _messages!.GetPrivateHistoryAsync(
+                conversation!.ConversationId, beforeId, 3);
+
+            all.AddRange(page.Page);
+            hasMore = page.HasMore;
+
+            if (page.Page.Count > 0)
+                beforeId = page.Page[0].Id;
+        }
+
+        // No missing, no duplicate; pages are collected newest-first,
+        // so the concatenated walk sorted by Id must reproduce the
+        // full deterministic oldest → newest sequence.
+        Assert.Equal(7, all.Count);
+        Assert.Equal(7, all.Select(r => r.Id).Distinct().Count());
+        Assert.Equal(
+            new[] { "m1", "m2", "m3", "m4", "m5", "m6", "m7" },
+            all.OrderBy(r => r.Id).Select(r => r.Text));
+    }
+
+    [Fact]
+    public async Task GetGlobalHistory_ExcludesPrivateMessages()
+    {
+        // M4-T5.1 regression: private (conversation-scoped) messages
+        // must NEVER appear in the global chat history — they are
+        // readable only by conversation participants through
+        // private.history_get.
+        SkipIfNoDatabase();
+        long alice = await CreateAccountAsync("gl");
+        long bob = await CreateAccountAsync("gm");
+        var (_, conversation) = await _conversations!.FindOrCreatePrivateAsync(alice, bob);
+
+        await _messages!.SavePrivateAsync(
+            conversation!.ConversationId, alice, Guid.NewGuid(), "secret-private");
+
+        // Global message saved through the legacy global-chat path
+        // (SaveAsync resolves the sender by username).
+        string aliceUsername = $"{_tag}_gl";
+        await _messages.SaveAsync(aliceUsername, "public-global");
+
+        var globalPage = await _messages.GetHistoryAsync(null, 50);
+
+        Assert.Contains(globalPage, m => m.Text == "public-global");
+        Assert.DoesNotContain(globalPage, m => m.Text == "secret-private");
     }
 
     // ------------------------------------------------------------------
@@ -464,8 +706,8 @@ public sealed class PrivateMessagingIntegrationTests : IAsyncLifetime
         // history still contains only the pre-block message).
         var page = await _messages.GetPrivateHistoryAsync(
             conversation.ConversationId, null, 50);
-        Assert.Single(page);
-        Assert.Equal("before-block", page[0].Text);
+        Assert.Single(page.Page);
+        Assert.Equal("before-block", page.Page[0].Text);
     }
 
     // ------------------------------------------------------------------
