@@ -522,6 +522,30 @@ public sealed class TlsChatConnection : IChatTransport
     }
 
     /// <summary>
+    /// Sends groups.send and awaits the correlated groups.send_result
+    /// (15 s timeout). M5-T4. operationId is the client idempotency
+    /// token: a retry with the same token returns the original
+    /// message instead of duplicating it.
+    /// </summary>
+    public async Task<Contracts.GroupSendResult> SendGroupMessageAsync(
+        long conversationId,
+        Guid operationId,
+        string text,
+        CancellationToken cancellationToken = default)
+    {
+        ChatMessage response = await SendProfileRequestAsync(
+            MessageTypes.GroupsSend,
+            new Contracts.GroupSendRequest(
+                conversationId, operationId, text),
+            cancellationToken);
+
+        return response.GetPayload<Contracts.GroupSendResult>()
+            ?? new Contracts.GroupSendResult(
+                false, "unavailable", "Empty response from server.",
+                0, 0, operationId, DateTimeOffset.MinValue);
+    }
+
+    /// <summary>
     /// Requests a single-use avatar upload token (M3-T4). The token
     /// response is correlated by RequestId like the profile flow.
     /// </summary>
@@ -780,7 +804,12 @@ public sealed class TlsChatConnection : IChatTransport
                     message.Type == MessageTypes.GroupsCreateResult ||
                     message.Type == MessageTypes.GroupsInvitationResult ||
                     // M5-T3: groups.approval_result joins the same map.
-                    message.Type == MessageTypes.GroupsApprovalResult)
+                    message.Type == MessageTypes.GroupsApprovalResult ||
+                    // M5-T4: groups.send_result joins the same map.
+                    // groups.received is NOT whitelisted — it is an
+                    // unsolicited server-push event and must reach the
+                    // MessageReceived subscribers.
+                    message.Type == MessageTypes.GroupsSendResult)
                 {
                     if (_pendingProfile.TryGetValue(
                             message.RequestId, out var profileWaiter))
