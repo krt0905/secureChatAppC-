@@ -445,6 +445,11 @@ public class GroupsCreateHandlerTests : IDisposable
         public Task<IReadOnlyList<string>> GetActiveMemberUsernamesAsync(
             long conversationId, CancellationToken cancellationToken = default)
             => throw new NotSupportedException();
+
+        public Task<DateTimeOffset?> GetActiveMemberHistoryAccessFromAsync(
+            long conversationId, long accountId,
+            CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
     }
 
     /// <summary>Dictionary-backed IAccountRepository fake with only
