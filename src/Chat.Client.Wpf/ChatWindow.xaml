@@ -140,6 +140,15 @@
                         AutomationProperties.AutomationId="FriendRequestsButton"
                         Click="FriendRequestsButton_Click"/>
 
+                <Button x:Name="GroupInvitationsButton"
+                        DockPanel.Dock="Bottom"
+                        Content="Lời mời vào nhóm"
+                        Margin="0,12,0,0"
+                        Padding="12,7"
+                        Style="{StaticResource OnPanelButtonStyle}"
+                        AutomationProperties.AutomationId="GroupInvitationsButton"
+                        Click="GroupInvitationsButton_Click"/>
+
                 <Button x:Name="FriendListButton"
                         DockPanel.Dock="Bottom"
                         Content="Danh sách bạn bè"
