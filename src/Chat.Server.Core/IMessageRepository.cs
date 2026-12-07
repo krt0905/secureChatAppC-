@@ -47,7 +47,13 @@ public interface IMessageRepository
     /// Soft-deleted rows are excluded. Authorization (active
     /// membership) is the handler's responsibility.
     /// </summary>
-    Task<List<PrivateMessageRow>> GetPrivateHistoryAsync(
+    /// <remarks>
+    /// <see cref="PrivateHistoryPage.HasMore"/> is computed with the
+    /// limit+1 probe: the repository fetches limit+1 rows and reports
+    /// HasMore=true only when an extra row exists, so an exactly-full
+    /// final page is NOT misreported as having more history.
+    /// </remarks>
+    Task<PrivateHistoryPage> GetPrivateHistoryAsync(
         long conversationId,
         long? beforeId,
         int limit,
@@ -55,9 +61,20 @@ public interface IMessageRepository
 }
 
 /// <summary>
+/// One page of conversation-scoped history plus an accurate
+/// has-more indicator (limit+1 probe, M4-T5.1).
+/// </summary>
+public sealed record PrivateHistoryPage(
+    List<PrivateMessageRow> Page,
+    bool HasMore);
+
+/// <summary>
 /// Row shape of a persisted conversation-scoped message (M4-T5).
 /// <see cref="WasDuplicate"/> is true when the write was skipped
 /// because the operationId already existed (idempotent retry).
+/// <see cref="IsConflict"/> is true when the retry reused the
+/// operationId for a DIFFERENT message (different text or
+/// conversation) — the caller must reject it, never ACK success.
 /// </summary>
 public sealed record SavedPrivateMessage(
     long Id,
@@ -65,7 +82,8 @@ public sealed record SavedPrivateMessage(
     long SenderAccountId,
     string Text,
     DateTimeOffset CreatedAt,
-    bool WasDuplicate);
+    bool WasDuplicate,
+    bool IsConflict = false);
 
 /// <summary>
 /// One history row of a conversation-scoped message (M4-T5).
