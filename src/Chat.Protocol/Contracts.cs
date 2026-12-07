@@ -423,6 +423,39 @@ public static class Contracts
     }
 
     // ------------------------------------------------------------------
+    // Conversation list (M4-T6, P0 MSG-03)
+    // ------------------------------------------------------------------
+
+    /// <summary>Payload for "conversations.list". Empty — the server
+    /// always returns the CALLER's own PRIVATE conversations; the
+    /// caller's identity resolves from the authenticated session and
+    /// there is no way to address another user's list.</summary>
+    public sealed record ConversationsListRequest();
+
+    /// <summary>One PRIVATE conversation inside
+    /// "conversations.list_result". Public data only: the OTHER
+    /// participant's username/display name/avatar reference plus the
+    /// last message preview and last activity timestamp. Conversations
+    /// without any message still appear (preview and timestamp are
+    /// null). Ordered by most recent activity (newest first).</summary>
+    public sealed record ConversationListItem(
+        long ConversationId,
+        string OtherUsername,
+        string OtherDisplayName,
+        string? AvatarPath,
+        string? LastMessagePreview,
+        DateTimeOffset? LastMessageAtUtc);
+
+    /// <summary>Payload for "conversations.list_result". Success=false
+    /// carries an ErrorCode (e.g. "unauthorized", "unavailable") and
+    /// an empty list.</summary>
+    public sealed record ConversationsListResult(
+        bool Success,
+        string ErrorCode,
+        string Message,
+        IReadOnlyList<ConversationListItem> Conversations);
+
+    // ------------------------------------------------------------------
     // Errors
     // ------------------------------------------------------------------
 
