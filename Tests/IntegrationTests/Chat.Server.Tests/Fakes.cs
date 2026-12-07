@@ -80,6 +80,9 @@ internal sealed class FakeMessageRepository : IMessageRepository
     /// <summary>Rows returned by GetPrivateHistoryAsync.</summary>
     public List<PrivateMessageRow> PrivateHistoryResult { get; set; } = new();
 
+    /// <summary>HasMore returned by GetPrivateHistoryAsync.</summary>
+    public bool PrivateHistoryHasMore { get; set; }
+
     /// <summary>When true, SavePrivateAsync throws (storage failure).</summary>
     public bool ThrowOnSavePrivate { get; set; }
 
@@ -105,7 +108,7 @@ internal sealed class FakeMessageRepository : IMessageRepository
         return Task.FromResult(SavedPrivateResult);
     }
 
-    public Task<List<PrivateMessageRow>> GetPrivateHistoryAsync(
+    public Task<PrivateHistoryPage> GetPrivateHistoryAsync(
         long conversationId, long? beforeId, int limit,
         CancellationToken cancellationToken = default)
     {
@@ -113,6 +116,6 @@ internal sealed class FakeMessageRepository : IMessageRepository
             throw new Npgsql.NpgsqlException();
 
         PrivateHistoryCalls.Add((conversationId, beforeId, limit));
-        return Task.FromResult(PrivateHistoryResult);
+        return Task.FromResult(new PrivateHistoryPage(PrivateHistoryResult, PrivateHistoryHasMore));
     }
 }
