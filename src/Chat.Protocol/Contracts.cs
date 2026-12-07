@@ -602,6 +602,93 @@ public static class Contracts
     }
 
     // ------------------------------------------------------------------
+    // Admin approval & membership (M5-T3, P0 GROUP-01 workflow)
+    // ------------------------------------------------------------------
+
+    /// <summary>Payload for "groups.list_approvals". Empty — the
+    /// server returns the WAITING_APPROVAL invitations of all groups
+    /// where the CALLER is an ACTIVE ADMIN; the admin resolves from
+    /// the authenticated identity and there is no way to address
+    /// another admin's queue.</summary>
+    public sealed record GroupListApprovalsRequest();
+
+    /// <summary>Payload for "groups.review_invitation". Approve=true
+    /// moves WAITING_APPROVAL → APPROVED and creates the target's
+    /// MEMBER membership atomically (max 50 active members enforced);
+    /// Approve=false moves WAITING_APPROVAL → REJECTED with no
+    /// membership. ShareAllHistory is the admin's history-sharing
+    /// choice (meaningful only on approval; forced false on
+    /// rejection). Only an ACTIVE ADMIN of the invitation's group may
+    /// review (enforced server-side).</summary>
+    public sealed record GroupReviewInvitationRequest(
+        long InvitationId,
+        bool Approve,
+        bool ShareAllHistory);
+
+    /// <summary>One pending admin approval inside
+    /// "groups.approval_result". Public data only: the group name,
+    /// the invited user's username, the inviter's username and the
+    /// invitation creation time.</summary>
+    public sealed record GroupApprovalItem(
+        long InvitationId,
+        long ConversationId,
+        string GroupName,
+        string InvitedUsername,
+        string InviterUsername,
+        DateTimeOffset CreatedAtUtc);
+
+    /// <summary>Payload for "groups.approval_result" — the single
+    /// response type for groups.list_approvals and
+    /// groups.review_invitation. Success=false carries an ErrorCode
+    /// (see GroupApprovalStatus) and an empty list; Items is
+    /// non-empty only for a successful list_approvals.</summary>
+    public sealed record GroupsApprovalResult(
+        bool Success,
+        string ErrorCode,
+        string Message,
+        IReadOnlyList<GroupApprovalItem> Items);
+
+    /// <summary>Outcome codes for admin approval (M5-T3).</summary>
+    public static class GroupApprovalStatus
+    {
+        /// <summary>The operation succeeded.</summary>
+        public const string Ok = "ok";
+
+        /// <summary>Authentication required.</summary>
+        public const string Unauthorized = "unauthorized";
+
+        /// <summary>The conversation does not exist, is PRIVATE, or
+        /// is soft-deleted (no enumeration of other groups).</summary>
+        public const string GroupNotFound = "group_not_found";
+
+        /// <summary>The caller is not an ACTIVE ADMIN of the
+        /// invitation's group (MEMBER, former member, or admin of a
+        /// different group — one generic code, no enumeration).</summary>
+        public const string NotAdmin = "not_admin";
+
+        /// <summary>The invitation id does not exist.</summary>
+        public const string InvitationNotFound = "invitation_not_found";
+
+        /// <summary>The invitation is no longer WAITING_APPROVAL
+        /// (invalid state transition — never silently accepted).</summary>
+        public const string InvalidState = "invalid_state";
+
+        /// <summary>The target is already an ACTIVE member of the
+        /// group.</summary>
+        public const string AlreadyMember = "already_member";
+
+        /// <summary>The group already has the maximum number of
+        /// ACTIVE members (approved decision: 50).</summary>
+        public const string GroupFull = "group_full";
+
+        /// <summary>Malformed request payload.</summary>
+        public const string InvalidRequest = "invalid_request";
+
+        /// <summary>Transient storage failure (rolled back).</summary>
+        public const string Unavailable = "unavailable";
+    }
+
+    // ------------------------------------------------------------------
     // Errors
     // ------------------------------------------------------------------
 
