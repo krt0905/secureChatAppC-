@@ -207,6 +207,39 @@ public interface IChatTransport : IAsyncDisposable
         CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Sends groups.invite and awaits the correlated
+    /// groups.invitation_result (15 s timeout). M5-T2. An ACTIVE
+    /// group member (ADMIN or MEMBER) invites a user by username
+    /// into an active GROUP; the invitation is stored as INVITED and
+    /// no membership is created.
+    /// </summary>
+    Task<Contracts.GroupsInvitationResult> InviteToGroupAsync(
+        long conversationId,
+        string targetUsername,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Sends groups.list_invitations and awaits the correlated
+    /// groups.invitation_result (15 s timeout). M5-T2. Returns the
+    /// caller's incoming invitations (target resolves server-side
+    /// from the authenticated identity).
+    /// </summary>
+    Task<Contracts.GroupsInvitationResult> ListGroupInvitationsAsync(
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Sends groups.respond_invitation and awaits the correlated
+    /// groups.invitation_result (15 s timeout). M5-T2. Only the
+    /// invited target may respond; accept moves INVITED →
+    /// WAITING_APPROVAL, decline moves INVITED → DECLINED. No
+    /// membership is created (admin approval is M5-T3).
+    /// </summary>
+    Task<Contracts.GroupsInvitationResult> RespondToGroupInvitationAsync(
+        long invitationId,
+        bool accept,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Requests a single-use avatar upload token on the main
     /// connection (users.avatar_upload_token →
     /// users.avatar_token_result, 15 s timeout). M3-T4. The actual
