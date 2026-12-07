@@ -1107,6 +1107,143 @@ public sealed class GroupApprovalIntegrationTests : IAsyncLifetime
         Assert.Null(row.RespondedAt);
     }
 
+    // ------------------------------------------------------------------
+    // M5-T5.1: InviteUserAsync now takes the conversations FOR UPDATE
+    // lock FIRST (same serialization point and lock order as
+    // RespondToInvitationAsync and ReviewInvitationAsync), so the
+    // invite-vs-approve race can no longer create an active invitation
+    // for a user who is already an active member.
+    // ------------------------------------------------------------------
+
+    [Fact]
+    public async Task Invite_VsApprove_Concurrent_InviteNeverCreatedForActiveMember()
+    {
+        SkipIfNoDatabase();
+
+        // The original M5-T3 defect (invite returning Created for a
+        // user whose approval had just committed) failed roughly one
+        // in 5-8 schedulings, so a single race execution is too weak
+        // a regression probe. Repeat the race with fresh fixtures.
+        for (int iteration = 0; iteration < 10; iteration++)
+        {
+            long admin = await CreateAccountAsync($"v{iteration}");
+            long member = await CreateAccountAsync($"v{iteration}m");
+            long target = await CreateAccountAsync($"v{iteration}t");
+            long groupId = await CreateGroupAsync(admin, "g");
+            await AddMemberAsync(groupId, member, "MEMBER");
+            long invitationId =
+                await CreateWaitingApprovalAsync(admin, target, groupId);
+
+            // An admin approves WHILE another member invites the same
+            // target. Both operations serialize on the conversations
+            // FOR UPDATE lock now:
+            // - approval first: the invite re-validates AFTER the
+            //   commit and sees the target as an ACTIVE member
+            //   (→ AlreadyMember);
+            // - invite first: the still-ACTIVE WAITING_APPROVAL row
+            //   fails the active-invitation pre-check
+            //   (→ DuplicateInvitation).
+            // "Created" was the pre-M5-T5.1 defect.
+            var approveTask = _groups!.ReviewInvitationAsync(
+                invitationId, admin, approve: true, shareAllHistory: false);
+            var inviteTask = _groups.InviteUserAsync(groupId, member, target);
+            await Task.WhenAll(approveTask, inviteTask);
+
+            Assert.Equal(GroupApprovalStatus.Success, approveTask.Result);
+            Assert.True(
+                inviteTask.Result is GroupInviteStatus.AlreadyMember
+                    or GroupInviteStatus.DuplicateInvitation,
+                $"Iteration {iteration}: unexpected invite status {inviteTask.Result}");
+
+            await using var context = await _factory!.CreateDbContextAsync();
+
+            // The target is an ACTIVE member with exactly one interval.
+            Assert.True(await context.ConversationMembers
+                .AnyAsync(cm => cm.ConversationId == groupId &&
+                                cm.AccountId == target &&
+                                cm.LeftAt == null));
+            Assert.Equal(1, await context.ConversationMembers
+                .CountAsync(cm => cm.ConversationId == groupId &&
+                                 cm.AccountId == target));
+
+            // Core invariant: NEVER an ACTIVE invitation for an
+            // ACTIVE member (the original invitation is APPROVED —
+            // terminal — and no second active row may exist).
+            Assert.Equal(0, await context.GroupJoinRequests
+                .CountAsync(g => g.ConversationId == groupId &&
+                                 g.TargetUserId == target &&
+                                 (g.Status == "INVITED" ||
+                                  g.Status == "WAITING_APPROVAL")));
+        }
+    }
+
+    [Fact]
+    public async Task Invite_Respond_Approve_ThreeWay_NoDeadlock_ConsistentState()
+    {
+        SkipIfNoDatabase();
+        long admin = await CreateAccountAsync("vd");
+        long member = await CreateAccountAsync("vd2");
+        long target = await CreateAccountAsync("vd3");
+        long groupId = await CreateGroupAsync(admin, "g");
+        await AddMemberAsync(groupId, member, "MEMBER");
+        long invitationId = await CreateInvitedAsync(admin, target, groupId);
+
+        // All three membership-mutating operations acquire the
+        // conversations FOR UPDATE lock FIRST in the same order
+        // (conversations → group_join_requests → conversation_members),
+        // so they serialize without deadlock. Whatever the
+        // interleaving, the final state must be consistent.
+        var inviteTask = _groups!.InviteUserAsync(groupId, member, target);
+        var respondTask = _groups.RespondToInvitationAsync(
+            invitationId, target, accept: true);
+        var approveTask = _groups.ReviewInvitationAsync(
+            invitationId, admin, approve: true, shareAllHistory: false);
+        await Task.WhenAll(inviteTask, respondTask, approveTask);
+
+        await using var context = await _factory!.CreateDbContextAsync();
+        var row = await context.GroupJoinRequests
+            .SingleAsync(g => g.Id == invitationId);
+
+        bool membershipExists = await context.ConversationMembers
+            .AnyAsync(cm => cm.ConversationId == groupId &&
+                            cm.AccountId == target);
+
+        // Membership IFF the invitation ended APPROVED (an approval
+        // of a still-INVITED row loses with InvalidState and writes
+        // nothing).
+        Assert.True(row.Status is "INVITED" or "WAITING_APPROVAL" or "APPROVED",
+            $"Unexpected final status {row.Status}");
+        Assert.Equal(row.Status == "APPROVED", membershipExists);
+
+        // At most ONE active invitation for the target in this group.
+        Assert.True(await context.GroupJoinRequests
+            .CountAsync(g => g.ConversationId == groupId &&
+                             g.TargetUserId == target &&
+                             (g.Status == "INVITED" ||
+                              g.Status == "WAITING_APPROVAL")) <= 1);
+    }
+
+    [Fact]
+    public async Task Invite_UnderLock_SoftDeletedGroup_StillGroupNotFound()
+    {
+        SkipIfNoDatabase();
+        long admin = await CreateAccountAsync("ve");
+        long target = await CreateAccountAsync("ve2");
+        long groupId = await CreateGroupAsync(admin, "g");
+        await SoftDeleteGroupAsync(groupId);
+
+        // The FOR UPDATE lock query verifies type/deleted_at, so the
+        // soft-deleted group case still maps to GroupNotFound and no
+        // invitation row is written.
+        Assert.Equal(GroupInviteStatus.GroupNotFound,
+            await _groups!.InviteUserAsync(groupId, admin, target));
+
+        await using var context = await _factory!.CreateDbContextAsync();
+        Assert.False(await context.GroupJoinRequests
+            .AnyAsync(g => g.ConversationId == groupId &&
+                           g.TargetUserId == target));
+    }
+
     private sealed class GroupApprovalSkipException : Exception
     {
         public GroupApprovalSkipException(string reason) : base(reason) { }
