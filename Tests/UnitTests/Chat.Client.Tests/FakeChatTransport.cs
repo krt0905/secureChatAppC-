@@ -704,6 +704,31 @@ internal sealed class FakeChatTransport : IChatTransport
             true, "ok", "Conversations loaded.", ConversationListResult));
     }
 
+    // M5-T1: group creation fake. Returns the configured result (or
+    // an unauthorized failure when FailPrivateRequests is set) and
+    // records the outgoing frame in Sent like the other methods.
+    public Contracts.GroupsCreateResult? GroupCreateResult { get; set; }
+
+    public Task<Contracts.GroupsCreateResult> CreateGroupAsync(
+        string name,
+        CancellationToken cancellationToken = default)
+    {
+        ChatMessage request = ChatPayload.Create(
+            MessageTypes.GroupsCreate, new Contracts.GroupsCreateRequest(name));
+
+        Sent.Add(request);
+
+        if (FailPrivateRequests)
+        {
+            return Task.FromResult(new Contracts.GroupsCreateResult(
+                false, "unauthorized", "Authentication required.", 0, "", 0));
+        }
+
+        return Task.FromResult(GroupCreateResult ??
+            new Contracts.GroupsCreateResult(
+                true, "ok", "Group created.", 1, name, 1));
+    }
+
     /// <summary>Simulates a connection drop.</summary>
     public void SimulateDisconnect()
     {
