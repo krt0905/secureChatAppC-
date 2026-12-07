@@ -1,6 +1,7 @@
 using Chat.Server.Core;
 using Chat.Server.Core.Auth;
 using Chat.Server.Core.Friends;
+using Chat.Server.Core.Groups;
 using Chat.Server.Core.Profiles;
 using Chat.Server.Infrastructure;
 using Microsoft.EntityFrameworkCore;
@@ -44,6 +45,11 @@ public static class InfrastructureServiceConfig
         // conversation_members tables; atomic conversation + creator
         // ADMIN membership transaction).
         services.AddSingleton<IGroupRepository, EfGroupRepository>();
+
+        // M5-T2: group-invitation persistence (group_join_requests
+        // table from the M2-T4 schema; UX_group_join_requests_active
+        // enforces one active invitation per (conversation, target)).
+        services.AddSingleton<IGroupInvitationRepository, EfGroupRepository>();
 
         return services;
     }
