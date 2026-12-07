@@ -197,6 +197,91 @@ public sealed class EfConversationRepository : IConversationRepository
             .FirstOrDefaultAsync(cancellationToken);
     }
 
+    public async Task<IReadOnlyList<ConversationSummary>>
+        ListPrivateConversationsAsync(
+            long accountId,
+            CancellationToken cancellationToken = default)
+    {
+        await using var context =
+            await _contextFactory.CreateDbContextAsync(cancellationToken);
+
+        // One row per PRIVATE conversation where the caller is an
+        // ACTIVE member. The other participant is the active member
+        // whose AccountId differs from the caller (a PRIVATE
+        // conversation has exactly two active members; the canonical
+        // pair columns guarantee they are distinct users).
+        //
+        // Last message: the newest non-deleted message of the
+        // conversation (any sender). Conversations without messages
+        // still appear — preview and timestamp stay null and the row
+        // sorts by the conversation's creation time.
+        //
+        // Ordering: most recent activity first — last message time
+        // when one exists, otherwise conversation creation time.
+        // Blocking is deliberately NOT a filter here (M4-T6 rule 9):
+        // a blocked conversation remains listed; only new sends are
+        // rejected by the bidirectional block policy.
+        List<ConversationSummary> rows = await context.Conversations
+            .AsNoTracking()
+            .Where(c =>
+                c.Type == TypePrivate &&
+                c.DeletedAt == null &&
+                c.Members.Any(m =>
+                    m.AccountId == accountId && m.LeftAt == null))
+            .Select(c => new ConversationSummary(
+                c.Id,
+                c.Members
+                    .Where(m => m.AccountId != accountId && m.LeftAt == null)
+                    .Select(m => m.AccountId)
+                    .FirstOrDefault(),
+                c.Members
+                    .Where(m => m.AccountId != accountId && m.LeftAt == null)
+                    .Select(m => m.Account.Username)
+                    .FirstOrDefault() ?? "",
+                c.Members
+                    .Where(m => m.AccountId != accountId && m.LeftAt == null)
+                    .Select(m => m.AccountId)
+                    .Select(otherId => context.UserProfiles
+                        .Where(p => p.UserId == otherId)
+                        .Select(p => p.DisplayName)
+                        .FirstOrDefault())
+                    .FirstOrDefault() ?? "",
+                c.Members
+                    .Where(m => m.AccountId != accountId && m.LeftAt == null)
+                    .Select(m => m.AccountId)
+                    .Select(otherId => context.UserProfiles
+                        .Where(p => p.UserId == otherId)
+                        .Select(p => p.AvatarPath)
+                        .FirstOrDefault())
+                    .FirstOrDefault(),
+                // ConversationEntity has no Messages navigation; the
+                // last message is a correlated subquery on
+                // context.Messages by ConversationId (newest live row).
+                context.Messages
+                    .Where(m => m.ConversationId == c.Id && m.DeletedAt == null)
+                    .OrderByDescending(m => m.Id)
+                    .Select(m => m.Content)
+                    .FirstOrDefault(),
+                context.Messages
+                    .Where(m => m.ConversationId == c.Id && m.DeletedAt == null)
+                    .OrderByDescending(m => m.Id)
+                    .Select(m => m.CreatedAt)
+                    .FirstOrDefault()))
+            .ToListAsync(cancellationToken);
+
+        return rows
+            // FirstOrDefault over the non-nullable CreatedAt column
+            // yields default(DateTimeOffset) (0001-01-01) for
+            // conversations without messages, not null — normalize it
+            // so the contract's nullable timestamp stays null.
+            .Select(r => r.LastMessageAtUtc == default(DateTimeOffset)
+                ? r with { LastMessageAtUtc = null }
+                : r)
+            .OrderByDescending(r => r.LastMessageAtUtc)
+            .ThenByDescending(r => r.ConversationId)
+            .ToList();
+    }
+
     /// <summary>
     /// True when the DbUpdateException wraps a PostgreSQL unique
     /// violation (SQLSTATE 23505) — same mapping rule as
