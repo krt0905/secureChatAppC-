@@ -196,6 +196,17 @@ public interface IChatTransport : IAsyncDisposable
         CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Sends groups.create and awaits the correlated
+    /// groups.create_result (15 s timeout). M5-T1. Creates a new
+    /// GROUP conversation; the creator resolves server-side from the
+    /// authenticated identity and becomes its ADMIN member. No other
+    /// members are added.
+    /// </summary>
+    Task<Contracts.GroupsCreateResult> CreateGroupAsync(
+        string name,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Requests a single-use avatar upload token on the main
     /// connection (users.avatar_upload_token →
     /// users.avatar_token_result, 15 s timeout). M3-T4. The actual
