@@ -456,6 +456,52 @@ public static class Contracts
         IReadOnlyList<ConversationListItem> Conversations);
 
     // ------------------------------------------------------------------
+    // Group creation (M5-T1, P0 GROUP-01)
+    // ------------------------------------------------------------------
+
+    /// <summary>Payload for "groups.create" — create a new GROUP
+    /// conversation. The creator ALWAYS resolves from the
+    /// authenticated identity (never a client-supplied field); only
+    /// the creator is added as an active ADMIN member — no other
+    /// members are added automatically (M5-T1 rule 10).</summary>
+    public sealed record GroupsCreateRequest(string Name);
+
+    /// <summary>Payload for "groups.create_result". Success=true
+    /// carries the new conversation id, the stored (trimmed) group
+    /// name and the creator's account id. Success=false carries an
+    /// ErrorCode (see GroupStatus) and zero ids.</summary>
+    public sealed record GroupsCreateResult(
+        bool Success,
+        string ErrorCode,
+        string Message,
+        long ConversationId,
+        string GroupName,
+        long CreatorAccountId);
+
+    /// <summary>Outcome codes for group creation (M5-T1).</summary>
+    public static class GroupStatus
+    {
+        /// <summary>The group was created.</summary>
+        public const string Ok = "ok";
+
+        /// <summary>Authentication required.</summary>
+        public const string Unauthorized = "unauthorized";
+
+        /// <summary>Malformed name (empty, whitespace-only, or over
+        /// 100 characters after trimming — the conversations.name
+        /// column bound).</summary>
+        public const string InvalidName = "invalid_name";
+
+        /// <summary>Malformed request: the name field was missing
+        /// from the payload.</summary>
+        public const string InvalidRequest = "invalid_request";
+
+        /// <summary>Transient storage failure (the creation was
+        /// rolled back — no orphan conversation or membership).</summary>
+        public const string Unavailable = "unavailable";
+    }
+
+    // ------------------------------------------------------------------
     // Errors
     // ------------------------------------------------------------------
 
