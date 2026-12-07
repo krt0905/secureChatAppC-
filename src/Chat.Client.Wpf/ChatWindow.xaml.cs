@@ -344,6 +344,21 @@ public partial class ChatWindow : Window
     }
 
     // ------------------------------------------------------------------
+    // M5-T3: admin approval & membership (P0 GROUP-01 workflow)
+    // ------------------------------------------------------------------
+
+    private void GroupApprovalsButton_Click(
+        object sender, RoutedEventArgs e)
+    {
+        var window = new GroupApprovalsWindow(_connection)
+        {
+            Owner = this
+        };
+
+        window.ShowDialog();
+    }
+
+    // ------------------------------------------------------------------
     // M4-T3: friend list & remove friend (P0 FRIEND-01/05)
     // ------------------------------------------------------------------
 
