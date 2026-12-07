@@ -689,6 +689,85 @@ public static class Contracts
     }
 
     // ------------------------------------------------------------------
+    // Group messaging (M5-T4, P0 GROUP-02)
+    // ------------------------------------------------------------------
+
+    /// <summary>Payload for "groups.send" — an ACTIVE member of a
+    /// live GROUP sends a text message into the group. The sender
+    /// ALWAYS resolves from the authenticated identity (never a
+    /// client-supplied field). operationId is the client idempotency
+    /// token — a retry with the same (sender, operationId) returns
+    /// the original message instead of duplicating it
+    /// (UX_messages_sender_operation).</summary>
+    public sealed record GroupSendRequest(
+        long ConversationId,
+        Guid OperationId,
+        string Text);
+
+    /// <summary>Payload for "groups.send_result" — the ACK to
+    /// groups.send. Success=false carries an ErrorCode (see
+    /// GroupMessageStatus) and zero ids. Success=true always carries
+    /// the persisted message id, the conversation id and the creation
+    /// timestamp of the stored row.</summary>
+    public sealed record GroupSendResult(
+        bool Success,
+        string ErrorCode,
+        string Message,
+        long MessageId,
+        long ConversationId,
+        Guid OperationId,
+        DateTimeOffset CreatedAtUtc);
+
+    /// <summary>Payload for "groups.received" — the server-push event
+    /// delivered to each ONLINE ACTIVE member (except the sender)
+    /// after the message is persisted and the sender ACKed.
+    /// RequestId is empty (unsolicited event).</summary>
+    public sealed record GroupReceivedEvent(
+        long MessageId,
+        long ConversationId,
+        string GroupName,
+        long SenderAccountId,
+        string SenderUsername,
+        string Text,
+        DateTimeOffset CreatedAtUtc);
+
+    /// <summary>Outcome codes for group messaging (M5-T4).</summary>
+    public static class GroupMessageStatus
+    {
+        /// <summary>The message was persisted (or already existed for
+        /// this operationId — idempotent retry).</summary>
+        public const string Ok = "ok";
+
+        /// <summary>Authentication required.</summary>
+        public const string Unauthorized = "unauthorized";
+
+        /// <summary>The conversation does not exist, is PRIVATE, or
+        /// is soft-deleted (no enumeration of other groups).</summary>
+        public const string GroupNotFound = "group_not_found";
+
+        /// <summary>The caller is not an ACTIVE member of the group
+        /// (covers former members with left_at != NULL — one generic
+        /// code, no enumeration).</summary>
+        public const string NotMember = "not_member";
+
+        /// <summary>Malformed text (empty or over 4000 chars).</summary>
+        public const string InvalidText = "invalid_text";
+
+        /// <summary>Malformed request: conversationId or operationId
+        /// missing/empty.</summary>
+        public const string InvalidRequest = "invalid_request";
+
+        /// <summary>The operationId was already used for a DIFFERENT
+        /// message (different text or different conversation). An
+        /// operationId identifies exactly one logical operation; the
+        /// retry is rejected instead of ACKed with the original row.</summary>
+        public const string OperationConflict = "operation_conflict";
+
+        /// <summary>Transient storage failure.</summary>
+        public const string Unavailable = "unavailable";
+    }
+
+    // ------------------------------------------------------------------
     // Errors
     // ------------------------------------------------------------------
 
