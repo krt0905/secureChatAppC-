@@ -951,6 +951,22 @@ public class PrivateMessageHandlerTests : IDisposable
         public Task<string?> GetOtherMemberUsernameAsync(
             long conversationId, long accountId, CancellationToken cancellationToken = default)
             => Task.FromResult(OtherMemberUsername);
+
+        public IReadOnlyList<ConversationSummary> ListResult { get; set; } = [];
+
+        public bool ThrowOnList { get; set; }
+
+        public List<long> ListCalls { get; } = new();
+
+        public Task<IReadOnlyList<ConversationSummary>> ListPrivateConversationsAsync(
+            long accountId, CancellationToken cancellationToken = default)
+        {
+            if (ThrowOnList)
+                throw new Npgsql.NpgsqlException();
+
+            ListCalls.Add(accountId);
+            return Task.FromResult(ListResult);
+        }
     }
 
     /// <summary>Dictionary-backed IAccountRepository fake so tests can
