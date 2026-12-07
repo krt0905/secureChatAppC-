@@ -104,6 +104,15 @@
                         Style="{StaticResource OnPanelButtonStyle}"
                         Click="ThemeToggleButton_Click"/>
 
+                <Button x:Name="ConversationsButton"
+                        DockPanel.Dock="Bottom"
+                        Content="Cuộc trò chuyện"
+                        Margin="0,12,0,0"
+                        Padding="12,7"
+                        Style="{StaticResource OnPanelButtonStyle}"
+                        AutomationProperties.AutomationId="ConversationsButton"
+                        Click="ConversationsButton_Click"/>
+
                 <Button x:Name="SearchUsersButton"
                         DockPanel.Dock="Bottom"
                         Content="Tìm người dùng"
