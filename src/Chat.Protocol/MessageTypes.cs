@@ -170,6 +170,15 @@ public static class MessageTypes
     public const string GroupsSendResult = "groups.send_result";
     public const string GroupsReceived = "groups.received";
 
+    // Group history (M5-T5, P0 GROUP-03).
+    // groups.history_get    — an ACTIVE member of a live GROUP fetches
+    //                         one keyset-paginated page of the group's
+    //                         authorized history; the server enforces
+    //                         the history_access_from boundary.
+    // groups.history_result — response to groups.history_get.
+    public const string GroupsHistoryGet = "groups.history_get";
+    public const string GroupsHistoryResult = "groups.history_result";
+
     // Errors
     public const string Error = "error";
 }
