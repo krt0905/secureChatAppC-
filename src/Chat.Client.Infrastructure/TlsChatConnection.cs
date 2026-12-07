@@ -429,6 +429,61 @@ public sealed class TlsChatConnection : IChatTransport
     }
 
     /// <summary>
+    /// Sends groups.invite and awaits the correlated
+    /// groups.invitation_result (15 s timeout). M5-T2.
+    /// </summary>
+    public async Task<Contracts.GroupsInvitationResult> InviteToGroupAsync(
+        long conversationId,
+        string targetUsername,
+        CancellationToken cancellationToken = default)
+    {
+        ChatMessage response = await SendProfileRequestAsync(
+            MessageTypes.GroupsInvite,
+            new Contracts.GroupInviteRequest(conversationId, targetUsername),
+            cancellationToken);
+
+        return response.GetPayload<Contracts.GroupsInvitationResult>()
+            ?? new Contracts.GroupsInvitationResult(
+                false, "unavailable", "Empty response from server.", []);
+    }
+
+    /// <summary>
+    /// Sends groups.list_invitations and awaits the correlated
+    /// groups.invitation_result (15 s timeout). M5-T2.
+    /// </summary>
+    public async Task<Contracts.GroupsInvitationResult> ListGroupInvitationsAsync(
+        CancellationToken cancellationToken = default)
+    {
+        ChatMessage response = await SendProfileRequestAsync(
+            MessageTypes.GroupsListInvitations,
+            new Contracts.GroupListInvitationsRequest(),
+            cancellationToken);
+
+        return response.GetPayload<Contracts.GroupsInvitationResult>()
+            ?? new Contracts.GroupsInvitationResult(
+                false, "unavailable", "Empty response from server.", []);
+    }
+
+    /// <summary>
+    /// Sends groups.respond_invitation and awaits the correlated
+    /// groups.invitation_result (15 s timeout). M5-T2.
+    /// </summary>
+    public async Task<Contracts.GroupsInvitationResult> RespondToGroupInvitationAsync(
+        long invitationId,
+        bool accept,
+        CancellationToken cancellationToken = default)
+    {
+        ChatMessage response = await SendProfileRequestAsync(
+            MessageTypes.GroupsRespondInvitation,
+            new Contracts.GroupRespondInvitationRequest(invitationId, accept),
+            cancellationToken);
+
+        return response.GetPayload<Contracts.GroupsInvitationResult>()
+            ?? new Contracts.GroupsInvitationResult(
+                false, "unavailable", "Empty response from server.", []);
+    }
+
+    /// <summary>
     /// Requests a single-use avatar upload token (M3-T4). The token
     /// response is correlated by RequestId like the profile flow.
     /// </summary>
@@ -674,6 +729,7 @@ public sealed class TlsChatConnection : IChatTransport
                 // the MessageReceived subscribers.
                 // M4-T6: conversations.list_result joins the same map.
                 // M5-T1: groups.create_result joins the same map.
+                // M5-T2: groups.invitation_result joins the same map.
                 if (message.Type == MessageTypes.UsersProfileResult ||
                     message.Type == MessageTypes.UsersAvatarTokenResult ||
                     message.Type == MessageTypes.UsersSearchResult ||
@@ -683,7 +739,8 @@ public sealed class TlsChatConnection : IChatTransport
                     message.Type == MessageTypes.PrivateResult ||
                     message.Type == MessageTypes.PrivateHistoryResult ||
                     message.Type == MessageTypes.ConversationsListResult ||
-                    message.Type == MessageTypes.GroupsCreateResult)
+                    message.Type == MessageTypes.GroupsCreateResult ||
+                    message.Type == MessageTypes.GroupsInvitationResult)
                 {
                     if (_pendingProfile.TryGetValue(
                             message.RequestId, out var profileWaiter))
