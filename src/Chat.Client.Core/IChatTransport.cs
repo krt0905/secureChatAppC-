@@ -277,6 +277,20 @@ public interface IChatTransport : IAsyncDisposable
         CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Sends groups.history_get and awaits the correlated
+    /// groups.history_result (15 s timeout). M5-T5. Only an ACTIVE
+    /// member of a live GROUP may read history; the server enforces
+    /// the membership history_access_from boundary. Keyset pagination:
+    /// beforeMessageId=null returns the newest page; limit is clamped
+    /// server-side to 1..50.
+    /// </summary>
+    Task<Contracts.GroupHistoryResult> GetGroupHistoryAsync(
+        long conversationId,
+        long? beforeMessageId,
+        int? limit,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Requests a single-use avatar upload token on the main
     /// connection (users.avatar_upload_token →
     /// users.avatar_token_result, 15 s timeout). M3-T4. The actual
