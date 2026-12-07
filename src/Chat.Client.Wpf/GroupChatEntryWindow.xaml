@@ -1,0 +1,106 @@
+<Window x:Class="Chat.Client.Wpf.GroupChatEntryWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Mở chat nhóm"
+        Height="240" Width="420"
+        MinHeight="220" MinWidth="380"
+        WindowStartupLocation="CenterOwner"
+        ResizeMode="NoResize"
+        Background="{DynamicResource WindowBackgroundBrush}">
+
+    <Window.Resources>
+        <!-- M5-T4: theme-aware styles (same semantic brushes as the
+             other windows — no hardcoded colors, Dark/Light safe). -->
+        <Style TargetType="Button">
+            <Setter Property="Background"
+                    Value="{DynamicResource AccentBrush}"/>
+            <Setter Property="Foreground"
+                    Value="{DynamicResource AccentForegroundBrush}"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Padding" Value="12,7"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="border"
+                                Background="{TemplateBinding Background}"
+                                CornerRadius="6">
+                            <ContentPresenter
+                                HorizontalAlignment="Center"
+                                VerticalAlignment="Center"
+                                Margin="{TemplateBinding Padding}"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="border"
+                                        Property="Opacity" Value="0.9"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="border"
+                                        Property="Opacity" Value="0.5"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style TargetType="TextBox">
+            <Setter Property="Background"
+                    Value="{DynamicResource InputBackgroundBrush}"/>
+            <Setter Property="Foreground"
+                    Value="{DynamicResource PrimaryTextBrush}"/>
+            <Setter Property="BorderBrush"
+                    Value="{DynamicResource InputBorderBrush}"/>
+            <Setter Property="CaretBrush"
+                    Value="{DynamicResource PrimaryTextBrush}"/>
+            <Setter Property="Padding" Value="8,6"/>
+            <Setter Property="Margin" Value="0,4,0,0"/>
+        </Style>
+
+        <Style TargetType="TextBlock">
+            <Setter Property="Foreground"
+                    Value="{DynamicResource PrimaryTextBrush}"/>
+        </Style>
+    </Window.Resources>
+
+    <Grid Margin="20">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <TextBlock Grid.Row="0"
+                   Text="Mở cửa sổ chat nhóm"
+                   FontSize="18"
+                   FontWeight="Bold"
+                   Margin="0,0,0,10"/>
+
+        <TextBlock Grid.Row="1"
+                   Text="Mã cuộc trò chuyện nhóm (conversation id):"/>
+
+        <TextBox Grid.Row="2"
+                 x:Name="ConversationIdTextBox"
+                 AutomationProperties.AutomationId="GroupConversationIdTextBox"/>
+
+        <TextBlock Grid.Row="3"
+                   Text="Tên nhóm (hiển thị):"
+                   Margin="0,10,0,0"/>
+
+        <TextBox Grid.Row="4"
+                 x:Name="GroupNameTextBox"
+                 AutomationProperties.AutomationId="GroupGroupNameTextBox"/>
+
+        <Button Grid.Row="5"
+                x:Name="OpenButton"
+                Content="Mở"
+                HorizontalAlignment="Right"
+                Margin="0,14,0,0"
+                AutomationProperties.AutomationId="OpenGroupChatButton"
+                Click="OpenButton_Click"/>
+    </Grid>
+</Window>
