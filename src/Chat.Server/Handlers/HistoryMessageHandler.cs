@@ -12,7 +12,8 @@ namespace Chat.Server.Handlers;
 /// - requires authentication
 /// - default limit 50, clamped to max 50, must be a positive integer
 /// - optional beforeId must be a positive integer
-/// - keyset pagination: fetch limit+1, drop oldest when hasMore
+/// - keyset pagination with the repository's limit+1 hasMore probe
+///   (M4-T5.2): an exactly-full final page reports hasMore=false
 /// - DB failure sends a generic error without leaking details
 /// </summary>
 public sealed class HistoryMessageHandler : MessageHandlerBase
@@ -75,11 +76,11 @@ public sealed class HistoryMessageHandler : MessageHandlerBase
             beforeId = parsedBeforeId;
         }
 
-        List<SavedMessage> history;
+        GlobalHistoryPage historyPage;
 
         try
         {
-            history = await _messages.GetHistoryAsync(
+            historyPage = await _messages.GetHistoryAsync(
                 beforeId, limit, context.CancellationToken);
         }
         catch (NpgsqlException ex)
@@ -92,16 +93,13 @@ public sealed class HistoryMessageHandler : MessageHandlerBase
             return;
         }
 
-        bool hasMore = history.Count > limit;
-
-        // Nếu có bản ghi dư, bỏ bản cũ nhất trong kết quả
-        // để trang chỉ chứa đúng số lượng client yêu cầu.
-        if (hasMore)
-            history.RemoveAt(0);
+        // M4-T5.2: hasMore comes from the repository's limit+1 probe —
+        // an exactly-full final page must NOT report hasMore=true.
+        bool hasMore = historyPage.HasMore;
 
         var payload = new
         {
-            messages = history.Select(item => new
+            messages = historyPage.Page.Select(item => new
             {
                 messageId = item.Id,
                 sender = item.Sender,
