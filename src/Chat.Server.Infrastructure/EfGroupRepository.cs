@@ -343,32 +343,38 @@ public sealed class EfGroupRepository : IGroupRepository, IGroupInvitationReposi
         DateTimeOffset now = DateTimeOffset.UtcNow;
         string newStatus = accept ? StatusWaitingApproval : StatusDeclined;
 
-        // Concurrency strategy (M5-T2.1): the invitation re-read, the
-        // group-state validation and the conditional UPDATE all run
-        // inside ONE explicit database transaction. The UPDATE is
-        // still guarded on status = 'INVITED' (and target_user_id =
-        // caller) with an affected-rows check, so two contradictory
-        // responses race on the same row-level UPDATE — exactly one
-        // UPDATE matches the INVITED guard; the loser observes 0
-        // affected rows and re-reads to distinguish NotFound from
-        // InvalidState. Because the group check happens BEFORE the
-        // UPDATE and inside the same transaction, a failed operation
-        // can never leave a partially updated invitation: the
-        // transaction is rolled back and nothing was ever written.
-        // There is no best-effort compensation after a commit.
+        // Concurrency strategy (M5-T2.1, corrected in M5-T3 final
+        // verification): the invitation re-read, the group-state
+        // validation and the conditional UPDATE all run inside ONE
+        // explicit database transaction. The UPDATE is still guarded
+        // on status = 'INVITED' (and target_user_id = caller) with an
+        // affected-rows check, so two contradictory responses race on
+        // the same row-level UPDATE — exactly one UPDATE matches the
+        // INVITED guard; the loser observes 0 affected rows and
+        // re-reads to distinguish NotFound from InvalidState. Because
+        // the group check happens BEFORE the UPDATE and inside the
+        // same transaction, a failed operation can never leave a
+        // partially updated invitation: the transaction is rolled
+        // back and nothing was ever written. There is no best-effort
+        // compensation after a commit.
         //
-        // Isolation note: under PostgreSQL READ COMMITTED the
-        // re-read and the UPDATE are two separate statements, so a
-        // group soft-delete that commits between them is still
-        // possible (the UPDATE itself is not re-validated against
-        // the conversations table). The conditional UPDATE therefore
-        // remains the authoritative state-transition guard; the
-        // in-transaction group check eliminates the common
-        // already-deleted case atomically. Full protection against a
-        // soft-delete committing in that window requires a
-        // coordinated locking protocol with the (future) group
-        // deletion operation — documented in the M5-T2.1 report as
-        // an explicit remaining risk, not claimed as solved here.
+        // Locking (M5-T3 final verification): the GROUP conversation
+        // row is locked FOR UPDATE FIRST — the same serialization
+        // point and lock order as ReviewInvitationAsync (conversations
+        // row → group_join_requests UPDATE → conversation_members
+        // INSERT). This closes the READ COMMITTED window where a group
+        // soft-delete could commit between the old unlocked group
+        // check and the UPDATE (the documented M5-T2.1 remaining
+        // risk): any future soft-delete that follows the convention
+        // (conversations FOR UPDATE first) serializes with this
+        // transaction. It also serializes respond-vs-review on the
+        // same invitation: the admin's approval either sees the
+        // committed WAITING_APPROVAL (legitimate two-phase flow) or
+        // the pre-accept INVITED state (InvalidState, zero writes) —
+        // never a mixed outcome. The raw query resolves the
+        // invitation's conversation, verifies it is a live GROUP
+        // (type = 'GROUP', deleted_at IS NULL) and locks the row until
+        // COMMIT, subsuming the previous IsActiveGroupAsync check.
         //
         // BR-10/BR-11: responded_at = server time; reviewed_by and
         // reviewed_at stay NULL (CK_group_join_requests_review
@@ -380,10 +386,10 @@ public sealed class EfGroupRepository : IGroupRepository, IGroupInvitationReposi
         try
         {
             // Authorization + state pre-check inside the transaction:
-            // the invitation must exist, be addressed to the caller
-            // and still be INVITED, and its group must still be a
-            // live GROUP conversation (BR-04). Any failure here
-            // returns before a single row was touched.
+            // the invitation must exist and be addressed to the caller
+            // (checked before the lock so NotFound keeps precedence
+            // over GroupNotFound). Any failure here returns before a
+            // single row was touched.
             var invitation = await context.GroupJoinRequests
                 .AsNoTracking()
                 .SingleOrDefaultAsync(
@@ -393,12 +399,25 @@ public sealed class EfGroupRepository : IGroupRepository, IGroupInvitationReposi
             if (invitation is null || invitation.TargetUserId != targetId)
                 return GroupInvitationRespondStatus.NotFound;
 
+            // Lock the GROUP conversation row FOR UPDATE (the
+            // serialization point; same order as ReviewInvitationAsync).
+            // No row → missing, PRIVATE or soft-deleted →
+            // GroupNotFound (no enumeration).
+            var lockedIds = await context.Database
+                .SqlQuery<long>($@"
+                    SELECT ""Id"" AS ""Value""
+                    FROM conversations
+                    WHERE ""Id"" = (SELECT ""conversation_id"" FROM group_join_requests WHERE ""Id"" = {invitationId})
+                      AND ""type"" = {TypeGroup}
+                      AND ""deleted_at"" IS NULL
+                    FOR UPDATE")
+                .ToListAsync(cancellationToken);
+
+            if (lockedIds.Count == 0)
+                return GroupInvitationRespondStatus.GroupNotFound;
+
             if (invitation.Status != StatusInvited)
                 return GroupInvitationRespondStatus.InvalidState;
-
-            if (!await IsActiveGroupAsync(
-                    context, invitation.ConversationId, cancellationToken))
-                return GroupInvitationRespondStatus.GroupNotFound;
 
             // The transition itself: a single conditional UPDATE
             // guarded on status = 'INVITED'. Under READ COMMITTED two
