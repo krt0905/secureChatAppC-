@@ -120,4 +120,15 @@ public interface IGroupRepository
     Task<int> CountActiveMembersAsync(
         long conversationId,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Returns the usernames of all ACTIVE members (left_at IS NULL)
+    /// of the given conversation (M5-T4). Used to resolve online
+    /// sessions for group message delivery — former members
+    /// (left_at != NULL) are never included, so they can never
+    /// receive a live push.
+    /// </summary>
+    Task<IReadOnlyList<string>> GetActiveMemberUsernamesAsync(
+        long conversationId,
+        CancellationToken cancellationToken = default);
 }
