@@ -199,6 +199,32 @@ public sealed class EfGroupRepository : IGroupRepository, IGroupInvitationReposi
         return usernames;
     }
 
+    public async Task<DateTimeOffset?> GetActiveMemberHistoryAccessFromAsync(
+        long conversationId,
+        long accountId,
+        CancellationToken cancellationToken = default)
+    {
+        await using var context =
+            await _contextFactory.CreateDbContextAsync(cancellationToken);
+
+        // Only the ACTIVE membership (left_at IS NULL) authorizes
+        // history access (M5-T5): former members get null (rejected by
+        // the handler) and previous intervals NEVER combine — the
+        // boundary always comes from the single active row
+        // (decision M5-T3-D02). history_access_from is null for the
+        // creator's membership (full history) and set on approval
+        // otherwise (group.created_at when shared, joined_at when not).
+        var membership = await context.ConversationMembers
+            .AsNoTracking()
+            .SingleOrDefaultAsync(
+                cm => cm.ConversationId == conversationId &&
+                      cm.AccountId == accountId &&
+                      cm.LeftAt == null,
+                cancellationToken);
+
+        return membership?.HistoryAccessFrom;
+    }
+
     // ------------------------------------------------------------------
     // Group invitations (M5-T2, P0 GROUP-01 workflow)
     // ------------------------------------------------------------------
