@@ -1,6 +1,7 @@
 using System;
 using System.Collections.ObjectModel;
 using System.IO;
+using System.Linq;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Input;
@@ -12,9 +13,11 @@ namespace Chat.Client.Wpf;
 /// <summary>
 /// M5-T4 group chat window (P0 GROUP-02). One window per GROUP
 /// conversation: sends messages via groups.send (idempotent
-/// operationId) and appends incoming groups.received events for this
-/// conversation. No history button — authorized group history
-/// retrieval is M5-T5 and intentionally out of scope here.
+/// operationId), appends incoming groups.received events for this
+/// conversation, and (M5-T5) loads the authorized group history on
+/// open with keyset pagination ("load older" button). The server
+/// enforces the history_access_from boundary — the window only
+/// renders what the server authorized.
 ///
 /// Theming: only semantic DynamicResource brushes are used, so the
 /// window follows the runtime Dark/Light theme like the other windows.
@@ -29,6 +32,9 @@ public partial class GroupChatWindow : Window
     private readonly HashSet<long> _knownMessageIds = new();
 
     private long? _conversationId;
+    private long? _oldestMessageId;
+    private bool _hasMoreHistory = true;
+    private bool _historyPending;
     private bool _closing;
 
     public GroupChatWindow(
@@ -48,6 +54,9 @@ public partial class GroupChatWindow : Window
 
         _connection.MessageReceived += OnMessageReceived;
         _connection.Disconnected += OnDisconnected;
+
+        // M5-T5: load the authorized history when the window opens.
+        Loaded += async (_, _) => await LoadHistoryAsync(older: false);
     }
 
     private void OnMessageReceived(ChatMessage message)
@@ -82,6 +91,7 @@ public partial class GroupChatWindow : Window
             {
                 StatusText.Text = "Đã mất kết nối với server.";
                 SendButton.IsEnabled = false;
+                HistoryButton.IsEnabled = false;
             }
         });
     }
@@ -160,6 +170,110 @@ public partial class GroupChatWindow : Window
         MessagesList.ScrollIntoView(_messages[^1]);
     }
 
+    // ------------------------------------------------------------------
+    // M5-T5: authorized group history (keyset pagination)
+    // ------------------------------------------------------------------
+
+    private async void HistoryButton_Click(object sender, RoutedEventArgs e)
+    {
+        await LoadHistoryAsync(older: true);
+    }
+
+    private async Task LoadHistoryAsync(bool older)
+    {
+        if (_historyPending)
+            return;
+
+        if (!_conversationId.HasValue)
+        {
+            // No conversation id — nothing to load.
+            _hasMoreHistory = false;
+            HistoryButton.Content = "Đã tải hết lịch sử";
+            HistoryButton.IsEnabled = false;
+            return;
+        }
+
+        if (older && (!_hasMoreHistory || !_oldestMessageId.HasValue))
+            return;
+
+        _historyPending = true;
+        HistoryButton.IsEnabled = false;
+
+        try
+        {
+            Contracts.GroupHistoryResult result = await _connection.GetGroupHistoryAsync(
+                _conversationId.Value,
+                older ? _oldestMessageId : null,
+                limit: 50);
+
+            if (!result.Success)
+            {
+                StatusText.Text = ErrorToVietnamese(result.ErrorCode, result.Message);
+                return;
+            }
+
+            var page = result.Messages
+                .Select(m => new GroupLine(
+                    m.MessageId,
+                    $"[{m.CreatedAtUtc:dd/MM HH:mm}] {m.SenderUsername}: {m.Text}"))
+                .ToList();
+
+            if (!older)
+            {
+                foreach (GroupLine line in page)
+                {
+                    if (_knownMessageIds.Add(line.Id))
+                        _messages.Add(line);
+                }
+            }
+            else
+            {
+                // Server returns each page oldest → newest; insert the
+                // older page at the top of the list.
+                for (int i = page.Count - 1; i >= 0; i--)
+                {
+                    GroupLine line = page[i];
+
+                    if (_knownMessageIds.Add(line.Id))
+                        _messages.Insert(0, line);
+                }
+            }
+
+            long? pageOldestId = result.Messages.Count > 0
+                ? result.Messages.Min(m => m.MessageId)
+                : null;
+
+            if (pageOldestId.HasValue &&
+                (!_oldestMessageId.HasValue ||
+                 pageOldestId.Value < _oldestMessageId.Value))
+            {
+                _oldestMessageId = pageOldestId.Value;
+            }
+
+            _hasMoreHistory = result.HasMore;
+            HistoryButton.Content = _hasMoreHistory
+                ? "Tải tin nhắn cũ hơn"
+                : "Đã tải hết lịch sử";
+
+            if (!older && _messages.Count > 0)
+                MessagesList.ScrollIntoView(_messages[^1]);
+        }
+        catch (Exception ex) when (
+            ex is IOException ||
+            ex is InvalidOperationException ||
+            ex is TimeoutException ||
+            ex is ObjectDisposedException)
+        {
+            StatusText.Text = "Không tải được lịch sử. Vui lòng thử lại.";
+        }
+        finally
+        {
+            _historyPending = false;
+            HistoryButton.IsEnabled =
+                _hasMoreHistory && _connection.IsConnected;
+        }
+    }
+
     /// <summary>
     /// Maps server error codes to clear Vietnamese feedback.
     /// </summary>
@@ -168,7 +282,7 @@ public partial class GroupChatWindow : Window
     {
         "unauthorized" => "Phiên đăng nhập đã hết. Vui lòng đăng nhập lại.",
         "group_not_found" => "Không tìm thấy nhóm này.",
-        "not_member" => "Chỉ thành viên đang hoạt động của nhóm mới có thể gửi tin nhắn.",
+        "not_member" => "Chỉ thành viên đang hoạt động của nhóm mới có thể xem hoặc gửi tin nhắn.",
         "invalid_text" => "Tin nhắn phải chứa 1 đến 4000 ký tự.",
         "invalid_request" => "Yêu cầu không hợp lệ.",
         "operation_conflict" => "Yêu cầu bị từ chối: mã thao tác đã được dùng cho một tin nhắn khác.",
