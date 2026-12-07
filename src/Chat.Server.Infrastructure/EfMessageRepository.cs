@@ -267,6 +267,71 @@ public sealed class EfMessageRepository : IMessageRepository
         return new PrivateHistoryPage(rows, hasMore);
     }
 
+    // ------------------------------------------------------------------
+    // M5-T5: group history (authorized boundary + keyset pagination)
+    // ------------------------------------------------------------------
+
+    public async Task<GroupHistoryPage> GetGroupHistoryAsync(
+        long conversationId,
+        long? beforeId,
+        int limit,
+        DateTimeOffset? historyAccessFrom,
+        CancellationToken cancellationToken = default)
+    {
+        int fetchLimit = Math.Clamp(limit, 1, 50);
+
+        await using var context = await _contextFactory.CreateDbContextAsync(cancellationToken);
+
+        // Keyset pagination on (conversation_id, id DESC) — the same
+        // convention as the private/global history: fetch limit+1 rows
+        // newest first, then re-order the page oldest → newest.
+        // Soft-deleted rows are excluded. The extra row is the hasMore
+        // probe: an exactly-full final page must NOT report
+        // hasMore=true.
+        //
+        // M5-T5 authorization boundary: history_access_from is applied
+        // IN the database query (created_at >= boundary, inclusive per
+        // decision M5-T3-D02) — never by client-side filtering. A
+        // null boundary (creator membership) grants full history.
+        // PostgreSQL timestamptz has microsecond precision and EF Core
+        // maps DateTimeOffset to timestamptz losslessly, so the
+        // inclusive comparison is exact — no rounding leakage.
+        var query = context.Messages
+            .AsNoTracking()
+            .Join(
+                context.Accounts.AsNoTracking(),
+                m => m.SenderAccountId,
+                a => a.Id,
+                (m, a) => new { m.Id, m.SenderAccountId, m.ConversationId, a.Username, m.Content, m.CreatedAt, m.DeletedAt })
+            .Where(x => x.ConversationId == conversationId &&
+                        x.DeletedAt == null &&
+                        (beforeId == null || x.Id < beforeId.Value) &&
+                        (historyAccessFrom == null ||
+                         x.CreatedAt >= historyAccessFrom.Value))
+            .OrderByDescending(x => x.Id)
+            .Take(fetchLimit + 1)
+            .OrderBy(x => x.Id);
+
+        List<PrivateMessageRow> rows = await query
+            .Select(x => new PrivateMessageRow(
+                x.Id,
+                x.SenderAccountId,
+                x.Username,
+                x.Content,
+                x.CreatedAt))
+            .ToListAsync(cancellationToken);
+
+        bool hasMore = rows.Count > fetchLimit;
+
+        if (hasMore)
+        {
+            // Drop the probe row (the oldest of the fetched set).
+            rows.RemoveAt(0);
+        }
+
+        return new GroupHistoryPage(rows, hasMore);
+    }
+
     /// <summary>
     /// True when the DbUpdateException wraps a PostgreSQL unique
     /// violation (SQLSTATE 23505) — same mapping rule as
