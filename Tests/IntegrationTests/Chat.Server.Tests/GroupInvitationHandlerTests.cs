@@ -792,6 +792,20 @@ public class GroupInvitationHandlerTests : IDisposable
             RespondCalls.Add(new RespondCall(invitationId, targetId, accept));
             return Task.FromResult(NextRespondStatus);
         }
+
+        // M5-T3 members (not exercised by the M5-T2 handler tests;
+        // implemented so the fake satisfies the extended interface).
+        public Task<IReadOnlyList<GroupApprovalSummary>>
+            ListPendingApprovalsAsync(
+                long adminId,
+                CancellationToken cancellationToken = default)
+            => Task.FromResult<IReadOnlyList<GroupApprovalSummary>>([]);
+
+        public Task<GroupApprovalStatus> ReviewInvitationAsync(
+            long invitationId, long adminId, bool approve,
+            bool shareAllHistory,
+            CancellationToken cancellationToken = default)
+            => Task.FromResult(GroupApprovalStatus.Success);
     }
 
     /// <summary>Dictionary-backed IAccountRepository fake.</summary>
