@@ -34,6 +34,10 @@ public sealed class EfGroupRepository : IGroupRepository, IGroupInvitationReposi
     private const string StatusInvited = "INVITED";
     private const string StatusWaitingApproval = "WAITING_APPROVAL";
     private const string StatusDeclined = "DECLINED";
+    private const string StatusApproved = "APPROVED";
+    private const string StatusRejected = "REJECTED";
+
+    private const string RoleMember = "MEMBER";
 
     private readonly IDbContextFactory<ChatDbContext> _contextFactory;
 
@@ -455,5 +459,247 @@ public sealed class EfGroupRepository : IGroupRepository, IGroupInvitationReposi
         }
 
         return false;
+    }
+
+    // ------------------------------------------------------------------
+    // Admin approval & membership (M5-T3, P0 GROUP-01 workflow)
+    // ------------------------------------------------------------------
+
+    public async Task<IReadOnlyList<GroupApprovalSummary>>
+        ListPendingApprovalsAsync(
+            long adminId,
+            CancellationToken cancellationToken = default)
+    {
+        await using var context =
+            await _contextFactory.CreateDbContextAsync(cancellationToken);
+
+        // Only WAITING_APPROVAL invitations of groups where the
+        // caller is an ACTIVE ADMIN appear; queues of other groups
+        // are never returned. Decision M5-T3-D01: the invitation
+        // remains listed even if its original inviter has since
+        // left the group (requested_by is historical data only).
+        var rows = await context.GroupJoinRequests
+            .AsNoTracking()
+            .Where(g => g.Status == StatusWaitingApproval &&
+                        g.Conversation.Type == TypeGroup &&
+                        g.Conversation.DeletedAt == null &&
+                        g.Conversation.Members.Any(m =>
+                            m.AccountId == adminId &&
+                            m.Role == RoleAdmin &&
+                            m.LeftAt == null))
+            .OrderBy(g => g.CreatedAt)
+            .ThenBy(g => g.Id)
+            .Select(g => new
+            {
+                g.Id,
+                g.ConversationId,
+                GroupName = g.Conversation.Name,
+                InvitedUsername = g.TargetUser.Username,
+                InviterUsername = g.Requester.Username,
+                g.CreatedAt
+            })
+            .ToListAsync(cancellationToken);
+
+        return rows
+            .Select(r => new GroupApprovalSummary(
+                r.Id,
+                r.ConversationId,
+                r.GroupName ?? string.Empty,
+                r.InvitedUsername,
+                r.InviterUsername,
+                r.CreatedAt))
+            .ToList();
+    }
+
+    public async Task<GroupApprovalStatus> ReviewInvitationAsync(
+        long invitationId,
+        long adminId,
+        bool approve,
+        bool shareAllHistory,
+        CancellationToken cancellationToken = default)
+    {
+        await using var context =
+            await _contextFactory.CreateDbContextAsync(cancellationToken);
+
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+
+        // Concurrency strategy (M5-T3): the GROUP conversation row is
+        // the SERIALIZATION POINT for all membership-mutating
+        // operations. SELECT ... FOR UPDATE on conversations takes a
+        // row lock held until COMMIT, so two concurrent approvals —
+        // of the same or of different invitations — serialize: the
+        // second one re-validates AFTER the first committed and sees
+        // the new member count / new state. This makes the
+        // count-then-insert capacity check race-free (no TOCTOU) and
+        // guarantees the group can never exceed 50 active members.
+        //
+        // LOCKING ORDER (deadlock prevention): every membership-
+        // mutating operation must take locks in this single order:
+        //   1. conversations row (FOR UPDATE) — always FIRST;
+        //   2. group_join_requests row (via the conditional UPDATE);
+        //   3. conversation_members INSERT.
+        // No operation locks members/requests before the conversation
+        // row, so no lock cycle is possible. Future operations
+        // (leave, remove, role change, soft delete) MUST take the
+        // same conversation-row lock first.
+        //
+        // The transaction is validate-then-write-then-commit (the
+        // M5-T2.1 pattern): any failure or early return before COMMIT
+        // rolls back — nothing was ever written, no post-commit
+        // compensation exists.
+        await using IDbContextTransaction transaction =
+            await context.Database.BeginTransactionAsync(cancellationToken);
+
+        try
+        {
+            // Step 1: lock the GROUP conversation row FOR UPDATE (the
+            // serialization point). The raw query resolves the
+            // invitation's conversation, verifies it is a live GROUP
+            // (type = 'GROUP', deleted_at IS NULL) and locks the row
+            // until COMMIT. No row → missing, PRIVATE or soft-deleted
+            // → GroupNotFound (no enumeration).
+            var lockedIds = await context.Database
+                .SqlQuery<long>($@"
+                    SELECT ""Id"" AS ""Value""
+                    FROM conversations
+                    WHERE ""Id"" = (SELECT ""conversation_id"" FROM group_join_requests WHERE ""Id"" = {invitationId})
+                      AND ""type"" = {TypeGroup}
+                      AND ""deleted_at"" IS NULL
+                    FOR UPDATE")
+                .ToListAsync(cancellationToken);
+
+            if (lockedIds.Count == 0)
+                return GroupApprovalStatus.GroupNotFound;
+
+            long conversationId = lockedIds[0];
+
+            var groupEntity = await context.Conversations
+                .SingleAsync(c => c.Id == conversationId, cancellationToken);
+
+            // Step 2a: the caller must be an ACTIVE ADMIN of THIS
+            // group (MEMBER, former member and other-group admins
+            // all fail identically — no enumeration).
+            bool callerIsAdmin = await context.ConversationMembers
+                .AnyAsync(cm => cm.ConversationId == conversationId &&
+                                cm.AccountId == adminId &&
+                                cm.Role == RoleAdmin &&
+                                cm.LeftAt == null,
+                           cancellationToken);
+
+            if (!callerIsAdmin)
+                return GroupApprovalStatus.NotAdmin;
+
+            // Step 2b: the invitation must exist in this group and be
+            // WAITING_APPROVAL. Decision M5-T3-D01: the original
+            // inviter's current membership is irrelevant — the
+            // invitation stays valid even if the inviter left.
+            var invitation = await context.GroupJoinRequests
+                .SingleOrDefaultAsync(
+                    g => g.Id == invitationId &&
+                         g.ConversationId == conversationId,
+                    cancellationToken);
+
+            if (invitation is null)
+                return GroupApprovalStatus.NotFound;
+
+            if (invitation.Status != StatusWaitingApproval)
+                return GroupApprovalStatus.InvalidState;
+
+            // Step 2c: the target must not already be an ACTIVE
+            // member (a past membership with left_at != NULL does not
+            // block — rejoin creates a NEW interval).
+            bool targetIsActive = await context.ConversationMembers
+                .AnyAsync(cm => cm.ConversationId == conversationId &&
+                                cm.AccountId == invitation.TargetUserId &&
+                                cm.LeftAt == null,
+                           cancellationToken);
+
+            if (targetIsActive)
+                return GroupApprovalStatus.AlreadyMember;
+
+            if (!approve)
+            {
+                // REJECTED: reviewer metadata set, share_all_history
+                // forced false (meaningless for a rejected request),
+                // NO membership row. The conditional UPDATE guarded
+                // on WAITING_APPROVAL makes approve-vs-reject races
+                // single-winner.
+                int rejected = await context.GroupJoinRequests
+                    .Where(g => g.Id == invitationId &&
+                                g.Status == StatusWaitingApproval)
+                    .ExecuteUpdateAsync(setters => setters
+                        .SetProperty(g => g.Status, StatusRejected)
+                        .SetProperty(g => g.ReviewedBy, adminId)
+                        .SetProperty(g => g.ReviewedAt, now)
+                        .SetProperty(g => g.ShareAllHistory, false),
+                        cancellationToken);
+
+                if (rejected == 0)
+                    return GroupApprovalStatus.InvalidState;
+
+                await transaction.CommitAsync(cancellationToken);
+                return GroupApprovalStatus.Success;
+            }
+
+            // Steps 3-4: capacity check. Under the conversation-row
+            // lock this count-then-insert sequence is race-free: any
+            // concurrent approval blocks on the row lock until this
+            // transaction commits, then re-validates.
+            int activeMembers = await context.ConversationMembers
+                .CountAsync(cm => cm.ConversationId == conversationId &&
+                                  cm.LeftAt == null,
+                            cancellationToken);
+
+            if (activeMembers >= GroupRules.MaxMembers)
+                return GroupApprovalStatus.GroupFull;
+
+            // Step 5: conditional UPDATE to APPROVED with reviewer
+            // metadata and the admin's history-sharing choice.
+            int affected = await context.GroupJoinRequests
+                .Where(g => g.Id == invitationId &&
+                            g.Status == StatusWaitingApproval)
+                .ExecuteUpdateAsync(setters => setters
+                    .SetProperty(g => g.Status, StatusApproved)
+                    .SetProperty(g => g.ReviewedBy, adminId)
+                    .SetProperty(g => g.ReviewedAt, now)
+                    .SetProperty(g => g.ShareAllHistory, shareAllHistory),
+                    cancellationToken);
+
+            if (affected == 0)
+                return GroupApprovalStatus.InvalidState;
+
+            // Step 6: the membership row — SAME transaction, so
+            // APPROVED-without-membership and membership-without-
+            // APPROVED are both impossible. history_access_from per
+            // decision M5-T3-D02: group created_at when history is
+            // shared, else the new membership's joined_at. Rejoin
+            // always creates a NEW interval (old rows are never
+            // reactivated — UX_conversation_members_active would
+            // also reject that).
+            context.ConversationMembers.Add(new ConversationMemberEntity
+            {
+                ConversationId = conversationId,
+                AccountId = invitation.TargetUserId,
+                Role = RoleMember,
+                JoinedAt = now,
+                LeftAt = null,
+                HistoryAccessFrom = shareAllHistory
+                    ? groupEntity.CreatedAt
+                    : now,
+                LastReadMessageId = null
+            });
+
+            await context.SaveChangesAsync(cancellationToken);
+
+            await transaction.CommitAsync(cancellationToken);
+            return GroupApprovalStatus.Success;
+        }
+        catch
+        {
+            // Any storage failure before COMMIT leaves the invitation
+            // and the membership table exactly as they were.
+            await transaction.RollbackAsync(CancellationToken.None);
+            throw;
+        }
     }
 }
