@@ -99,6 +99,19 @@ public static class MessageTypes
     public const string PrivateHistoryGet = "private.history_get";
     public const string PrivateHistoryResult = "private.history_result";
 
+    // Conversation list (M4-T6, P0 MSG-03).
+    // conversations.list        — list the caller's own PRIVATE
+    //                             conversations (active participant
+    //                             only; resolved from the authenticated
+    //                             identity, never client input).
+    // conversations.list_result — response: one row per conversation
+    //                             with the other participant's public
+    //                             data, last message preview and last
+    //                             activity timestamp, ordered by most
+    //                             recent activity.
+    public const string ConversationsList = "conversations.list";
+    public const string ConversationsListResult = "conversations.list_result";
+
     // Errors
     public const string Error = "error";
 }
