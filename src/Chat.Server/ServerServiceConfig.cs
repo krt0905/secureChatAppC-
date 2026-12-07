@@ -89,6 +89,13 @@ public static class ServerServiceConfig
         // M5-T1: group creation (one message type — groups.create).
         services.AddSingleton<GroupsCreateHandler>();
 
+        // M5-T2: group invitations (one message type each —
+        // groups.invite, groups.list_invitations,
+        // groups.respond_invitation).
+        services.AddSingleton<GroupInviteHandler>();
+        services.AddSingleton<GroupListInvitationsHandler>();
+        services.AddSingleton<GroupRespondInvitationHandler>();
+
         // M3-T4: avatar file transfer. The token service and storage
         // are singletons so issued tickets and stored files outlive
         // individual connections. M3-T4.1: the advertised transfer
@@ -121,6 +128,9 @@ public static class ServerServiceConfig
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<PrivateHistoryHandler>());
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<ConversationsListHandler>());
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<GroupsCreateHandler>());
+        services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<GroupInviteHandler>());
+        services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<GroupListInvitationsHandler>());
+        services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<GroupRespondInvitationHandler>());
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<AvatarUploadTokenMessageHandler>());
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<AvatarDownloadTokenMessageHandler>());
 
