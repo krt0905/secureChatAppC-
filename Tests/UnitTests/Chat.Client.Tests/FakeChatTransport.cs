@@ -805,6 +805,63 @@ internal sealed class FakeChatTransport : IChatTransport
                 : "Invitation declined."));
     }
 
+    // M5-T3: admin approval fake. Returns the configured result (or
+    // an unauthorized failure when FailPrivateRequests is set) and
+    // records the outgoing frame in Sent like the other methods.
+    public Contracts.GroupsApprovalResult? GroupApprovalResult { get; set; }
+
+    public bool FailGroupApprovals { get; set; }
+
+    private Contracts.GroupsApprovalResult ApprovalResponse(
+        string message) =>
+        GroupApprovalResult ??
+        new Contracts.GroupsApprovalResult(
+            true, "ok", message, []);
+
+    public Task<Contracts.GroupsApprovalResult> ListGroupApprovalsAsync(
+        CancellationToken cancellationToken = default)
+    {
+        ChatMessage request = ChatPayload.Create(
+            MessageTypes.GroupsListApprovals,
+            new Contracts.GroupListApprovalsRequest());
+
+        Sent.Add(request);
+
+        if (FailPrivateRequests || FailGroupApprovals)
+        {
+            return Task.FromResult(new Contracts.GroupsApprovalResult(
+                false, "unauthorized", "Authentication required.", []));
+        }
+
+        return Task.FromResult(
+            ApprovalResponse("You have no pending approvals."));
+    }
+
+    public Task<Contracts.GroupsApprovalResult> ReviewGroupInvitationAsync(
+        long invitationId,
+        bool approve,
+        bool shareAllHistory,
+        CancellationToken cancellationToken = default)
+    {
+        ChatMessage request = ChatPayload.Create(
+            MessageTypes.GroupsReviewInvitation,
+            new Contracts.GroupReviewInvitationRequest(
+                invitationId, approve, shareAllHistory));
+
+        Sent.Add(request);
+
+        if (FailPrivateRequests || FailGroupApprovals)
+        {
+            return Task.FromResult(new Contracts.GroupsApprovalResult(
+                false, "unauthorized", "Authentication required.", []));
+        }
+
+        return Task.FromResult(ApprovalResponse(
+            approve
+                ? "Invitation approved. The member has been added."
+                : "Invitation rejected."));
+    }
+
     /// <summary>Simulates a connection drop.</summary>
     public void SimulateDisconnect()
     {
