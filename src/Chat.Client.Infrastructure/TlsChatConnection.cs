@@ -546,6 +546,29 @@ public sealed class TlsChatConnection : IChatTransport
     }
 
     /// <summary>
+    /// Sends groups.history_get and awaits the correlated
+    /// groups.history_result (15 s timeout). M5-T5. Keyset pagination:
+    /// beforeMessageId=null returns the newest page; limit is clamped
+    /// server-side to 1..50.
+    /// </summary>
+    public async Task<Contracts.GroupHistoryResult> GetGroupHistoryAsync(
+        long conversationId,
+        long? beforeMessageId,
+        int? limit,
+        CancellationToken cancellationToken = default)
+    {
+        ChatMessage response = await SendProfileRequestAsync(
+            MessageTypes.GroupsHistoryGet,
+            new Contracts.GroupHistoryRequest(
+                conversationId, beforeMessageId, limit),
+            cancellationToken);
+
+        return response.GetPayload<Contracts.GroupHistoryResult>()
+            ?? new Contracts.GroupHistoryResult(
+                false, "unavailable", "Empty response from server.", [], false);
+    }
+
+    /// <summary>
     /// Requests a single-use avatar upload token (M3-T4). The token
     /// response is correlated by RequestId like the profile flow.
     /// </summary>
@@ -809,7 +832,9 @@ public sealed class TlsChatConnection : IChatTransport
                     // groups.received is NOT whitelisted — it is an
                     // unsolicited server-push event and must reach the
                     // MessageReceived subscribers.
-                    message.Type == MessageTypes.GroupsSendResult)
+                    // M5-T5: groups.history_result joins the same map.
+                    message.Type == MessageTypes.GroupsSendResult ||
+                    message.Type == MessageTypes.GroupsHistoryResult)
                 {
                     if (_pendingProfile.TryGetValue(
                             message.RequestId, out var profileWaiter))
