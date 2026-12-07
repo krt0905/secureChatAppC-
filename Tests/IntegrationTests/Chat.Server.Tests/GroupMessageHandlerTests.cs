@@ -670,6 +670,30 @@ internal sealed class FakeGroupMessagingGroupRepository : IGroupRepository
                 ? m
                 : []);
     }
+
+    /// <summary>Active membership history boundary per (conversation,
+    /// username) — null means NO active membership (rejected).</summary>
+    public Dictionary<long, Dictionary<string, DateTimeOffset?>> HistoryAccess { get; } = new();
+
+    public Task<DateTimeOffset?> GetActiveMemberHistoryAccessFromAsync(
+        long conversationId, long accountId,
+        CancellationToken cancellationToken = default)
+    {
+        if (!UsernameById.TryGetValue(accountId, out string? username))
+            return Task.FromResult<DateTimeOffset?>(null);
+
+        bool isActive = ActiveMembers.TryGetValue(conversationId, out var m) &&
+            m.Contains(username, StringComparer.OrdinalIgnoreCase);
+
+        if (!isActive)
+            return Task.FromResult<DateTimeOffset?>(null);
+
+        return Task.FromResult(
+            HistoryAccess.TryGetValue(conversationId, out var byUser) &&
+            byUser.TryGetValue(username, out var boundary)
+                ? boundary
+                : (DateTimeOffset?)DateTimeOffset.MinValue);
+    }
 }
 
 /// <summary>Dictionary-backed IAccountRepository fake for the M5-T4
