@@ -502,6 +502,106 @@ public static class Contracts
     }
 
     // ------------------------------------------------------------------
+    // Group invitations (M5-T2, P0 GROUP-01 workflow)
+    // ------------------------------------------------------------------
+
+    /// <summary>Payload for "groups.invite" — an ACTIVE group member
+    /// (ADMIN or MEMBER) invites a user by username into an active
+    /// GROUP. The inviter resolves from the authenticated identity;
+    /// the target is resolved server-side from the username
+    /// (normalized) — client-supplied account ids are never trusted.
+    /// The invitation is stored as INVITED; membership creation
+    /// happens only after admin approval (M5-T3).</summary>
+    public sealed record GroupInviteRequest(
+        long ConversationId,
+        string TargetUsername);
+
+    /// <summary>Payload for "groups.list_invitations". Empty — the
+    /// server always returns the CALLER's incoming invitations; the
+    /// target resolves from the authenticated identity and there is
+    /// no way to address another user's invitation inbox.</summary>
+    public sealed record GroupListInvitationsRequest();
+
+    /// <summary>Payload for "groups.respond_invitation". Accept=true
+    /// moves INVITED → WAITING_APPROVAL (admin approval is M5-T3);
+    /// Accept=false moves INVITED → DECLINED. Only the invited
+    /// target may respond (enforced server-side).</summary>
+    public sealed record GroupRespondInvitationRequest(
+        long InvitationId,
+        bool Accept);
+
+    /// <summary>One incoming group invitation inside
+    /// "groups.invitation_result". Public data only: the group name,
+    /// the inviter's username and the creation time.</summary>
+    public sealed record GroupInvitationItem(
+        long InvitationId,
+        long ConversationId,
+        string GroupName,
+        string InviterUsername,
+        DateTimeOffset CreatedAtUtc,
+        string Status);
+
+    /// <summary>Payload for "groups.invitation_result" — the single
+    /// response type for groups.invite, groups.list_invitations and
+    /// groups.respond_invitation. Success=false carries an ErrorCode
+    /// (see GroupInvitationStatus) and an empty list; Items is
+    /// non-empty only for a successful list_invitations.</summary>
+    public sealed record GroupsInvitationResult(
+        bool Success,
+        string ErrorCode,
+        string Message,
+        IReadOnlyList<GroupInvitationItem> Items);
+
+    /// <summary>Outcome codes for group invitations (M5-T2).</summary>
+    public static class GroupInvitationStatus
+    {
+        /// <summary>The operation succeeded.</summary>
+        public const string Ok = "ok";
+
+        /// <summary>Authentication required.</summary>
+        public const string Unauthorized = "unauthorized";
+
+        /// <summary>The conversation does not exist, is PRIVATE, or
+        /// is soft-deleted (no enumeration of other groups).</summary>
+        public const string GroupNotFound = "group_not_found";
+
+        /// <summary>The invited account does not exist.</summary>
+        public const string TargetNotFound = "target_not_found";
+
+        /// <summary>The caller addressed themselves.</summary>
+        public const string SelfInvite = "self_invite";
+
+        /// <summary>The target is already an ACTIVE member of the
+        /// group (a past membership with left_at != NULL does not
+        /// count).</summary>
+        public const string AlreadyMember = "already_member";
+
+        /// <summary>An active invitation (INVITED or
+        /// WAITING_APPROVAL) already exists for the same
+        /// (conversation, target) — enforced by
+        /// UX_group_join_requests_active.</summary>
+        public const string DuplicateInvitation = "duplicate_invitation";
+
+        /// <summary>The caller is not an ACTIVE member of the group
+        /// (covers former members with left_at != NULL).</summary>
+        public const string NotMember = "not_member";
+
+        /// <summary>The invitation id does not exist or is not
+        /// addressed to the caller.</summary>
+        public const string InvitationNotFound = "invitation_not_found";
+
+        /// <summary>The invitation is no longer INVITED (invalid
+        /// state transition — never silently accepted).</summary>
+        public const string InvalidState = "invalid_state";
+
+        /// <summary>Malformed request payload.</summary>
+        public const string InvalidRequest = "invalid_request";
+
+        /// <summary>Transient storage failure.</summary>
+        public const string Unavailable = "unavailable";
+    }
+
+    // ------------------------------------------------------------------
     // Errors
     // ------------------------------------------------------------------
 
