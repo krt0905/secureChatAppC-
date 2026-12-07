@@ -339,66 +339,103 @@ public sealed class EfGroupRepository : IGroupRepository, IGroupInvitationReposi
         DateTimeOffset now = DateTimeOffset.UtcNow;
         string newStatus = accept ? StatusWaitingApproval : StatusDeclined;
 
-        // Concurrency strategy: a SINGLE conditional UPDATE guarded
-        // on status = 'INVITED' (and target_user_id = caller) with an
-        // affected-rows check. Two contradictory responses race on
-        // the same row-level UPDATE — exactly one UPDATE matches the
-        // INVITED guard and commits; the loser observes 0 affected
-        // rows and re-reads the row to distinguish NotFound from
-        // InvalidState. No unsafe read-then-write window exists.
+        // Concurrency strategy (M5-T2.1): the invitation re-read, the
+        // group-state validation and the conditional UPDATE all run
+        // inside ONE explicit database transaction. The UPDATE is
+        // still guarded on status = 'INVITED' (and target_user_id =
+        // caller) with an affected-rows check, so two contradictory
+        // responses race on the same row-level UPDATE — exactly one
+        // UPDATE matches the INVITED guard; the loser observes 0
+        // affected rows and re-reads to distinguish NotFound from
+        // InvalidState. Because the group check happens BEFORE the
+        // UPDATE and inside the same transaction, a failed operation
+        // can never leave a partially updated invitation: the
+        // transaction is rolled back and nothing was ever written.
+        // There is no best-effort compensation after a commit.
+        //
+        // Isolation note: under PostgreSQL READ COMMITTED the
+        // re-read and the UPDATE are two separate statements, so a
+        // group soft-delete that commits between them is still
+        // possible (the UPDATE itself is not re-validated against
+        // the conversations table). The conditional UPDATE therefore
+        // remains the authoritative state-transition guard; the
+        // in-transaction group check eliminates the common
+        // already-deleted case atomically. Full protection against a
+        // soft-delete committing in that window requires a
+        // coordinated locking protocol with the (future) group
+        // deletion operation — documented in the M5-T2.1 report as
+        // an explicit remaining risk, not claimed as solved here.
         //
         // BR-10/BR-11: responded_at = server time; reviewed_by and
         // reviewed_at stay NULL (CK_group_join_requests_review
         // requires them NULL for non-APPROVED/REJECTED statuses).
         // BR-15: no conversation_members row is ever written here.
-        int affected = await context.GroupJoinRequests
-            .Where(g => g.Id == invitationId &&
-                        g.TargetUserId == targetId &&
-                        g.Status == StatusInvited)
-            .ExecuteUpdateAsync(setters => setters
-                .SetProperty(g => g.Status, newStatus)
-                .SetProperty(g => g.RespondedAt, now),
-                cancellationToken);
+        await using IDbContextTransaction transaction =
+            await context.Database.BeginTransactionAsync(cancellationToken);
 
-        if (affected > 0)
+        try
         {
-            // BR-04: the group must still be a live GROUP conversation
-            // when the invitation advances. The conditional UPDATE
-            // already committed the response; if the group vanished
-            // between invite and respond, roll the response back so
-            // the invitation stays INVITED (fail-closed).
+            // Authorization + state pre-check inside the transaction:
+            // the invitation must exist, be addressed to the caller
+            // and still be INVITED, and its group must still be a
+            // live GROUP conversation (BR-04). Any failure here
+            // returns before a single row was touched.
             var invitation = await context.GroupJoinRequests
                 .AsNoTracking()
-                .SingleAsync(g => g.Id == invitationId, cancellationToken);
+                .SingleOrDefaultAsync(
+                    g => g.Id == invitationId,
+                    cancellationToken);
+
+            if (invitation is null || invitation.TargetUserId != targetId)
+                return GroupInvitationRespondStatus.NotFound;
+
+            if (invitation.Status != StatusInvited)
+                return GroupInvitationRespondStatus.InvalidState;
 
             if (!await IsActiveGroupAsync(
                     context, invitation.ConversationId, cancellationToken))
-            {
-                await context.GroupJoinRequests
-                    .Where(g => g.Id == invitationId)
-                    .ExecuteUpdateAsync(setters => setters
-                        .SetProperty(g => g.Status, StatusInvited)
-                        .SetProperty(g => g.RespondedAt, (DateTimeOffset?)null),
-                        CancellationToken.None);
-
                 return GroupInvitationRespondStatus.GroupNotFound;
+
+            // The transition itself: a single conditional UPDATE
+            // guarded on status = 'INVITED'. Under READ COMMITTED two
+            // concurrent responses serialize on the row lock; the
+            // second one re-evaluates the WHERE clause against the
+            // committed new status, matches 0 rows and loses.
+            int affected = await context.GroupJoinRequests
+                .Where(g => g.Id == invitationId &&
+                            g.TargetUserId == targetId &&
+                            g.Status == StatusInvited)
+                .ExecuteUpdateAsync(setters => setters
+                    .SetProperty(g => g.Status, newStatus)
+                    .SetProperty(g => g.RespondedAt, now),
+                    cancellationToken);
+
+            if (affected == 0)
+            {
+                // Lost the race (or raced with a state change): the
+                // transaction wrote nothing — dispose rolls it back.
+                var existing = await context.GroupJoinRequests
+                    .AsNoTracking()
+                    .SingleOrDefaultAsync(
+                        g => g.Id == invitationId,
+                        cancellationToken);
+
+                return existing is null || existing.TargetUserId != targetId
+                    ? GroupInvitationRespondStatus.NotFound
+                    : GroupInvitationRespondStatus.InvalidState;
             }
 
+            await transaction.CommitAsync(cancellationToken);
             return GroupInvitationRespondStatus.Success;
         }
-
-        // 0 affected rows: either the invitation does not exist / is
-        // not addressed to the caller (NotFound), or it is no longer
-        // INVITED (InvalidState). Re-read to distinguish — the read
-        // is authorization-safe because both outcomes are generic.
-        var existing = await context.GroupJoinRequests
-            .AsNoTracking()
-            .SingleOrDefaultAsync(g => g.Id == invitationId, cancellationToken);
-
-        if (existing is null || existing.TargetUserId != targetId)
-            return GroupInvitationRespondStatus.NotFound;
-
-        return GroupInvitationRespondStatus.InvalidState;
+        catch
+        {
+            // Any storage failure before COMMIT leaves the invitation
+            // exactly as it was — the transaction is rolled back
+            // (explicitly here, implicitly by dispose otherwise).
+            await transaction.RollbackAsync(CancellationToken.None);
+            throw;
+        }
     }
 
     /// <summary>
