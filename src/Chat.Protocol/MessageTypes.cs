@@ -122,6 +122,22 @@ public static class MessageTypes
     public const string GroupsCreate = "groups.create";
     public const string GroupsCreateResult = "groups.create_result";
 
+    // Group invitations (M5-T2, P0 GROUP-01 workflow).
+    // groups.invite             — an ACTIVE group member (ADMIN or
+    //                             MEMBER) invites a user by username
+    //                             into an active GROUP.
+    // groups.list_invitations   — list the CALLER's incoming
+    //                             invitations (target resolves from
+    //                             the authenticated identity).
+    // groups.respond_invitation — the invited target accepts
+    //                             (INVITED → WAITING_APPROVAL) or
+    //                             declines (INVITED → DECLINED).
+    // groups.invitation_result  — single response type for all three.
+    public const string GroupsInvite = "groups.invite";
+    public const string GroupsListInvitations = "groups.list_invitations";
+    public const string GroupsRespondInvitation = "groups.respond_invitation";
+    public const string GroupsInvitationResult = "groups.invitation_result";
+
     // Errors
     public const string Error = "error";
 }
