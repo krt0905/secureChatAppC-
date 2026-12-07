@@ -40,6 +40,11 @@ public static class InfrastructureServiceConfig
         // conversation_members tables from the M2-T2 schema).
         services.AddSingleton<IConversationRepository, EfConversationRepository>();
 
+        // M5-T1: group-creation persistence (same conversations /
+        // conversation_members tables; atomic conversation + creator
+        // ADMIN membership transaction).
+        services.AddSingleton<IGroupRepository, EfGroupRepository>();
+
         return services;
     }
 }
