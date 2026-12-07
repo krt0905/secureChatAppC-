@@ -280,6 +280,7 @@ public partial class PrivateChatWindow : Window
         "blocked" => "Không thể gửi tin nhắn đến người dùng này.",
         "invalid_text" => "Tin nhắn phải chứa 1 đến 4000 ký tự.",
         "invalid_request" => "Yêu cầu không hợp lệ.",
+        "operation_conflict" => "Yêu cầu bị từ chối: mã thao tác đã được dùng cho một tin nhắn khác.",
         "unavailable" => "Máy chủ tạm thời không phản hồi. Vui lòng thử lại.",
         _ => serverMessage
     };
