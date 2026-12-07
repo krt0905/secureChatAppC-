@@ -862,6 +862,70 @@ internal sealed class FakeChatTransport : IChatTransport
                 : "Invitation rejected."));
     }
 
+    // M5-T4: group messaging fake. Returns the configured result (or
+    // an unauthorized failure when FailPrivateRequests is set) and
+    // records the outgoing frame in Sent like the other methods.
+    public Contracts.GroupSendResult? GroupSendResult { get; set; }
+
+    public bool FailGroupSend { get; set; }
+
+    public Task<Contracts.GroupSendResult> SendGroupMessageAsync(
+        long conversationId,
+        Guid operationId,
+        string text,
+        CancellationToken cancellationToken = default)
+    {
+        ChatMessage request = ChatPayload.Create(
+            MessageTypes.GroupsSend,
+            new Contracts.GroupSendRequest(
+                conversationId, operationId, text));
+
+        Sent.Add(request);
+
+        if (FailPrivateRequests || FailGroupSend)
+        {
+            return Task.FromResult(new Contracts.GroupSendResult(
+                false, "unauthorized", "Authentication required.",
+                0, 0, operationId, DateTimeOffset.MinValue));
+        }
+
+        return Task.FromResult(GroupSendResult ??
+            new Contracts.GroupSendResult(
+                true, "ok", "Message sent.",
+                1, conversationId, operationId, DateTimeOffset.UtcNow));
+    }
+
+    /// <summary>
+    /// Simulates the server pushing a groups.received event to the
+    /// MessageReceived subscribers (M5-T4).
+    /// </summary>
+    public void SimulateIncomingGroupMessage(
+        long messageId,
+        long conversationId,
+        string groupName,
+        long senderAccountId,
+        string senderUsername,
+        string text)
+    {
+        ChatMessage push = new()
+        {
+            Type = MessageTypes.GroupsReceived,
+            RequestId = string.Empty,
+            Payload = JsonSerializer.SerializeToElement(
+                new Contracts.GroupReceivedEvent(
+                    messageId,
+                    conversationId,
+                    groupName,
+                    senderAccountId,
+                    senderUsername,
+                    text,
+                    DateTimeOffset.UtcNow),
+                Chat.Protocol.ChatMessageExtensions.SerializerOptions)
+        };
+
+        MessageReceived?.Invoke(push);
+    }
+
     /// <summary>Simulates a connection drop.</summary>
     public void SimulateDisconnect()
     {
