@@ -895,6 +895,49 @@ internal sealed class FakeChatTransport : IChatTransport
                 1, conversationId, operationId, DateTimeOffset.UtcNow));
     }
 
+    // M5-T5: group history fake. Returns the configured rows (or an
+    // unauthorized failure when FailPrivateRequests is set) and records
+    // the outgoing frame in Sent like the other methods.
+    public List<Contracts.GroupMessageItem> GroupMessages { get; } = new();
+
+    public bool FailGroupHistory { get; set; }
+
+    public Task<Contracts.GroupHistoryResult> GetGroupHistoryAsync(
+        long conversationId,
+        long? beforeMessageId,
+        int? limit,
+        CancellationToken cancellationToken = default)
+    {
+        ChatMessage request = ChatPayload.Create(
+            MessageTypes.GroupsHistoryGet,
+            new Contracts.GroupHistoryRequest(
+                conversationId, beforeMessageId, limit));
+
+        Sent.Add(request);
+
+        if (FailPrivateRequests || FailGroupHistory)
+        {
+            return Task.FromResult(new Contracts.GroupHistoryResult(
+                false, "unauthorized", "Authentication required.", [], false));
+        }
+
+        int fetchLimit = Math.Clamp(limit ?? 50, 1, 50);
+
+        var page = GroupMessages
+            .Where(m => m.MessageId < (beforeMessageId ?? long.MaxValue))
+            .OrderByDescending(m => m.MessageId)
+            .Take(fetchLimit)
+            .OrderBy(m => m.MessageId)
+            .ToList();
+
+        bool hasMore = GroupMessages.Count > 0 &&
+            GroupMessages.Min(m => m.MessageId) <
+            (page.Count > 0 ? page[0].MessageId : long.MaxValue);
+
+        return Task.FromResult(new Contracts.GroupHistoryResult(
+            true, "ok", "History loaded.", page, hasMore));
+    }
+
     /// <summary>
     /// Simulates the server pushing a groups.received event to the
     /// MessageReceived subscribers (M5-T4).
