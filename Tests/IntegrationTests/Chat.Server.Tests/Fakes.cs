@@ -42,6 +42,9 @@ internal sealed class FakeMessageRepository : IMessageRepository
 
     public List<SavedMessage> HistoryResult { get; set; } = new();
 
+    /// <summary>HasMore returned by GetHistoryAsync (M4-T5.2 contract).</summary>
+    public bool HistoryHasMore { get; set; }
+
     public bool ThrowOnSave { get; set; }
 
     public bool ThrowOnGetHistory { get; set; }
@@ -60,14 +63,14 @@ internal sealed class FakeMessageRepository : IMessageRepository
         return Task.FromResult(SavedResult);
     }
 
-    public Task<List<SavedMessage>> GetHistoryAsync(
+    public Task<GlobalHistoryPage> GetHistoryAsync(
         long? beforeId, int limit, CancellationToken cancellationToken = default)
     {
         if (ThrowOnGetHistory)
             throw new Npgsql.NpgsqlException();
 
         HistoryCalls.Add((beforeId, limit));
-        return Task.FromResult(HistoryResult);
+        return Task.FromResult(new GlobalHistoryPage(HistoryResult, HistoryHasMore));
     }
 
     // ------------------------------------------------------------------
