@@ -84,6 +84,12 @@ public partial class GroupCreationWindow : Window
                 StatusText.Text = $"Đã tạo nhóm \"{result.GroupName}\".";
                 GroupNameBox.Clear();
                 GroupNameBox.Focus();
+
+                // M5-T2: enable the invite flow for the group that was
+                // just created (the client knows its conversation id).
+                InvitePanel.Visibility = Visibility.Visible;
+                InviteButton.IsEnabled = true;
+                InviteUsernameBox.Focus();
             }
             else
             {
@@ -126,4 +132,83 @@ public partial class GroupCreationWindow : Window
     {
         Close();
     }
+
+    // ------------------------------------------------------------------
+    // M5-T2: invite a user into the group that was just created
+    // ------------------------------------------------------------------
+
+    private async void InviteButton_Click(
+        object sender, RoutedEventArgs e)
+    {
+        if (CreatedConversationId is not long conversationId)
+        {
+            StatusText.Text = "Hãy tạo nhóm trước khi mời người dùng.";
+            return;
+        }
+
+        string username = InviteUsernameBox.Text.Trim();
+
+        if (username.Length == 0)
+        {
+            StatusText.Text = "Vui lòng nhập tên đăng nhập cần mời.";
+            return;
+        }
+
+        InviteButton.IsEnabled = false;
+        StatusText.Text = $"Đang mời {username} vào nhóm...";
+
+        try
+        {
+            Contracts.GroupsInvitationResult result =
+                await _connection.InviteToGroupAsync(conversationId, username);
+
+            if (result.Success)
+            {
+                StatusText.Text = $"Đã gửi lời mời vào nhóm cho {username}.";
+                InviteUsernameBox.Clear();
+                InviteUsernameBox.Focus();
+            }
+            else
+            {
+                StatusText.Text = InvitationErrorToVietnamese(
+                    result.ErrorCode, result.Message);
+            }
+        }
+        catch (Exception ex) when (
+            ex is IOException ||
+            ex is InvalidOperationException ||
+            ex is TimeoutException ||
+            ex is ObjectDisposedException)
+        {
+            StatusText.Text = "Không gửi được lời mời. Vui lòng thử lại.";
+        }
+        finally
+        {
+            InviteButton.IsEnabled = true;
+        }
+    }
+
+    /// <summary>Maps invitation error codes to Vietnamese feedback
+    /// (same convention as GroupInvitationsWindow).</summary>
+    private static string InvitationErrorToVietnamese(
+        string errorCode, string serverMessage) => errorCode switch
+    {
+        Contracts.GroupInvitationStatus.Unauthorized =>
+            "Phiên đăng nhập đã hết. Vui lòng đăng nhập lại.",
+        Contracts.GroupInvitationStatus.GroupNotFound =>
+            "Nhóm không còn tồn tại.",
+        Contracts.GroupInvitationStatus.TargetNotFound =>
+            "Không tìm thấy người dùng này.",
+        Contracts.GroupInvitationStatus.SelfInvite =>
+            "Bạn không thể tự mời chính mình.",
+        Contracts.GroupInvitationStatus.AlreadyMember =>
+            "Người này đã là thành viên của nhóm.",
+        Contracts.GroupInvitationStatus.DuplicateInvitation =>
+            "Đã có lời mời đang chờ cho người dùng này.",
+        Contracts.GroupInvitationStatus.NotMember =>
+            "Chỉ thành viên của nhóm mới có thể mời người khác.",
+        Contracts.GroupInvitationStatus.Unavailable =>
+            "Máy chủ tạm thời không phản hồi. Vui lòng thử lại.",
+        _ => serverMessage
+    };
 }
