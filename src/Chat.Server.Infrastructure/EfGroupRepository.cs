@@ -179,6 +179,26 @@ public sealed class EfGroupRepository : IGroupRepository, IGroupInvitationReposi
                 cancellationToken);
     }
 
+    public async Task<IReadOnlyList<string>> GetActiveMemberUsernamesAsync(
+        long conversationId,
+        CancellationToken cancellationToken = default)
+    {
+        await using var context =
+            await _contextFactory.CreateDbContextAsync(cancellationToken);
+
+        // Only ACTIVE memberships (left_at IS NULL) resolve to a
+        // username — former members are excluded so they never
+        // receive a live group push (M5-T4 delivery rule).
+        List<string> usernames = await context.ConversationMembers
+            .AsNoTracking()
+            .Where(cm => cm.ConversationId == conversationId &&
+                         cm.LeftAt == null)
+            .Select(cm => cm.Account.Username)
+            .ToListAsync(cancellationToken);
+
+        return usernames;
+    }
+
     // ------------------------------------------------------------------
     // Group invitations (M5-T2, P0 GROUP-01 workflow)
     // ------------------------------------------------------------------
