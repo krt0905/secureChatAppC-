@@ -21,10 +21,13 @@
 | Attachment | 100MB streaming, separate TLS channel, SHA-256 integrity, partitioned local storage | Earlier generic file transfer |
 | Reaction/read | One emoji per user/message; unread derived from last-read message cursor | Per-message read-state design |
 | Priority | P0 Core, P1 later, P2 deferred; auto reconnect P1; 50 concurrent users test target | Original all-P0/P1-mandatory scope |
+| Invitation survives inviter leaving (M5-T3-D01, approved) | If the original inviter leaves the group, an existing WAITING_APPROVAL invitation remains valid. An active ADMIN may still approve or reject it. Invitations are NOT automatically cancelled when the inviter leaves; requested_by is historical data only. | Earlier open question "invitation by a member who later leaves" |
+| Rejoin history boundary (M5-T3-D02, approved) | When a user rejoins a group with share_all_history = false, the user may access group history only from the latest membership's joined_at timestamp. Previous membership intervals do not grant additional history access. When share_all_history = true, history_access_from = group.created_at. Each rejoin creates a NEW membership interval; old rows are never reactivated. | Earlier open question "history visibility for rejoin with share_all_history=false" |
+| Group row-locking convention (M5-T3, approved) | Every membership-mutating group operation (approve, and future leave/remove/role-change/soft-delete) must take SELECT ... FOR UPDATE on the conversations row FIRST (the serialization point), then the group_join_requests conditional UPDATE, then the conversation_members INSERT — a single lock order that prevents deadlocks and makes capacity/state checks race-free. | Earlier uncoordinated per-operation locking |
 
 ## Known unresolved design details
-- Confirm whether group invitation by a member who later leaves remains actionable; propose a consistent rule before coding.
-- Define history visibility for rejoin with `share_all_history=false` and precise timestamp/message-id boundary semantics.
+- ~~Confirm whether group invitation by a member who later leaves remains actionable; propose a consistent rule before coding.~~ RESOLVED by M5-T3-D01 (see table above).
+- ~~Define history visibility for rejoin with `share_all_history=false` and precise timestamp/message-id boundary semantics.~~ RESOLVED by M5-T3-D02 (see table above).
 - Define unique private conversation pair enforcement and race handling.
 - Define upload staging/metadata cleanup transaction or compensating action.
 - Confirm how existing global-chat history migrates: retain legacy room, archive, or migrate only with explicit approval. Do not silently discard it.
