@@ -264,6 +264,19 @@ public interface IChatTransport : IAsyncDisposable
         CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Sends groups.send and awaits the correlated groups.send_result
+    /// (15 s timeout). M5-T4. Only an ACTIVE member of a live GROUP
+    /// may send; operationId is the client idempotency token — a
+    /// retry with the same token returns the original message instead
+    /// of duplicating it.
+    /// </summary>
+    Task<Contracts.GroupSendResult> SendGroupMessageAsync(
+        long conversationId,
+        Guid operationId,
+        string text,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Requests a single-use avatar upload token on the main
     /// connection (users.avatar_upload_token →
     /// users.avatar_token_result, 15 s timeout). M3-T4. The actual
