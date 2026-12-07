@@ -96,6 +96,11 @@ public static class ServerServiceConfig
         services.AddSingleton<GroupListInvitationsHandler>();
         services.AddSingleton<GroupRespondInvitationHandler>();
 
+        // M5-T3: admin approval & membership (one message type each —
+        // groups.list_approvals, groups.review_invitation).
+        services.AddSingleton<GroupListApprovalsHandler>();
+        services.AddSingleton<GroupReviewInvitationHandler>();
+
         // M3-T4: avatar file transfer. The token service and storage
         // are singletons so issued tickets and stored files outlive
         // individual connections. M3-T4.1: the advertised transfer
@@ -131,6 +136,8 @@ public static class ServerServiceConfig
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<GroupInviteHandler>());
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<GroupListInvitationsHandler>());
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<GroupRespondInvitationHandler>());
+        services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<GroupListApprovalsHandler>());
+        services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<GroupReviewInvitationHandler>());
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<AvatarUploadTokenMessageHandler>());
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<AvatarDownloadTokenMessageHandler>());
 
