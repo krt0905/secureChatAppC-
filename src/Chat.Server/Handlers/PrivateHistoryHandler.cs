@@ -104,7 +104,7 @@ public class PrivateHistoryHandler : MessageHandlerBase
         // read the conversation. Non-participant and missing
         // conversation share one generic code (no enumeration).
         bool participant;
-        List<PrivateMessageRow> page;
+        PrivateHistoryPage historyPage;
 
         try
         {
@@ -119,7 +119,7 @@ public class PrivateHistoryHandler : MessageHandlerBase
                 return;
             }
 
-            page = await _messages.GetPrivateHistoryAsync(
+            historyPage = await _messages.GetPrivateHistoryAsync(
                 request.ConversationId,
                 request.BeforeMessageId,
                 request.Limit ?? DefaultLimit,
@@ -137,11 +137,11 @@ public class PrivateHistoryHandler : MessageHandlerBase
             return;
         }
 
-        // Keyset pagination: the page is ordered oldest → newest;
-        // hasMore is true when a page of the full size was returned
-        // (there may be older messages beyond it).
-        bool hasMore = page.Count >= Math.Clamp(
-            request.Limit ?? DefaultLimit, 1, 50);
+        // M4-T5.1: hasMore comes from the repository's limit+1 probe,
+        // so an exactly-full final page is NOT misreported as having
+        // more history.
+        List<PrivateMessageRow> page = historyPage.Page;
+        bool hasMore = historyPage.HasMore;
 
         var items = page
             .Select(m => new Contracts.PrivateMessageItem(
