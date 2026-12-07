@@ -768,6 +768,67 @@ public static class Contracts
     }
 
     // ------------------------------------------------------------------
+    // Group history (M5-T5, P0 GROUP-03)
+    // ------------------------------------------------------------------
+
+    /// <summary>Payload for "groups.history_get". Keyset pagination:
+    /// beforeMessageId=null returns the NEWEST page; otherwise messages
+    /// with id &lt; beforeMessageId. Limit is clamped server-side to
+    /// 1..50 (default 50). The server resolves the caller from the
+    /// authenticated identity and enforces the membership
+    /// history_access_from boundary in the database query.</summary>
+    public sealed record GroupHistoryRequest(
+        long ConversationId,
+        long? BeforeMessageId,
+        int? Limit);
+
+    /// <summary>One message row inside "groups.history_result".
+    /// Public data only.</summary>
+    public sealed record GroupMessageItem(
+        long MessageId,
+        long SenderAccountId,
+        string SenderUsername,
+        string Text,
+        DateTimeOffset CreatedAtUtc);
+
+    /// <summary>Payload for "groups.history_result". Messages are
+    /// ordered oldest → newest within the page (same convention as
+    /// private.history_result). HasMore comes from the repository's
+    /// limit+1 probe, so an exactly-full final page is NOT misreported
+    /// as having more history.</summary>
+    public sealed record GroupHistoryResult(
+        bool Success,
+        string ErrorCode,
+        string Message,
+        IReadOnlyList<GroupMessageItem> Messages,
+        bool HasMore);
+
+    /// <summary>Outcome codes for group history (M5-T5).</summary>
+    public static class GroupHistoryStatus
+    {
+        /// <summary>The history page was loaded.</summary>
+        public const string Ok = "ok";
+
+        /// <summary>Authentication required.</summary>
+        public const string Unauthorized = "unauthorized";
+
+        /// <summary>The conversation does not exist, is PRIVATE, or
+        /// is soft-deleted (no enumeration of other groups).</summary>
+        public const string GroupNotFound = "group_not_found";
+
+        /// <summary>The caller is not an ACTIVE member of the group
+        /// (covers former members with left_at != NULL — one generic
+        /// code, no enumeration).</summary>
+        public const string NotMember = "not_member";
+
+        /// <summary>Malformed request payload.</summary>
+        public const string InvalidRequest = "invalid_request";
+
+        /// <summary>Transient storage failure.</summary>
+        public const string Unavailable = "unavailable";
+    }
+
+    // ------------------------------------------------------------------
     // Errors
     // ------------------------------------------------------------------
 
