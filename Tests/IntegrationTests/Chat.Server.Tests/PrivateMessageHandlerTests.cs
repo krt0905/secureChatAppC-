@@ -491,6 +491,182 @@ public class PrivateMessageHandlerTests : IDisposable
     }
 
     [Fact]
+    public async Task Send_DuplicateOperationId_DoesNotForwardToRecipient()
+    {
+        // M4-T5.1 regression: an idempotent retry must ACK the sender
+        // but NEVER push a second "private.received" to the recipient.
+        SeedSender();
+        _accounts.Accounts["bob"] = new AccountRecord(
+            2, "bob", "BOB", [], [], 600_000);
+
+        _conversations.FindOrCreateResult = (
+            PrivateConversationStatus.Found, new PrivateConversation(10, 1, 2));
+        _messages.SavedPrivateResult = new SavedPrivateMessage(
+            100, 10, 1, "hello", DateTimeOffset.UtcNow, WasDuplicate: true);
+
+        var recipientContext = new FakeMessageContext();
+        recipientContext.TrySetAuthenticated("bob");
+        var recipientSession = new FakeChatSession("bob-session");
+        recipientSession.TrySetAuthenticated("bob");
+        _sessions.TryAdd(recipientSession, "bob");
+
+        var context = new FakeMessageContext();
+        context.TrySetAuthenticated("alice");
+
+        bool handled = await Dispatcher.DispatchAsync(
+            context,
+            CreateEnvelope(MessageTypes.PrivateSend,
+                new Contracts.PrivateSendRequest(null, "bob", Guid.NewGuid(), "hello")));
+
+        Assert.True(handled);
+
+        // The retry ACK succeeded...
+        var result = ReadSendResult(context);
+        Assert.NotNull(result);
+        Assert.True(result!.Success);
+
+        // ...but the recipient received NO duplicate event.
+        Assert.Empty(recipientSession.Sent);
+    }
+
+    [Fact]
+    public async Task Send_OperationIdReuse_DifferentText_Rejected()
+    {
+        // M4-T5.1 regression: an operationId identifies ONE logical
+        // operation. Reusing it with different text must be rejected,
+        // never ACKed with the original row's success.
+        SeedSender();
+        _accounts.Accounts["bob"] = new AccountRecord(
+            2, "bob", "BOB", [], [], 600_000);
+
+        _conversations.FindOrCreateResult = (
+            PrivateConversationStatus.Found, new PrivateConversation(10, 1, 2));
+        _messages.SavedPrivateResult = new SavedPrivateMessage(
+            100, 10, 1, "original", DateTimeOffset.UtcNow,
+            WasDuplicate: true, IsConflict: true);
+
+        var context = new FakeMessageContext();
+        context.TrySetAuthenticated("alice");
+
+        bool handled = await Dispatcher.DispatchAsync(
+            context,
+            CreateEnvelope(MessageTypes.PrivateSend,
+                new Contracts.PrivateSendRequest(null, "bob", Guid.NewGuid(), "different")));
+
+        Assert.True(handled);
+
+        var result = ReadSendResult(context);
+        Assert.NotNull(result);
+        Assert.False(result!.Success);
+        Assert.Equal(Contracts.PrivateStatus.OperationConflict, result.ErrorCode);
+    }
+
+    [Fact]
+    public async Task Send_OperationIdReuse_DifferentConversation_Rejected()
+    {
+        // M4-T5.1 regression: reusing an operationId for another
+        // conversation is rejected (the repository flags the mismatch;
+        // the handler must not ACK success).
+        SeedSender();
+        _accounts.Accounts["bob"] = new AccountRecord(
+            2, "bob", "BOB", [], [], 600_000);
+
+        _conversations.FindOrCreateResult = (
+            PrivateConversationStatus.Found, new PrivateConversation(10, 1, 2));
+        _messages.SavedPrivateResult = new SavedPrivateMessage(
+            100, 99, 1, "hello", DateTimeOffset.UtcNow,
+            WasDuplicate: true, IsConflict: true);
+
+        var context = new FakeMessageContext();
+        context.TrySetAuthenticated("alice");
+
+        bool handled = await Dispatcher.DispatchAsync(
+            context,
+            CreateEnvelope(MessageTypes.PrivateSend,
+                new Contracts.PrivateSendRequest(null, "bob", Guid.NewGuid(), "hello")));
+
+        Assert.True(handled);
+
+        var result = ReadSendResult(context);
+        Assert.NotNull(result);
+        Assert.False(result!.Success);
+        Assert.Equal(Contracts.PrivateStatus.OperationConflict, result.ErrorCode);
+    }
+
+    [Fact]
+    public async Task Send_OperationIdReuse_DifferentRecipient_Rejected()
+    {
+        // M4-T5.1 regression: reusing an operationId to message a
+        // different recipient resolves to a different conversation —
+        // the repository flags the conflict and the handler rejects.
+        SeedSender();
+        _accounts.Accounts["bob"] = new AccountRecord(
+            2, "bob", "BOB", [], [], 600_000);
+        _accounts.Accounts["carol"] = new AccountRecord(
+            3, "carol", "CAROL", [], [], 600_000);
+
+        // The retry targets carol (conversation 11) but the stored row
+        // for this operationId belongs to bob's conversation 10.
+        _conversations.FindOrCreateResult = (
+            PrivateConversationStatus.Found, new PrivateConversation(11, 1, 3));
+        _messages.SavedPrivateResult = new SavedPrivateMessage(
+            100, 10, 1, "hello", DateTimeOffset.UtcNow,
+            WasDuplicate: true, IsConflict: true);
+
+        var context = new FakeMessageContext();
+        context.TrySetAuthenticated("alice");
+
+        bool handled = await Dispatcher.DispatchAsync(
+            context,
+            CreateEnvelope(MessageTypes.PrivateSend,
+                new Contracts.PrivateSendRequest(null, "carol", Guid.NewGuid(), "hello")));
+
+        Assert.True(handled);
+
+        var result = ReadSendResult(context);
+        Assert.NotNull(result);
+        Assert.False(result!.Success);
+        Assert.Equal(Contracts.PrivateStatus.OperationConflict, result.ErrorCode);
+    }
+
+    [Fact]
+    public async Task Send_OperationIdConflict_DoesNotForwardToRecipient()
+    {
+        // M4-T5.1 regression: a rejected conflict must not forward
+        // anything to the recipient either.
+        SeedSender();
+        _accounts.Accounts["bob"] = new AccountRecord(
+            2, "bob", "BOB", [], [], 600_000);
+
+        _conversations.FindOrCreateResult = (
+            PrivateConversationStatus.Found, new PrivateConversation(10, 1, 2));
+        _messages.SavedPrivateResult = new SavedPrivateMessage(
+            100, 10, 1, "original", DateTimeOffset.UtcNow,
+            WasDuplicate: true, IsConflict: true);
+
+        var recipientContext = new FakeMessageContext();
+        recipientContext.TrySetAuthenticated("bob");
+        var recipientSession = new FakeChatSession("bob-session");
+        recipientSession.TrySetAuthenticated("bob");
+        _sessions.TryAdd(recipientSession, "bob");
+
+        var context = new FakeMessageContext();
+        context.TrySetAuthenticated("alice");
+
+        bool handled = await Dispatcher.DispatchAsync(
+            context,
+            CreateEnvelope(MessageTypes.PrivateSend,
+                new Contracts.PrivateSendRequest(null, "bob", Guid.NewGuid(), "different")));
+
+        Assert.True(handled);
+
+        var result = ReadSendResult(context);
+        Assert.NotNull(result);
+        Assert.False(result!.Success);
+        Assert.Empty(recipientSession.Sent);
+    }
+
+    [Fact]
     public async Task Send_RecipientOnline_ForwardsPrivateReceived()
     {
         SeedSender();
@@ -695,6 +871,38 @@ public class PrivateMessageHandlerTests : IDisposable
         var call = Assert.Single(_messages.PrivateHistoryCalls);
         Assert.Equal(42, call.BeforeId);
         Assert.Equal(20, call.Limit);
+    }
+
+    [Fact]
+    public async Task History_HasMore_ComesFromRepositoryProbe()
+    {
+        // M4-T5.1 regression: hasMore is the repository's limit+1
+        // result, not a page.Count >= limit heuristic — an exactly-full
+        // final page must report hasMore=false.
+        SeedSender();
+        _conversations.ParticipantResult = true;
+        _messages.PrivateHistoryResult =
+        [
+            new PrivateMessageRow(1, 1, "alice", "first", DateTimeOffset.UtcNow),
+            new PrivateMessageRow(2, 2, "bob", "second", DateTimeOffset.UtcNow)
+        ];
+        _messages.PrivateHistoryHasMore = false;
+
+        var context = new FakeMessageContext();
+        context.TrySetAuthenticated("alice");
+
+        bool handled = await Dispatcher.DispatchAsync(
+            context,
+            CreateEnvelope(MessageTypes.PrivateHistoryGet,
+                new Contracts.PrivateHistoryRequest(10, null, 2)));
+
+        Assert.True(handled);
+
+        var result = ReadHistoryResult(context);
+        Assert.NotNull(result);
+        Assert.True(result!.Success);
+        Assert.Equal(2, result.Messages.Count);
+        Assert.False(result.HasMore);
     }
 
     // ------------------------------------------------------------------
