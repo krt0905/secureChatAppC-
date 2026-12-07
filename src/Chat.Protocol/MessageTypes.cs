@@ -138,6 +138,22 @@ public static class MessageTypes
     public const string GroupsRespondInvitation = "groups.respond_invitation";
     public const string GroupsInvitationResult = "groups.invitation_result";
 
+    // Admin approval & membership (M5-T3, P0 GROUP-01 workflow).
+    // groups.list_approvals  — an ACTIVE ADMIN lists the
+    //                          WAITING_APPROVAL invitations of groups
+    //                          they administer (admin resolves from
+    //                          the authenticated identity).
+    // groups.review_invitation — an ACTIVE ADMIN approves
+    //                          (WAITING_APPROVAL → APPROVED + MEMBER
+    //                          membership, atomic) or rejects
+    //                          (WAITING_APPROVAL → REJECTED, no
+    //                          membership). share_all_history is the
+    //                          admin's choice on approval.
+    // groups.approval_result — single response type for both.
+    public const string GroupsListApprovals = "groups.list_approvals";
+    public const string GroupsReviewInvitation = "groups.review_invitation";
+    public const string GroupsApprovalResult = "groups.approval_result";
+
     // Errors
     public const string Error = "error";
 }
