@@ -154,6 +154,22 @@ public static class MessageTypes
     public const string GroupsReviewInvitation = "groups.review_invitation";
     public const string GroupsApprovalResult = "groups.approval_result";
 
+    // Group messaging (M5-T4, P0 GROUP-02).
+    // groups.send        — an ACTIVE member of a live GROUP sends a
+    //                      text message into the group; idempotent on
+    //                      the client-supplied operationId.
+    // groups.send_result — ACK to groups.send: carries the persisted
+    //                      message id and conversation id (save → ACK
+    //                      → forward; never ACK before persistence).
+    // groups.received    — server-push event to each ONLINE ACTIVE
+    //                      member (except the sender) after the
+    //                      message is saved and the sender ACKed.
+    //                      Offline members recover via authorized
+    //                      group history (M5-T5).
+    public const string GroupsSend = "groups.send";
+    public const string GroupsSendResult = "groups.send_result";
+    public const string GroupsReceived = "groups.received";
+
     // Errors
     public const string Error = "error";
 }
