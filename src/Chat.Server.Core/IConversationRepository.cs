@@ -103,4 +103,36 @@ public interface IConversationRepository
         long conversationId,
         long accountId,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Lists the PRIVATE conversations in which
+    /// <paramref name="accountId"/> is an ACTIVE participant (M4-T6,
+    /// P0 MSG-03). One row per conversation with the OTHER
+    /// participant's public data (username, display name, avatar
+    /// reference) and the conversation's last message (preview text
+    /// and timestamp; both null when no message exists yet).
+    /// Ordered by most recent activity — last message time when a
+    /// message exists, otherwise the conversation's creation time —
+    /// newest first. Blocked conversations are NOT filtered out
+    /// (blocking must not remove existing conversations from the
+    /// list); soft-deleted conversations are excluded.
+    /// </summary>
+    Task<IReadOnlyList<ConversationSummary>> ListPrivateConversationsAsync(
+        long accountId,
+        CancellationToken cancellationToken = default);
 }
+
+/// <summary>
+/// One row of the caller's PRIVATE conversation list (M4-T6).
+/// Public data only — the other participant's username, display name
+/// and avatar reference; never the caller's own identity, message
+/// bodies beyond the preview, or other users' conversations.
+/// </summary>
+public sealed record ConversationSummary(
+    long ConversationId,
+    long OtherAccountId,
+    string OtherUsername,
+    string OtherDisplayName,
+    string? AvatarPath,
+    string? LastMessagePreview,
+    DateTimeOffset? LastMessageAtUtc);
