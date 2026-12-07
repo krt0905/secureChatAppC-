@@ -10,7 +10,8 @@ namespace Chat.Server.Infrastructure;
 /// - SaveAsync resolves the sender by normalized username; returns
 ///   null when the account does not exist.
 /// - GetHistoryAsync uses keyset pagination (id &lt; beforeId), fetches
-///   limit+1 to compute hasMore, returns pages ordered oldest → newest.
+///   limit+1 to compute hasMore (M4-T5.2), returns pages ordered
+///   oldest → newest.
 /// </summary>
 public sealed class EfMessageRepository : IMessageRepository
 {
@@ -62,7 +63,7 @@ public sealed class EfMessageRepository : IMessageRepository
             message.CreatedAt);
     }
 
-    public async Task<List<SavedMessage>> GetHistoryAsync(
+    public async Task<GlobalHistoryPage> GetHistoryAsync(
         long? beforeId,
         int limit,
         CancellationToken cancellationToken = default)
@@ -85,10 +86,14 @@ public sealed class EfMessageRepository : IMessageRepository
             .Where(x => x.ConversationId == null &&
                         (beforeId == null || x.Id < beforeId.Value))
             .OrderByDescending(x => x.Id)
-            .Take(fetchLimit)
+            // M4-T5.2: fetch limit+1 rows — the extra row is the
+            // hasMore probe, so an exactly-full final page is NOT
+            // misreported as having more history (same convention as
+            // GetPrivateHistoryAsync).
+            .Take(fetchLimit + 1)
             .OrderBy(x => x.Id);
 
-        List<SavedMessage> result = await query
+        List<SavedMessage> rows = await query
             .Select(x => new SavedMessage(
                 x.Id,
                 x.SenderAccountId,
@@ -97,7 +102,15 @@ public sealed class EfMessageRepository : IMessageRepository
                 x.CreatedAt))
             .ToListAsync(cancellationToken);
 
-        return result;
+        bool hasMore = rows.Count > fetchLimit;
+
+        if (hasMore)
+        {
+            // Drop the probe row (the oldest of the fetched set).
+            rows.RemoveAt(0);
+        }
+
+        return new GlobalHistoryPage(rows, hasMore);
     }
 
     // ------------------------------------------------------------------
