@@ -1,0 +1,123 @@
+namespace Chat.Server.Core;
+
+/// <summary>Outcome of a group-creation attempt (M5-T1, P0
+/// GROUP-01, SDD §6 GroupService.CreateGroupAsync).</summary>
+public enum GroupCreationStatus
+{
+    /// <summary>The GROUP conversation and the creator's active ADMIN
+    /// membership were created and committed.</summary>
+    Created,
+
+    /// <summary>The requested name is invalid (empty, whitespace-only
+    /// or longer than <see cref="GroupRules.MaxNameLength"/> after
+    /// trimming). Nothing was persisted.</summary>
+    InvalidName,
+
+    /// <summary>The creator account does not exist (FK violation on
+    /// created_by / account_id). Nothing was persisted.</summary>
+    CreatorNotFound,
+
+    /// <summary>The creation failed inside the transaction and was
+    /// rolled back — no orphan conversation or membership row exists.
+    /// The caller may retry.</summary>
+    Failed
+}
+
+/// <summary>Approved group policy constants (M5-T1;
+/// docs/DECISION_OVERRIDES.md "Group limits: 50 members/group" and
+/// the conversations.name column bound).</summary>
+public static class GroupRules
+{
+    /// <summary>Maximum number of ACTIVE members per group (approved
+    /// decision: 50 members/group). Creation adds only the creator,
+    /// so a new group always starts with 1 active member; the limit
+    /// binds future member-add paths (M5-T2+).</summary>
+    public const int MaxMembers = 50;
+
+    /// <summary>Maximum group-name length after trimming. Matches the
+    /// conversations.name column type varchar(100).</summary>
+    public const int MaxNameLength = 100;
+
+    /// <summary>Validates a group name per the M5-T1 rules: 1..100
+    /// characters after trimming, no control characters. Returns the
+    /// trimmed name when valid, null otherwise.</summary>
+    public static string? NormalizeName(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+            return null;
+
+        string trimmed = name.Trim();
+
+        if (trimmed.Length is < 1 or > MaxNameLength)
+            return null;
+
+        if (trimmed.Any(char.IsControl))
+            return null;
+
+        return trimmed;
+    }
+}
+
+/// <summary>A newly created GROUP conversation (M5-T1).</summary>
+public sealed record CreatedGroup(
+    long ConversationId,
+    string Name,
+    long CreatorAccountId,
+    DateTimeOffset CreatedAtUtc);
+
+/// <summary>
+/// Group persistence contract (M5-T1, P0 GROUP-01). Implemented by
+/// <c>EfGroupRepository</c> (Chat.Server.Infrastructure).
+///
+/// Creation is ATOMIC: the GROUP conversation row and the creator's
+/// active ADMIN membership row are written in a single transaction —
+/// either both commit or neither does, so a failed creation never
+/// leaves an orphan conversation or membership (M5-T1 rules 8/9).
+/// GROUP rows carry NULL user_low_id/user_high_id (enforced by
+/// CK_conversations_canonical_pair); roles are ADMIN/MEMBER only
+/// (CK_conversation_members_role) — there is no OWNER role.
+/// </summary>
+public interface IGroupRepository
+{
+    /// <summary>
+    /// Creates a GROUP conversation named <paramref name="name"/>
+    /// with exactly one active member: <paramref name="creatorAccountId"/>
+    /// in the ADMIN role (joined_at = creation time, left_at = NULL).
+    /// No other members are added (M5-T1 rule 10). The name must
+    /// already be normalized via <see cref="GroupRules.NormalizeName"/>.
+    /// </summary>
+    Task<(GroupCreationStatus Status, CreatedGroup? Group)> CreateGroupAsync(
+        long creatorAccountId,
+        string name,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Returns the live (not soft-deleted) GROUP conversation with
+    /// the given id, or null when it does not exist, is PRIVATE, or
+    /// is soft-deleted. Used by tests and future group operations.
+    /// </summary>
+    Task<CreatedGroup?> FindGroupByIdAsync(
+        long conversationId,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Returns the role of <paramref name="accountId"/>'s ACTIVE
+    /// membership ("ADMIN" or "MEMBER") in the given conversation,
+    /// or null when the account has no active membership. Used to
+    /// verify the creator became ADMIN and to support multiple
+    /// admins (equal admins, no OWNER — approved decision).
+    /// </summary>
+    Task<string?> GetActiveMemberRoleAsync(
+        long conversationId,
+        long accountId,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Returns the number of ACTIVE members (left_at IS NULL) in the
+    /// given conversation. Used to verify the max-50 policy headroom
+    /// and future member-add paths.
+    /// </summary>
+    Task<int> CountActiveMembersAsync(
+        long conversationId,
+        CancellationToken cancellationToken = default);
+}
