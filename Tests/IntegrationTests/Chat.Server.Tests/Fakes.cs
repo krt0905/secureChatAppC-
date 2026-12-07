@@ -121,4 +121,32 @@ internal sealed class FakeMessageRepository : IMessageRepository
         PrivateHistoryCalls.Add((conversationId, beforeId, limit));
         return Task.FromResult(new PrivateHistoryPage(PrivateHistoryResult, PrivateHistoryHasMore));
     }
+
+    // ------------------------------------------------------------------
+    // M5-T5: group history
+    // ------------------------------------------------------------------
+
+    /// <summary>Rows returned by GetGroupHistoryAsync.</summary>
+    public List<PrivateMessageRow> GroupHistoryResult { get; set; } = new();
+
+    /// <summary>HasMore returned by GetGroupHistoryAsync.</summary>
+    public bool GroupHistoryHasMore { get; set; }
+
+    /// <summary>When true, GetGroupHistoryAsync throws (storage failure).</summary>
+    public bool ThrowOnGetGroupHistory { get; set; }
+
+    public List<(long ConversationId, long? BeforeId, int Limit, DateTimeOffset? Boundary)>
+        GroupHistoryCalls { get; } = new();
+
+    public Task<GroupHistoryPage> GetGroupHistoryAsync(
+        long conversationId, long? beforeId, int limit,
+        DateTimeOffset? historyAccessFrom,
+        CancellationToken cancellationToken = default)
+    {
+        if (ThrowOnGetGroupHistory)
+            throw new Npgsql.NpgsqlException();
+
+        GroupHistoryCalls.Add((conversationId, beforeId, limit, historyAccessFrom));
+        return Task.FromResult(new GroupHistoryPage(GroupHistoryResult, GroupHistoryHasMore));
+    }
 }
