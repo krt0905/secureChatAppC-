@@ -172,7 +172,7 @@ public sealed class EfRepositoryIntegrationTests : IAsyncLifetime
         await _messages!.SaveAsync(_username, "msg-2");
         await _messages!.SaveAsync(_username, "msg-3");
 
-        var history = await _messages!.GetHistoryAsync(null, 10);
+        var history = (await _messages!.GetHistoryAsync(null, 10)).Page;
         var mine = history.Where(m => m.Sender == _username).ToList();
 
         Assert.Equal(3, mine.Count);
@@ -189,12 +189,12 @@ public sealed class EfRepositoryIntegrationTests : IAsyncLifetime
         var m2 = await _messages!.SaveAsync(_username, "page-2");
         var m3 = await _messages!.SaveAsync(_username, "page-3");
 
-        var page2 = await _messages!.GetHistoryAsync(m3!.Id, 10);
+        var page2 = (await _messages!.GetHistoryAsync(m3!.Id, 10)).Page;
         Assert.Contains(page2, m => m.Text == "page-2");
         Assert.Contains(page2, m => m.Text == "page-1");
         Assert.DoesNotContain(page2, m => m.Text == "page-3");
 
-        var page1 = await _messages!.GetHistoryAsync(page2.First(m => m.Text == "page-2").Id, 10);
+        var page1 = (await _messages!.GetHistoryAsync(page2.First(m => m.Text == "page-2").Id, 10)).Page;
         Assert.DoesNotContain(page1, m => m.Text == "page-2");
     }
 
@@ -207,7 +207,7 @@ public sealed class EfRepositoryIntegrationTests : IAsyncLifetime
         for (int i = 0; i < 3; i++)
             await _messages!.SaveAsync(_username, $"clamp-{i}");
 
-        var history = await _messages!.GetHistoryAsync(null, 2);
+        var history = (await _messages!.GetHistoryAsync(null, 2)).Page;
         Assert.True(history.Count <= 2);
     }
 
@@ -250,7 +250,7 @@ public sealed class EfRepositoryIntegrationTests : IAsyncLifetime
         await context.SaveChangesAsync();
         await transaction.RollbackAsync();
 
-        var history = await _messages!.GetHistoryAsync(null, 50);
+        var history = (await _messages!.GetHistoryAsync(null, 50)).Page;
         Assert.DoesNotContain(history, m => m.Text == "should-rollback");
     }
 }
