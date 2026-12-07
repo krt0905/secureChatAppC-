@@ -1,0 +1,126 @@
+<Window x:Class="Chat.Client.Wpf.GroupChatWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Trò chuyện nhóm"
+        Height="520" Width="560"
+        MinHeight="380" MinWidth="420"
+        WindowStartupLocation="CenterOwner"
+        Background="{DynamicResource WindowBackgroundBrush}">
+
+    <Window.Resources>
+        <!-- M5-T4: theme-aware styles (same semantic brushes as
+             PrivateChatWindow — no hardcoded colors, Dark/Light safe). -->
+        <Style TargetType="Button">
+            <Setter Property="Background"
+                    Value="{DynamicResource AccentBrush}"/>
+            <Setter Property="Foreground"
+                    Value="{DynamicResource AccentForegroundBrush}"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Padding" Value="12,7"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="border"
+                                Background="{TemplateBinding Background}"
+                                CornerRadius="6">
+                            <ContentPresenter
+                                HorizontalAlignment="Center"
+                                VerticalAlignment="Center"
+                                Margin="{TemplateBinding Padding}"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="border"
+                                        Property="Opacity" Value="0.9"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="border"
+                                        Property="Opacity" Value="0.5"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style TargetType="TextBox">
+            <Setter Property="Background"
+                    Value="{DynamicResource InputBackgroundBrush}"/>
+            <Setter Property="Foreground"
+                    Value="{DynamicResource PrimaryTextBrush}"/>
+            <Setter Property="BorderBrush"
+                    Value="{DynamicResource InputBorderBrush}"/>
+            <Setter Property="CaretBrush"
+                    Value="{DynamicResource PrimaryTextBrush}"/>
+        </Style>
+
+        <Style TargetType="ListBox">
+            <Setter Property="Background"
+                    Value="{DynamicResource ListBackgroundBrush}"/>
+            <Setter Property="Foreground"
+                    Value="{DynamicResource PrimaryTextBrush}"/>
+            <Setter Property="BorderBrush"
+                    Value="{DynamicResource ListBorderBrush}"/>
+        </Style>
+    </Window.Resources>
+
+    <Grid Margin="20">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <TextBlock Grid.Row="0"
+                   x:Name="TitleText"
+                   Text="Trò chuyện nhóm"
+                   FontSize="20"
+                   FontWeight="Bold"
+                   Foreground="{DynamicResource PrimaryTextBrush}"
+                   TextTrimming="CharacterEllipsis"
+                   Margin="0,0,0,10"/>
+
+        <TextBlock Grid.Row="1"
+                   x:Name="StatusText"
+                   Foreground="{DynamicResource SecondaryTextBrush}"
+                   TextWrapping="Wrap"
+                   Margin="0,0,0,8"
+                   AutomationProperties.AutomationId="GroupChatStatus"/>
+
+        <ListBox Grid.Row="2"
+                 x:Name="MessagesList"
+                 Padding="12"
+                 ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                 DisplayMemberPath="Text"
+                 AutomationProperties.AutomationId="GroupMessagesList"/>
+
+        <Grid Grid.Row="3" Margin="0,10,0,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+
+            <TextBox x:Name="MessageTextBox"
+                     Grid.Column="0"
+                     MinHeight="44"
+                     MaxHeight="100"
+                     Padding="12"
+                     FontSize="14"
+                     AcceptsReturn="True"
+                     TextWrapping="Wrap"
+                     VerticalScrollBarVisibility="Auto"
+                     AutomationProperties.AutomationId="GroupMessageTextBox"
+                     KeyDown="MessageTextBox_KeyDown"/>
+
+            <Button x:Name="SendButton"
+                    Grid.Column="1"
+                    Content="Gửi"
+                    Margin="10,0,0,0"
+                    FontWeight="SemiBold"
+                    AutomationProperties.AutomationId="GroupSendButton"
+                    Click="SendButton_Click"/>
+        </Grid>
+    </Grid>
+</Window>
