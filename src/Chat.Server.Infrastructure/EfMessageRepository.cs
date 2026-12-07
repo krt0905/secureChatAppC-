@@ -77,8 +77,13 @@ public sealed class EfMessageRepository : IMessageRepository
                 context.Accounts.AsNoTracking(),
                 m => m.SenderAccountId,
                 a => a.Id,
-                (m, a) => new { m.Id, m.SenderAccountId, a.Username, m.Content, m.CreatedAt })
-            .Where(x => beforeId == null || x.Id < beforeId.Value)
+                (m, a) => new { m.Id, m.SenderAccountId, m.ConversationId, a.Username, m.Content, m.CreatedAt })
+            // M4-T5.1: Global Chat history must contain ONLY global
+            // messages. Private (conversation-scoped) rows are readable
+            // exclusively through private.history_get by participants —
+            // without this filter they would leak to every user.
+            .Where(x => x.ConversationId == null &&
+                        (beforeId == null || x.Id < beforeId.Value))
             .OrderByDescending(x => x.Id)
             .Take(fetchLimit)
             .OrderBy(x => x.Id);
@@ -123,13 +128,22 @@ public sealed class EfMessageRepository : IMessageRepository
 
         if (existing is not null)
         {
+            // M4-T5.1: an operationId identifies exactly ONE logical
+            // operation. A retry that reuses it for a DIFFERENT message
+            // (different text or different conversation) must be
+            // rejected — never ACKed with the original row.
+            bool conflict =
+                existing.Content != text ||
+                (existing.ConversationId ?? conversationId) != conversationId;
+
             return new SavedPrivateMessage(
                 existing.Id,
                 existing.ConversationId ?? conversationId,
                 senderAccountId,
                 existing.Content,
                 existing.CreatedAt,
-                WasDuplicate: true);
+                WasDuplicate: true,
+                IsConflict: conflict);
         }
 
         var message = new MessageEntity
@@ -164,13 +178,21 @@ public sealed class EfMessageRepository : IMessageRepository
             if (winner is null)
                 throw;
 
+            // Same conflict rule as the fast path above: the racing
+            // retry may have reused the operationId for a different
+            // message than the row that won the unique-index race.
+            bool winnerConflict =
+                winner.Content != text ||
+                (winner.ConversationId ?? conversationId) != conversationId;
+
             return new SavedPrivateMessage(
                 winner.Id,
                 winner.ConversationId ?? conversationId,
                 senderAccountId,
                 winner.Content,
                 winner.CreatedAt,
-                WasDuplicate: true);
+                WasDuplicate: true,
+                IsConflict: winnerConflict);
         }
 
         return new SavedPrivateMessage(
@@ -182,7 +204,7 @@ public sealed class EfMessageRepository : IMessageRepository
             WasDuplicate: false);
     }
 
-    public async Task<List<PrivateMessageRow>> GetPrivateHistoryAsync(
+    public async Task<PrivateHistoryPage> GetPrivateHistoryAsync(
         long conversationId,
         long? beforeId,
         int limit,
@@ -195,7 +217,9 @@ public sealed class EfMessageRepository : IMessageRepository
         // Keyset pagination on (conversation_id, id DESC) — the same
         // convention as the global history: fetch limit+1 rows newest
         // first, then re-order the page oldest → newest. Soft-deleted
-        // rows are excluded.
+        // rows are excluded. The extra row is the hasMore probe
+        // (M4-T5.1): an exactly-full final page must NOT report
+        // hasMore=true.
         var query = context.Messages
             .AsNoTracking()
             .Join(
@@ -207,10 +231,10 @@ public sealed class EfMessageRepository : IMessageRepository
                         x.DeletedAt == null &&
                         (beforeId == null || x.Id < beforeId.Value))
             .OrderByDescending(x => x.Id)
-            .Take(fetchLimit)
+            .Take(fetchLimit + 1)
             .OrderBy(x => x.Id);
 
-        List<PrivateMessageRow> result = await query
+        List<PrivateMessageRow> rows = await query
             .Select(x => new PrivateMessageRow(
                 x.Id,
                 x.SenderAccountId,
@@ -219,7 +243,15 @@ public sealed class EfMessageRepository : IMessageRepository
                 x.CreatedAt))
             .ToListAsync(cancellationToken);
 
-        return result;
+        bool hasMore = rows.Count > fetchLimit;
+
+        if (hasMore)
+        {
+            // Drop the probe row (the oldest of the fetched set).
+            rows.RemoveAt(0);
+        }
+
+        return new PrivateHistoryPage(rows, hasMore);
     }
 
     /// <summary>
