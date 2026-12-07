@@ -729,6 +729,82 @@ internal sealed class FakeChatTransport : IChatTransport
                 true, "ok", "Group created.", 1, name, 1));
     }
 
+    // M5-T2: group invitation fake. Returns the configured result (or
+    // an unauthorized failure when FailPrivateRequests is set) and
+    // records the outgoing frame in Sent like the other methods.
+    public Contracts.GroupsInvitationResult? GroupInvitationResult { get; set; }
+
+    public bool FailGroupInvitations { get; set; }
+
+    private Contracts.GroupsInvitationResult InvitationResponse(
+        string message) =>
+        GroupInvitationResult ??
+        new Contracts.GroupsInvitationResult(
+            true, "ok", message, []);
+
+    public Task<Contracts.GroupsInvitationResult> InviteToGroupAsync(
+        long conversationId,
+        string targetUsername,
+        CancellationToken cancellationToken = default)
+    {
+        ChatMessage request = ChatPayload.Create(
+            MessageTypes.GroupsInvite,
+            new Contracts.GroupInviteRequest(conversationId, targetUsername));
+
+        Sent.Add(request);
+
+        if (FailPrivateRequests || FailGroupInvitations)
+        {
+            return Task.FromResult(new Contracts.GroupsInvitationResult(
+                false, "unauthorized", "Authentication required.", []));
+        }
+
+        return Task.FromResult(
+            InvitationResponse("Invitation sent."));
+    }
+
+    public Task<Contracts.GroupsInvitationResult> ListGroupInvitationsAsync(
+        CancellationToken cancellationToken = default)
+    {
+        ChatMessage request = ChatPayload.Create(
+            MessageTypes.GroupsListInvitations,
+            new Contracts.GroupListInvitationsRequest());
+
+        Sent.Add(request);
+
+        if (FailPrivateRequests || FailGroupInvitations)
+        {
+            return Task.FromResult(new Contracts.GroupsInvitationResult(
+                false, "unauthorized", "Authentication required.", []));
+        }
+
+        return Task.FromResult(
+            InvitationResponse("You have no group invitations."));
+    }
+
+    public Task<Contracts.GroupsInvitationResult> RespondToGroupInvitationAsync(
+        long invitationId,
+        bool accept,
+        CancellationToken cancellationToken = default)
+    {
+        ChatMessage request = ChatPayload.Create(
+            MessageTypes.GroupsRespondInvitation,
+            new Contracts.GroupRespondInvitationRequest(invitationId, accept));
+
+        Sent.Add(request);
+
+        if (FailPrivateRequests || FailGroupInvitations)
+        {
+            return Task.FromResult(new Contracts.GroupsInvitationResult(
+                false, "unauthorized", "Authentication required.", []));
+        }
+
+        return Task.FromResult(InvitationResponse(
+            accept
+                ? "Invitation accepted. Waiting for admin approval."
+                : "Invitation declined."));
+    }
+
     /// <summary>Simulates a connection drop.</summary>
     public void SimulateDisconnect()
     {
