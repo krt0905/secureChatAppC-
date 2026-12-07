@@ -240,6 +240,30 @@ public interface IChatTransport : IAsyncDisposable
         CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Sends groups.list_approvals and awaits the correlated
+    /// groups.approval_result (15 s timeout). M5-T3. Returns the
+    /// WAITING_APPROVAL invitations of groups where the caller is an
+    /// ACTIVE ADMIN (admin resolves server-side from the
+    /// authenticated identity).
+    /// </summary>
+    Task<Contracts.GroupsApprovalResult> ListGroupApprovalsAsync(
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Sends groups.review_invitation and awaits the correlated
+    /// groups.approval_result (15 s timeout). M5-T3. Only an ACTIVE
+    /// ADMIN of the invitation's group may review; approve moves
+    /// WAITING_APPROVAL → APPROVED and creates the MEMBER membership
+    /// atomically (max 50 active members), reject moves
+    /// WAITING_APPROVAL → REJECTED with no membership.
+    /// </summary>
+    Task<Contracts.GroupsApprovalResult> ReviewGroupInvitationAsync(
+        long invitationId,
+        bool approve,
+        bool shareAllHistory,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Requests a single-use avatar upload token on the main
     /// connection (users.avatar_upload_token →
     /// users.avatar_token_result, 15 s timeout). M3-T4. The actual
