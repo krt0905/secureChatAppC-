@@ -40,11 +40,14 @@ public sealed class EfGroupRepository : IGroupRepository, IGroupInvitationReposi
     private const string RoleMember = "MEMBER";
 
     private readonly IDbContextFactory<ChatDbContext> _contextFactory;
+    private readonly IGroupDeliveryCoordinator _delivery;
 
     public EfGroupRepository(
-        IDbContextFactory<ChatDbContext> contextFactory)
+        IDbContextFactory<ChatDbContext> contextFactory,
+        IGroupDeliveryCoordinator delivery)
     {
         _contextFactory = contextFactory;
+        _delivery = delivery;
     }
 
     public async Task<(GroupCreationStatus Status, CreatedGroup? Group)>
@@ -223,6 +226,474 @@ public sealed class EfGroupRepository : IGroupRepository, IGroupInvitationReposi
                 cancellationToken);
 
         return membership?.HistoryAccessFrom;
+    }
+
+    // ------------------------------------------------------------------
+    // M5-T6: group management & membership revocation
+    // ------------------------------------------------------------------
+    //
+    // Shared concurrency strategy (approved corrected Approach A):
+    // every mutation runs BEGIN → FOR UPDATE on the GROUP conversation
+    // row (the same serialization point as the M5-T2/M5-T3 invitation
+    // paths) → validate → conditional UPDATE → acquire the per-group
+    // delivery gate BEFORE COMMIT → COMMIT → release the gate.
+    //
+    // Lock ordering (task §16): database conversation lock → delivery
+    // gate → session outbound channel. The gate is acquired while the
+    // FOR UPDATE lock is already held and released after COMMIT, so a
+    // delivery pass (which reads the member list inside the gate) can
+    // never observe the pre-revocation member list after the
+    // revocation became visible (decision O5). The gate is NEVER
+    // acquired before the database lock (that would invert the
+    // ordering and risk deadlock).
+
+    /// <summary>
+    /// Locks the live GROUP conversation row FOR UPDATE inside the
+    /// caller's transaction. Returns false (nothing locked) when the
+    /// conversation does not exist, is PRIVATE or is soft-deleted.
+    /// </summary>
+    private async Task<bool> LockLiveGroupAsync(
+        ChatDbContext context,
+        long conversationId,
+        CancellationToken cancellationToken)
+    {
+        var lockedIds = await context.Database
+            .SqlQuery<long>($@"
+                SELECT ""Id"" AS ""Value""
+                FROM conversations
+                WHERE ""Id"" = {conversationId}
+                  AND ""type"" = {TypeGroup}
+                  AND ""deleted_at"" IS NULL
+                FOR UPDATE")
+            .ToListAsync(cancellationToken);
+
+        return lockedIds.Count > 0;
+    }
+
+    public async Task<GroupManagementOutcome> LeaveGroupAsync(
+        long conversationId,
+        long accountId,
+        CancellationToken cancellationToken = default)
+    {
+        return await _delivery.WithRevocationGateAsync(
+            conversationId,
+            async () => await LeaveGroupCoreAsync(
+                conversationId, accountId, cancellationToken),
+            cancellationToken);
+    }
+
+    private async Task<GroupManagementOutcome> LeaveGroupCoreAsync(
+        long conversationId,
+        long accountId,
+        CancellationToken cancellationToken)
+    {
+        await using var context =
+            await _contextFactory.CreateDbContextAsync(cancellationToken);
+
+        await using IDbContextTransaction transaction =
+            await context.Database.BeginTransactionAsync(cancellationToken);
+
+        try
+        {
+            if (!await LockLiveGroupAsync(
+                    context, conversationId, cancellationToken))
+            {
+                await transaction.RollbackAsync(CancellationToken.None);
+                return GroupManagementOutcome.GroupNotFound;
+            }
+
+            // The caller must have an ACTIVE membership.
+            var membership = await context.ConversationMembers
+                .SingleOrDefaultAsync(
+                    cm => cm.ConversationId == conversationId &&
+                          cm.AccountId == accountId &&
+                          cm.LeftAt == null,
+                    cancellationToken);
+
+            if (membership is null)
+            {
+                await transaction.RollbackAsync(CancellationToken.None);
+                return GroupManagementOutcome.NotMember;
+            }
+
+            // O1/O2: the last ACTIVE ADMIN cannot leave while no
+            // other ACTIVE ADMIN remains. Count-then-write under the
+            // conversation row lock is race-free.
+            if (membership.Role == RoleAdmin)
+            {
+                int adminCount = await context.ConversationMembers
+                    .AsNoTracking()
+                    .CountAsync(
+                        cm => cm.ConversationId == conversationId &&
+                              cm.Role == RoleAdmin &&
+                              cm.LeftAt == null,
+                        cancellationToken);
+
+                if (adminCount <= GroupRules.MinActiveAdmins)
+                {
+                    await transaction.RollbackAsync(CancellationToken.None);
+                    return GroupManagementOutcome.LastAdmin;
+                }
+            }
+
+            membership.LeftAt = DateTimeOffset.UtcNow;
+
+            await context.SaveChangesAsync(cancellationToken);
+
+            // COMMIT while the delivery gate is held (acquired by the
+            // caller before this core method ran): after this commit
+            // no delivery pass can see the leaver as ACTIVE (O5).
+            await transaction.CommitAsync(cancellationToken);
+
+            return GroupManagementOutcome.Success;
+        }
+        catch
+        {
+            await transaction.RollbackAsync(CancellationToken.None);
+            return GroupManagementOutcome.Failed;
+        }
+    }
+
+    public async Task<GroupManagementOutcome> RemoveMemberAsync(
+        long conversationId,
+        long adminId,
+        long targetId,
+        CancellationToken cancellationToken = default)
+    {
+        if (adminId == targetId)
+        {
+            // Self-removal is LeaveGroupAsync (O1) — never silently
+            // rerouted here.
+            return GroupManagementOutcome.NotActiveMember;
+        }
+
+        return await _delivery.WithRevocationGateAsync(
+            conversationId,
+            async () => await RemoveMemberCoreAsync(
+                conversationId, adminId, targetId, cancellationToken),
+            cancellationToken);
+    }
+
+    private async Task<GroupManagementOutcome> RemoveMemberCoreAsync(
+        long conversationId,
+        long adminId,
+        long targetId,
+        CancellationToken cancellationToken)
+    {
+        await using var context =
+            await _contextFactory.CreateDbContextAsync(cancellationToken);
+
+        await using IDbContextTransaction transaction =
+            await context.Database.BeginTransactionAsync(cancellationToken);
+
+        try
+        {
+            if (!await LockLiveGroupAsync(
+                    context, conversationId, cancellationToken))
+            {
+                await transaction.RollbackAsync(CancellationToken.None);
+                return GroupManagementOutcome.GroupNotFound;
+            }
+
+            // The caller must be an ACTIVE ADMIN (O2).
+            var adminMembership = await context.ConversationMembers
+                .AsNoTracking()
+                .SingleOrDefaultAsync(
+                    cm => cm.ConversationId == conversationId &&
+                          cm.AccountId == adminId &&
+                          cm.LeftAt == null,
+                    cancellationToken);
+
+            if (adminMembership is null)
+            {
+                await transaction.RollbackAsync(CancellationToken.None);
+                return GroupManagementOutcome.NotMember;
+            }
+
+            if (adminMembership.Role != RoleAdmin)
+            {
+                await transaction.RollbackAsync(CancellationToken.None);
+                return GroupManagementOutcome.NotAdmin;
+            }
+
+            // The target must have an ACTIVE membership.
+            var targetMembership = await context.ConversationMembers
+                .SingleOrDefaultAsync(
+                    cm => cm.ConversationId == conversationId &&
+                          cm.AccountId == targetId &&
+                          cm.LeftAt == null,
+                    cancellationToken);
+
+            if (targetMembership is null)
+            {
+                await transaction.RollbackAsync(CancellationToken.None);
+                return GroupManagementOutcome.NotActiveMember;
+            }
+
+            // O2: the last ACTIVE ADMIN cannot be removed while no
+            // other ACTIVE ADMIN remains.
+            if (targetMembership.Role == RoleAdmin)
+            {
+                int adminCount = await context.ConversationMembers
+                    .AsNoTracking()
+                    .CountAsync(
+                        cm => cm.ConversationId == conversationId &&
+                              cm.Role == RoleAdmin &&
+                              cm.LeftAt == null,
+                        cancellationToken);
+
+                if (adminCount <= GroupRules.MinActiveAdmins)
+                {
+                    await transaction.RollbackAsync(CancellationToken.None);
+                    return GroupManagementOutcome.LastAdmin;
+                }
+            }
+
+            targetMembership.LeftAt = DateTimeOffset.UtcNow;
+
+            await context.SaveChangesAsync(cancellationToken);
+
+            // COMMIT while the delivery gate is held (O5).
+            await transaction.CommitAsync(cancellationToken);
+
+            return GroupManagementOutcome.Success;
+        }
+        catch
+        {
+            await transaction.RollbackAsync(CancellationToken.None);
+            return GroupManagementOutcome.Failed;
+        }
+    }
+
+    public async Task<GroupManagementOutcome> SetMemberRoleAsync(
+        long conversationId,
+        long adminId,
+        long targetId,
+        string newRole,
+        CancellationToken cancellationToken = default)
+    {
+        // Only ADMIN and MEMBER exist (CK_conversation_members_role);
+        // anything else is rejected before touching the database.
+        if (newRole != RoleAdmin && newRole != RoleMember)
+            return GroupManagementOutcome.InvalidRole;
+
+        return await _delivery.WithRevocationGateAsync(
+            conversationId,
+            async () => await SetMemberRoleCoreAsync(
+                conversationId, adminId, targetId, newRole, cancellationToken),
+            cancellationToken);
+    }
+
+    private async Task<GroupManagementOutcome> SetMemberRoleCoreAsync(
+        long conversationId,
+        long adminId,
+        long targetId,
+        string newRole,
+        CancellationToken cancellationToken)
+    {
+        await using var context =
+            await _contextFactory.CreateDbContextAsync(cancellationToken);
+
+        await using IDbContextTransaction transaction =
+            await context.Database.BeginTransactionAsync(cancellationToken);
+
+        try
+        {
+            if (!await LockLiveGroupAsync(
+                    context, conversationId, cancellationToken))
+            {
+                await transaction.RollbackAsync(CancellationToken.None);
+                return GroupManagementOutcome.GroupNotFound;
+            }
+
+            // The caller must be an ACTIVE ADMIN (O2: equal ADMINs
+            // may promote/demote each other; self-demotion allowed
+            // only when another ACTIVE ADMIN remains — enforced by
+            // the demotion count check below).
+            var adminMembership = await context.ConversationMembers
+                .AsNoTracking()
+                .SingleOrDefaultAsync(
+                    cm => cm.ConversationId == conversationId &&
+                          cm.AccountId == adminId &&
+                          cm.LeftAt == null,
+                    cancellationToken);
+
+            if (adminMembership is null)
+            {
+                await transaction.RollbackAsync(CancellationToken.None);
+                return GroupManagementOutcome.NotMember;
+            }
+
+            if (adminMembership.Role != RoleAdmin)
+            {
+                await transaction.RollbackAsync(CancellationToken.None);
+                return GroupManagementOutcome.NotAdmin;
+            }
+
+            // The target must have an ACTIVE membership.
+            var targetMembership = await context.ConversationMembers
+                .SingleOrDefaultAsync(
+                    cm => cm.ConversationId == conversationId &&
+                          cm.AccountId == targetId &&
+                          cm.LeftAt == null,
+                    cancellationToken);
+
+            if (targetMembership is null)
+            {
+                await transaction.RollbackAsync(CancellationToken.None);
+                return GroupManagementOutcome.NotActiveMember;
+            }
+
+            if (targetMembership.Role == newRole)
+            {
+                // Already in the requested role — idempotent no-op.
+                await transaction.RollbackAsync(CancellationToken.None);
+                return GroupManagementOutcome.Success;
+            }
+
+            if (newRole == RoleAdmin)
+            {
+                // O7: promotion is capped at MaxActiveAdmins.
+                int adminCount = await context.ConversationMembers
+                    .AsNoTracking()
+                    .CountAsync(
+                        cm => cm.ConversationId == conversationId &&
+                              cm.Role == RoleAdmin &&
+                              cm.LeftAt == null,
+                        cancellationToken);
+
+                if (adminCount >= GroupRules.MaxActiveAdmins)
+                {
+                    await transaction.RollbackAsync(CancellationToken.None);
+                    return GroupManagementOutcome.AdminLimitReached;
+                }
+            }
+            else
+            {
+                // O1/O2: demotion (including self-demotion) requires
+                // more than MinActiveAdmins remaining ACTIVE ADMINs.
+                int adminCount = await context.ConversationMembers
+                    .AsNoTracking()
+                    .CountAsync(
+                        cm => cm.ConversationId == conversationId &&
+                              cm.Role == RoleAdmin &&
+                              cm.LeftAt == null,
+                        cancellationToken);
+
+                if (adminCount <= GroupRules.MinActiveAdmins)
+                {
+                    await transaction.RollbackAsync(CancellationToken.None);
+                    return GroupManagementOutcome.LastAdmin;
+                }
+            }
+
+            // ONLY the role column changes — joined_at, left_at,
+            // history_access_from and last_read_message_id are
+            // preserved (history boundary and membership interval
+            // must survive a role change).
+            targetMembership.Role = newRole;
+
+            await context.SaveChangesAsync(cancellationToken);
+
+            // COMMIT while the delivery gate is held (O5).
+            await transaction.CommitAsync(cancellationToken);
+
+            return GroupManagementOutcome.Success;
+        }
+        catch
+        {
+            await transaction.RollbackAsync(CancellationToken.None);
+            return GroupManagementOutcome.Failed;
+        }
+    }
+
+    public async Task<GroupManagementOutcome> DeleteGroupAsync(
+        long conversationId,
+        long adminId,
+        CancellationToken cancellationToken = default)
+    {
+        return await _delivery.WithRevocationGateAsync(
+            conversationId,
+            async () => await DeleteGroupCoreAsync(
+                conversationId, adminId, cancellationToken),
+            cancellationToken);
+    }
+
+    private async Task<GroupManagementOutcome> DeleteGroupCoreAsync(
+        long conversationId,
+        long adminId,
+        CancellationToken cancellationToken)
+    {
+        await using var context =
+            await _contextFactory.CreateDbContextAsync(cancellationToken);
+
+        await using IDbContextTransaction transaction =
+            await context.Database.BeginTransactionAsync(cancellationToken);
+
+        try
+        {
+            if (!await LockLiveGroupAsync(
+                    context, conversationId, cancellationToken))
+            {
+                await transaction.RollbackAsync(CancellationToken.None);
+                return GroupManagementOutcome.GroupNotFound;
+            }
+
+            // O6: any ACTIVE ADMIN may delete the group.
+            var adminMembership = await context.ConversationMembers
+                .AsNoTracking()
+                .SingleOrDefaultAsync(
+                    cm => cm.ConversationId == conversationId &&
+                          cm.AccountId == adminId &&
+                          cm.LeftAt == null,
+                    cancellationToken);
+
+            if (adminMembership is null)
+            {
+                await transaction.RollbackAsync(CancellationToken.None);
+                return GroupManagementOutcome.NotMember;
+            }
+
+            if (adminMembership.Role != RoleAdmin)
+            {
+                await transaction.RollbackAsync(CancellationToken.None);
+                return GroupManagementOutcome.NotAdmin;
+            }
+
+            // Soft delete: deleted_at = now. Message history and
+            // terminal join requests are preserved (O4/O6).
+            await context.Database
+                .ExecuteSqlAsync($@"
+                    UPDATE conversations
+                    SET ""deleted_at"" = NOW()
+                    WHERE ""Id"" = {conversationId}",
+                    cancellationToken);
+
+            // O4: pending INVITED/WAITING_APPROVAL requests become
+            // CANCELLED atomically with the delete. CK_group_join_requests_review
+            // requires reviewer metadata only for APPROVED/REJECTED,
+            // so CANCELLED keeps reviewed_by/reviewed_at NULL.
+            await context.Database
+                .ExecuteSqlAsync($@"
+                    UPDATE group_join_requests
+                    SET ""status"" = 'CANCELLED'
+                    WHERE ""conversation_id"" = {conversationId}
+                      AND ""status"" IN ({StatusInvited}, {StatusWaitingApproval})",
+                    cancellationToken);
+
+            // COMMIT while the delivery gate is held (O5): after the
+            // delete commits, no delivery pass can enqueue to any
+            // member of this group (the conversation row no longer
+            // satisfies the live-GROUP predicate).
+            await transaction.CommitAsync(cancellationToken);
+
+            return GroupManagementOutcome.Success;
+        }
+        catch
+        {
+            await transaction.RollbackAsync(CancellationToken.None);
+            return GroupManagementOutcome.Failed;
+        }
     }
 
     // ------------------------------------------------------------------
