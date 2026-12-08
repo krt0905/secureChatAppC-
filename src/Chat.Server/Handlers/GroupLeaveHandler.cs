@@ -118,12 +118,12 @@ public class GroupLeaveHandler : MessageHandlerBase
             return;
         }
 
-        SendOutcome(context, message.RequestId, outcome,
+        SendManagementResult(context, message.RequestId, outcome,
             "You have left the group.",
             "Could not leave the group. Please try again.");
     }
 
-    internal static void SendOutcome(
+    internal static void SendManagementResult(
         IMessageContext context,
         string requestId,
         GroupManagementOutcome outcome,
@@ -171,4 +171,17 @@ public class GroupLeaveHandler : MessageHandlerBase
             new Contracts.GroupManagementResult(
                 success, errorCode, messageText)));
     }
-}
+
+    private void SendResult(
+        IMessageContext context,
+        string requestId,
+        bool success,
+        string errorCode,
+        string messageText)
+    {
+        context.TrySend(ChatMessageExtensions.Create(
+            MessageTypes.GroupsManagementResult,
+            requestId,
+            new Contracts.GroupManagementResult(
+                success, errorCode, messageText)));
+    }}
