@@ -97,14 +97,66 @@
                  DisplayMemberPath="Text"
                  AutomationProperties.AutomationId="GroupMessagesList"/>
 
-        <Button Grid.Row="3"
-                x:Name="HistoryButton"
-                Content="Tải tin nhắn cũ hơn"
-                HorizontalAlignment="Left"
-                Margin="0,10,0,10"
-                Padding="12,7"
-                AutomationProperties.AutomationId="GroupHistoryButton"
-                Click="HistoryButton_Click"/>
+        <Grid Grid.Row="3" Margin="0,10,0,10">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+
+            <Button Grid.Column="0"
+                    x:Name="HistoryButton"
+                    Content="Tải tin nhắn cũ hơn"
+                    Padding="12,7"
+                    AutomationProperties.AutomationId="GroupHistoryButton"
+                    Click="HistoryButton_Click"/>
+
+            <!-- M5-T6: group management actions. Destructive actions
+                 require a confirmation dialog (approved decision O6). -->
+            <Button Grid.Column="2"
+                    x:Name="PromoteButton"
+                    Content="Thăng ADMIN"
+                    Margin="10,0,0,0"
+                    Padding="12,7"
+                    AutomationProperties.AutomationId="GroupPromoteButton"
+                    Click="PromoteButton_Click"/>
+
+            <Button Grid.Column="3"
+                    x:Name="DemoteButton"
+                    Content="Hạ thành MEMBER"
+                    Margin="10,0,0,0"
+                    Padding="12,7"
+                    AutomationProperties.AutomationId="GroupDemoteButton"
+                    Click="DemoteButton_Click"/>
+
+            <Button Grid.Column="4"
+                    x:Name="RemoveButton"
+                    Content="Loại thành viên"
+                    Margin="10,0,0,0"
+                    Padding="12,7"
+                    AutomationProperties.AutomationId="GroupRemoveMemberButton"
+                    Click="RemoveButton_Click"/>
+
+            <Button Grid.Column="5"
+                    x:Name="LeaveButton"
+                    Content="Rời nhóm"
+                    Margin="10,0,0,0"
+                    Padding="12,7"
+                    AutomationProperties.AutomationId="GroupLeaveButton"
+                    Click="LeaveButton_Click"/>
+
+            <Button Grid.Column="6"
+                    x:Name="DeleteButton"
+                    Content="Xóa nhóm"
+                    Margin="10,0,0,0"
+                    Padding="12,7"
+                    AutomationProperties.AutomationId="GroupDeleteButton"
+                    Click="DeleteButton_Click"/>
+        </Grid>
 
         <Grid Grid.Row="4" Margin="0,0,0,0">
             <Grid.ColumnDefinitions>
