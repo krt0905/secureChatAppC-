@@ -1,6 +1,7 @@
 using Chat.Server.Core;
 using Chat.Server.Core.Auth;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 
 namespace Chat.Server.Infrastructure;
 
