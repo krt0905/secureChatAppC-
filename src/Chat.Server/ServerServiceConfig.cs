@@ -114,6 +114,14 @@ public static class ServerServiceConfig
         // M5-T5: group history (one message type — groups.history_get).
         services.AddSingleton<GroupHistoryHandler>();
 
+        // M5-T6: group management & membership revocation (one message
+        // type each — groups.leave, groups.remove_member,
+        // groups.set_role, groups.delete).
+        services.AddSingleton<GroupLeaveHandler>();
+        services.AddSingleton<GroupRemoveMemberHandler>();
+        services.AddSingleton<GroupSetRoleHandler>();
+        services.AddSingleton<GroupDeleteHandler>();
+
         // M3-T4: avatar file transfer. The token service and storage
         // are singletons so issued tickets and stored files outlive
         // individual connections. M3-T4.1: the advertised transfer
@@ -153,6 +161,10 @@ public static class ServerServiceConfig
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<GroupReviewInvitationHandler>());
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<GroupSendMessageHandler>());
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<GroupHistoryHandler>());
+        services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<GroupLeaveHandler>());
+        services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<GroupRemoveMemberHandler>());
+        services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<GroupSetRoleHandler>());
+        services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<GroupDeleteHandler>());
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<AvatarUploadTokenMessageHandler>());
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<AvatarDownloadTokenMessageHandler>());
 
