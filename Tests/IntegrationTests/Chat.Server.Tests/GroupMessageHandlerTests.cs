@@ -710,26 +710,29 @@ internal sealed class FakeGroupMessagingGroupRepository : IGroupRepository
     }
 
     // M5-T6: management operations are not exercised by the M5-T4
-    // group-messaging handler tests.
+    // group-messaging handler tests. They throw InvalidOperationException
+    // (the storage-failure convention handlers catch and map to
+    // "unavailable"), NOT NotSupportedException, which would escape
+    // the handlers' catch filter.
     public Task<GroupManagementOutcome> LeaveGroupAsync(
         long conversationId, long accountId,
         CancellationToken cancellationToken = default)
-        => throw new NotSupportedException();
+        => throw new InvalidOperationException("management not supported by fake");
 
     public Task<GroupManagementOutcome> RemoveMemberAsync(
         long conversationId, long adminId, long targetId,
         CancellationToken cancellationToken = default)
-        => throw new NotSupportedException();
+        => throw new InvalidOperationException("management not supported by fake");
 
     public Task<GroupManagementOutcome> SetMemberRoleAsync(
         long conversationId, long adminId, long targetId, string newRole,
         CancellationToken cancellationToken = default)
-        => throw new NotSupportedException();
+        => throw new InvalidOperationException("management not supported by fake");
 
     public Task<GroupManagementOutcome> DeleteGroupAsync(
         long conversationId, long adminId,
         CancellationToken cancellationToken = default)
-        => throw new NotSupportedException();
+        => throw new InvalidOperationException("management not supported by fake");
 }
 
 /// <summary>Dictionary-backed IAccountRepository fake for the M5-T4
