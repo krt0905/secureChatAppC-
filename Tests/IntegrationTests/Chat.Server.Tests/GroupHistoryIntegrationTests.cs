@@ -44,7 +44,7 @@ public sealed class GroupHistoryIntegrationTests : IAsyncLifetime
         if (_connectionString is not null)
         {
             _factory = new GroupHistoryDbContextFactoryStub(_connectionString);
-            _groups = new EfGroupRepository(_factory);
+            _groups = new EfGroupRepository(_factory, new GroupDeliveryCoordinator());
             _messages = new EfMessageRepository(_factory);
             _conversations = new EfConversationRepository(_factory);
         }
