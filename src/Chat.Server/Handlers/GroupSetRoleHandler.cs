@@ -164,9 +164,22 @@ public class GroupSetRoleHandler : MessageHandlerBase
             return;
         }
 
-        GroupLeaveHandler.SendOutcome(
+        GroupLeaveHandler.SendManagementResult(
             context, message.RequestId, outcome,
             "Role updated.",
             "Could not change the role. Please try again.");
     }
-}
+
+    private void SendResult(
+        IMessageContext context,
+        string requestId,
+        bool success,
+        string errorCode,
+        string messageText)
+    {
+        context.TrySend(ChatMessageExtensions.Create(
+            MessageTypes.GroupsManagementResult,
+            requestId,
+            new Contracts.GroupManagementResult(
+                success, errorCode, messageText)));
+    }}
