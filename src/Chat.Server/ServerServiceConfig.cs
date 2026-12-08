@@ -44,6 +44,13 @@ public static class ServerServiceConfig
         services.AddSingleton<ChatHub>();
         services.AddSingleton<LoginRateLimiter>();
 
+        // M5-T6: per-group delivery gate (corrected Approach A).
+        // Singleton — the gates must be process-wide so a send's
+        // delivery pass and a revocation's commit serialize on the
+        // same semaphore for one conversation.
+        services.AddSingleton<IGroupDeliveryCoordinator,
+            GroupDeliveryCoordinator>();
+
         // Protocol handlers (each maps one message type)
         services.AddSingleton<AuthMessageHandler>();
         services.AddSingleton<RegisterMessageHandler>();
