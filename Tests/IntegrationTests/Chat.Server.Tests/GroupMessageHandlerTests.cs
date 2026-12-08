@@ -694,6 +694,28 @@ internal sealed class FakeGroupMessagingGroupRepository : IGroupRepository
                 ? boundary
                 : (DateTimeOffset?)DateTimeOffset.MinValue);
     }
+
+    // M5-T6: management operations are not exercised by the M5-T4
+    // group-messaging handler tests.
+    public Task<GroupManagementOutcome> LeaveGroupAsync(
+        long conversationId, long accountId,
+        CancellationToken cancellationToken = default)
+        => throw new NotSupportedException();
+
+    public Task<GroupManagementOutcome> RemoveMemberAsync(
+        long conversationId, long adminId, long targetId,
+        CancellationToken cancellationToken = default)
+        => throw new NotSupportedException();
+
+    public Task<GroupManagementOutcome> SetMemberRoleAsync(
+        long conversationId, long adminId, long targetId, string newRole,
+        CancellationToken cancellationToken = default)
+        => throw new NotSupportedException();
+
+    public Task<GroupManagementOutcome> DeleteGroupAsync(
+        long conversationId, long adminId,
+        CancellationToken cancellationToken = default)
+        => throw new NotSupportedException();
 }
 
 /// <summary>Dictionary-backed IAccountRepository fake for the M5-T4
