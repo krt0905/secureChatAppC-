@@ -291,6 +291,50 @@ public interface IChatTransport : IAsyncDisposable
         CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Sends groups.leave and awaits the correlated
+    /// groups.management_result (15 s timeout). M5-T6. The caller
+    /// leaves the group; the last ACTIVE ADMIN cannot leave while no
+    /// other ACTIVE ADMIN remains (server-enforced).
+    /// </summary>
+    Task<Contracts.GroupManagementResult> LeaveGroupAsync(
+        long conversationId,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Sends groups.remove_member and awaits the correlated
+    /// groups.management_result (15 s timeout). M5-T6. Only an
+    /// ACTIVE ADMIN may remove another ACTIVE member; the last ADMIN
+    /// is protected (server-enforced).
+    /// </summary>
+    Task<Contracts.GroupManagementResult> RemoveGroupMemberAsync(
+        long conversationId,
+        string targetUsername,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Sends groups.set_role and awaits the correlated
+    /// groups.management_result (15 s timeout). M5-T6. newRole is
+    /// "ADMIN" or "MEMBER"; promotion is capped at 3 ACTIVE ADMINs
+    /// and demotion requires another remaining ADMIN
+    /// (server-enforced).
+    /// </summary>
+    Task<Contracts.GroupManagementResult> SetGroupMemberRoleAsync(
+        long conversationId,
+        string targetUsername,
+        string newRole,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Sends groups.delete and awaits the correlated
+    /// groups.management_result (15 s timeout). M5-T6. Only an
+    /// ACTIVE ADMIN may soft-delete the group; pending invitations
+    /// become CANCELLED atomically (server-enforced).
+    /// </summary>
+    Task<Contracts.GroupManagementResult> DeleteGroupAsync(
+        long conversationId,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Requests a single-use avatar upload token on the main
     /// connection (users.avatar_upload_token →
     /// users.avatar_token_result, 15 s timeout). M3-T4. The actual
