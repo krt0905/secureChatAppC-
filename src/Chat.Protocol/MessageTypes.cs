@@ -179,6 +179,31 @@ public static class MessageTypes
     public const string GroupsHistoryGet = "groups.history_get";
     public const string GroupsHistoryResult = "groups.history_result";
 
+    // Group management & membership revocation (M5-T6, P0 GROUP-04).
+    // groups.leave            — an ACTIVE member leaves the group
+    //                           (left_at = now). The last ACTIVE ADMIN
+    //                           cannot leave while no other ADMIN
+    //                           remains (O1/O2).
+    // groups.remove_member    — an ACTIVE ADMIN removes another ACTIVE
+    //                           member (left_at = now). Equal ADMINs
+    //                           may remove each other; the last ADMIN
+    //                           is protected (O2).
+    // groups.set_role         — an ACTIVE ADMIN promotes MEMBER →
+    //                           ADMIN or demotes ADMIN → MEMBER
+    //                           (self-demotion only when another
+    //                           active ADMIN remains, O1; max 3
+    //                           active ADMINs, O7).
+    // groups.delete           — an ACTIVE ADMIN soft-deletes the
+    //                           group (deleted_at = now; pending
+    //                           INVITED/WAITING_APPROVAL requests
+    //                           become CANCELLED atomically, O4/O6).
+    // groups.management_result— single response type for all four.
+    public const string GroupsLeave = "groups.leave";
+    public const string GroupsRemoveMember = "groups.remove_member";
+    public const string GroupsSetRole = "groups.set_role";
+    public const string GroupsDelete = "groups.delete";
+    public const string GroupsManagementResult = "groups.management_result";
+
     // Errors
     public const string Error = "error";
 }
