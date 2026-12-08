@@ -42,7 +42,7 @@ public sealed class GroupMessagingIntegrationTests : IAsyncLifetime
         if (_connectionString is not null)
         {
             _factory = new GroupMessagingDbContextFactoryStub(_connectionString);
-            _groups = new EfGroupRepository(_factory);
+            _groups = new EfGroupRepository(_factory, new GroupDeliveryCoordinator());
             _messages = new EfMessageRepository(_factory);
             _conversations = new EfConversationRepository(_factory);
         }
