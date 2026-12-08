@@ -283,12 +283,224 @@ public partial class GroupChatWindow : Window
         "unauthorized" => "Phiên đăng nhập đã hết. Vui lòng đăng nhập lại.",
         "group_not_found" => "Không tìm thấy nhóm này.",
         "not_member" => "Chỉ thành viên đang hoạt động của nhóm mới có thể xem hoặc gửi tin nhắn.",
+        "not_admin" => "Chỉ quản trị viên của nhóm mới có thể thực hiện thao tác này.",
+        "not_active_member" => "Người dùng này không phải thành viên đang hoạt động của nhóm.",
+        "target_not_found" => "Không tìm thấy người dùng này.",
+        "invalid_role" => "Vai trò yêu cầu không hợp lệ.",
+        "last_admin" => "Nhóm phải còn ít nhất một quản trị viên đang hoạt động.",
+        "admin_limit_reached" => "Nhóm đã đạt số lượng quản trị viên tối đa (3).",
         "invalid_text" => "Tin nhắn phải chứa 1 đến 4000 ký tự.",
         "invalid_request" => "Yêu cầu không hợp lệ.",
         "operation_conflict" => "Yêu cầu bị từ chối: mã thao tác đã được dùng cho một tin nhắn khác.",
         "unavailable" => "Máy chủ tạm thời không phản hồi. Vui lòng thử lại.",
         _ => serverMessage
     };
+
+    // ------------------------------------------------------------------
+    // M5-T6: group management & membership revocation
+    // ------------------------------------------------------------------
+
+    private async void LeaveButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_conversationId.HasValue)
+            return;
+
+        MessageBoxResult confirm = MessageBox.Show(
+            this,
+            "Bạn có chắc muốn rời nhóm này không?",
+            "Rời nhóm",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Question);
+
+        if (confirm != MessageBoxResult.Yes)
+            return;
+
+        await RunManagementActionAsync(
+            () => _connection.LeaveGroupAsync(_conversationId.Value),
+            closeOnSuccess: true);
+    }
+
+    private async void RemoveButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_conversationId.HasValue)
+            return;
+
+        string? target = PromptForUsername("Loại thành viên", "Tên đăng nhập cần loại:");
+
+        if (string.IsNullOrWhiteSpace(target))
+            return;
+
+        await RunManagementActionAsync(
+            () => _connection.RemoveGroupMemberAsync(_conversationId.Value, target));
+    }
+
+    private async void PromoteButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_conversationId.HasValue)
+            return;
+
+        string? target = PromptForUsername("Thăng quyền ADMIN", "Tên đăng nhập cần thăng ADMIN:");
+
+        if (string.IsNullOrWhiteSpace(target))
+            return;
+
+        await RunManagementActionAsync(
+            () => _connection.SetGroupMemberRoleAsync(
+                _conversationId.Value, target, "ADMIN"));
+    }
+
+    private async void DemoteButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_conversationId.HasValue)
+            return;
+
+        string? target = PromptForUsername("Hạ quyền", "Tên đăng nhập cần hạ thành MEMBER:");
+
+        if (string.IsNullOrWhiteSpace(target))
+            return;
+
+        await RunManagementActionAsync(
+            () => _connection.SetGroupMemberRoleAsync(
+                _conversationId.Value, target, "MEMBER"));
+    }
+
+    private async void DeleteButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_conversationId.HasValue)
+            return;
+
+        // O6: deleting a group always requires an explicit
+        // confirmation — the action is irreversible for members.
+        MessageBoxResult confirm = MessageBox.Show(
+            this,
+            "Bạn có chắc muốn XÓA nhóm này không? Lịch sử tin nhắn sẽ không thể xem tiếp và lời mời đang chờ sẽ bị hủy.",
+            "Xóa nhóm",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Warning);
+
+        if (confirm != MessageBoxResult.Yes)
+            return;
+
+        await RunManagementActionAsync(
+            () => _connection.DeleteGroupAsync(_conversationId.Value),
+            closeOnSuccess: true);
+    }
+
+    /// <summary>
+    /// Runs one management action with the buttons disabled, maps the
+    /// outcome to Vietnamese feedback and optionally closes the
+    /// window on success (leave/delete end this member's view of the
+    /// group).
+    /// </summary>
+    private async Task RunManagementActionAsync(
+        Func<Task<Contracts.GroupManagementResult>> action,
+        bool closeOnSuccess = false)
+    {
+        SetManagementButtonsEnabled(false);
+
+        try
+        {
+            Contracts.GroupManagementResult result = await action();
+
+            if (result.Success)
+            {
+                StatusText.Text = result.Message;
+
+                if (closeOnSuccess)
+                {
+                    _closing = true;
+                    Close();
+                }
+            }
+            else
+            {
+                StatusText.Text = ErrorToVietnamese(result.ErrorCode, result.Message);
+            }
+        }
+        catch (Exception ex) when (
+            ex is IOException ||
+            ex is InvalidOperationException ||
+            ex is TimeoutException ||
+            ex is ObjectDisposedException)
+        {
+            StatusText.Text = "Không thực hiện được thao tác. Vui lòng thử lại.";
+        }
+        finally
+        {
+            SetManagementButtonsEnabled(_connection.IsConnected);
+        }
+    }
+
+    private void SetManagementButtonsEnabled(bool enabled)
+    {
+        LeaveButton.IsEnabled = enabled;
+        RemoveButton.IsEnabled = enabled;
+        PromoteButton.IsEnabled = enabled;
+        DemoteButton.IsEnabled = enabled;
+        DeleteButton.IsEnabled = enabled;
+    }
+
+    /// <summary>
+    /// Minimal input dialog for a target username (M5-T6 keeps the
+    /// UI minimal — no member list is fetched; the server resolves
+    /// and authorizes the target).
+    /// </summary>
+    private static string? PromptForUsername(string title, string prompt)
+    {
+        var dialog = new Window
+        {
+            Title = title,
+            Width = 320,
+            Height = 150,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            ResizeMode = ResizeMode.NoResize
+        };
+
+        var stack = new System.Windows.Controls.StackPanel { Margin = new Thickness(15) };
+
+        var label = new System.Windows.Controls.TextBlock { Text = prompt };
+
+        var input = new System.Windows.Controls.TextBox
+        {
+            Margin = new Thickness(0, 8, 0, 12)
+        };
+
+        System.Windows.Automation.AutomationProperties.SetAutomationId(
+            input, "GroupTargetUsernameInput");
+
+        var buttons = new System.Windows.Controls.StackPanel
+        {
+            Orientation = System.Windows.Controls.Orientation.Horizontal,
+            HorizontalAlignment = HorizontalAlignment.Right
+        };
+
+        var ok = new System.Windows.Controls.Button
+        {
+            Content = "Xác nhận",
+            Width = 80,
+            IsDefault = true
+        };
+
+        var cancel = new System.Windows.Controls.Button
+        {
+            Content = "Hủy",
+            Width = 80,
+            Margin = new Thickness(8, 0, 0, 0),
+            IsCancel = true
+        };
+
+        ok.Click += (_, _) => { dialog.DialogResult = true; };
+        buttons.Children.Add(ok);
+        buttons.Children.Add(cancel);
+        stack.Children.Add(label);
+        stack.Children.Add(input);
+        stack.Children.Add(buttons);
+        dialog.Content = stack;
+
+        input.Focus();
+
+        return dialog.ShowDialog() == true ? input.Text.Trim() : null;
+    }
 
     private static long? ReadLong(JsonElement payload, string name)
     {
