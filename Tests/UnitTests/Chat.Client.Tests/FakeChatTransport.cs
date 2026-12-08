@@ -938,6 +938,81 @@ internal sealed class FakeChatTransport : IChatTransport
             true, "ok", "History loaded.", page, hasMore));
     }
 
+    // M5-T6: group management fakes. Each records the outgoing frame
+    // in Sent and returns the configured result (or a generic
+    // unauthorized failure when FailPrivateRequests is set).
+    public Contracts.GroupManagementResult? NextManagementResult { get; set; }
+
+    public List<(long ConversationId, string? TargetUsername, string? NewRole)>
+        ManagementCalls { get; } = new();
+
+    private Contracts.GroupManagementResult DefaultManagementResult() =>
+        NextManagementResult ??
+        (FailPrivateRequests
+            ? new Contracts.GroupManagementResult(
+                false, "unauthorized", "Authentication required.")
+            : new Contracts.GroupManagementResult(
+                true, "ok", "Thao tác thành công."));
+
+    public Task<Contracts.GroupManagementResult> LeaveGroupAsync(
+        long conversationId,
+        CancellationToken cancellationToken = default)
+    {
+        ChatMessage request = ChatPayload.Create(
+            MessageTypes.GroupsLeave,
+            new Contracts.GroupLeaveRequest(conversationId));
+
+        Sent.Add(request);
+        ManagementCalls.Add((conversationId, null, null));
+
+        return Task.FromResult(DefaultManagementResult());
+    }
+
+    public Task<Contracts.GroupManagementResult> RemoveGroupMemberAsync(
+        long conversationId,
+        string targetUsername,
+        CancellationToken cancellationToken = default)
+    {
+        ChatMessage request = ChatPayload.Create(
+            MessageTypes.GroupsRemoveMember,
+            new Contracts.GroupRemoveMemberRequest(conversationId, targetUsername));
+
+        Sent.Add(request);
+        ManagementCalls.Add((conversationId, targetUsername, null));
+
+        return Task.FromResult(DefaultManagementResult());
+    }
+
+    public Task<Contracts.GroupManagementResult> SetGroupMemberRoleAsync(
+        long conversationId,
+        string targetUsername,
+        string newRole,
+        CancellationToken cancellationToken = default)
+    {
+        ChatMessage request = ChatPayload.Create(
+            MessageTypes.GroupsSetRole,
+            new Contracts.GroupSetRoleRequest(conversationId, targetUsername, newRole));
+
+        Sent.Add(request);
+        ManagementCalls.Add((conversationId, targetUsername, newRole));
+
+        return Task.FromResult(DefaultManagementResult());
+    }
+
+    public Task<Contracts.GroupManagementResult> DeleteGroupAsync(
+        long conversationId,
+        CancellationToken cancellationToken = default)
+    {
+        ChatMessage request = ChatPayload.Create(
+            MessageTypes.GroupsDelete,
+            new Contracts.GroupDeleteRequest(conversationId));
+
+        Sent.Add(request);
+        ManagementCalls.Add((conversationId, null, null));
+
+        return Task.FromResult(DefaultManagementResult());
+    }
+
     /// <summary>
     /// Simulates the server pushing a groups.received event to the
     /// MessageReceived subscribers (M5-T4).
