@@ -36,6 +36,10 @@ public class GroupMessageHandlerTests : IDisposable
         services.AddSingleton<IMessageRepository>(_messages);
         services.AddSingleton<IAccountRepository>(_accounts);
         services.AddSingleton(_sessions);
+        // M5-T6: the send handler depends on the per-group delivery
+        // gate (corrected Approach A); tests use the production
+        // coordinator — it is pure in-memory (semaphores only).
+        services.AddSingleton<IGroupDeliveryCoordinator, GroupDeliveryCoordinator>();
         services.AddSingleton<GroupSendMessageHandler>();
         // Mirror ServerServiceConfig: the dispatcher resolves
         // IEnumerable<IMessageHandler>, so the handler must also be
@@ -229,6 +233,11 @@ public class GroupMessageHandlerTests : IDisposable
         context.TrySetAuthenticated("alice");
         SeedSender();
 
+        // M5-T6: S4 authorization lives in the repository — the fake
+        // returns GroupNotFound for the unknown conversation.
+        _messages.SavedGroupResult = new GroupSendAuthorization(
+            GroupSendAuthorizationStatus.GroupNotFound, null);
+
         bool handled = await Dispatcher.DispatchAsync(
             context,
             CreateEnvelope(MessageTypes.GroupsSend,
@@ -240,7 +249,6 @@ public class GroupMessageHandlerTests : IDisposable
         Assert.NotNull(result);
         Assert.False(result!.Success);
         Assert.Equal(Contracts.GroupMessageStatus.GroupNotFound, result.ErrorCode);
-        Assert.Empty(_messages.SavedPrivateCalls);
     }
 
     [Fact]
@@ -297,7 +305,7 @@ public class GroupMessageHandlerTests : IDisposable
 
         // The sender id ALWAYS resolves from the authenticated
         // identity, never from a client-supplied field.
-        var (convId, senderId, opId, text) = Assert.Single(_messages.SavedPrivateCalls);
+        var (convId, senderId, opId, text) = Assert.Single(_messages.SavedGroupCalls);
         Assert.Equal(10, convId);
         Assert.Equal(1, senderId);
         Assert.Equal(operationId, opId);
@@ -529,7 +537,8 @@ public class GroupMessageHandlerTests : IDisposable
         SeedSender();
         SeedGroup(_groups, "alice", "bob");
 
-        _messages.ThrowOnSavePrivate = true;
+        // M5-T6: the S4 save path is SaveGroupMessageAsync.
+        _messages.ThrowOnSaveGroup = true;
 
         bool handled = await Dispatcher.DispatchAsync(
             context,
@@ -553,7 +562,12 @@ public class GroupMessageHandlerTests : IDisposable
         SeedSender();
         SeedGroup(_groups, "alice", "bob");
 
-        _messages.SavedPrivateResult = null;
+        // M5-T6: with S4 the repository never returns null — an
+        // unknown sender maps to SenderNotFound, which the handler
+        // reports as unavailable (the authenticated identity was
+        // already resolved before the save).
+        _messages.SavedGroupResult = new GroupSendAuthorization(
+            GroupSendAuthorizationStatus.SenderNotFound, null);
 
         bool handled = await Dispatcher.DispatchAsync(
             context,
@@ -565,7 +579,7 @@ public class GroupMessageHandlerTests : IDisposable
         var ack = ReadSendResult(context);
         Assert.NotNull(ack);
         Assert.False(ack!.Success);
-        Assert.Equal(Contracts.GroupMessageStatus.Unauthorized, ack.ErrorCode);
+        Assert.Equal(Contracts.GroupMessageStatus.Unavailable, ack.ErrorCode);
     }
 
     [Fact]
