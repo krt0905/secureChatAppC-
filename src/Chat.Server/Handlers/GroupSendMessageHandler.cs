@@ -162,6 +162,10 @@ public class GroupSendMessageHandler : MessageHandlerBase
         // The previous unlocked FindGroupByIdAsync +
         // GetActiveMemberRoleAsync pre-check is gone — it could race
         // a revocation between check and persist.
+        //
+        // The group NAME for the push event is resolved separately
+        // (unlocked read is fine — names are immutable in P0); it is
+        // fetched only on the delivery path, after the ACK.
         GroupSendAuthorization saved;
 
         try
@@ -252,6 +256,23 @@ public class GroupSendMessageHandler : MessageHandlerBase
         {
             try
             {
+                // Resolve the group name for the push event (unlocked
+                // read — names are immutable in P0). A null result
+                // here means the group was soft-deleted between the
+                // ACK and delivery; the push is skipped (O5).
+                CreatedGroup? group = await _groups.FindGroupByIdAsync(
+                    request.ConversationId, context.CancellationToken);
+
+                if (group is null)
+                {
+                    Logger.LogInformation(
+                        "Group message {MessageId} persisted but conversation {ConversationId} was deleted before delivery — no push.",
+                        persisted.Id, request.ConversationId);
+                    return;
+                }
+
+                string groupName = group.Name;
+
                 int delivered = await _delivery.WithDeliveryGateAsync(
                     request.ConversationId,
                     async () =>
@@ -267,7 +288,7 @@ public class GroupSendMessageHandler : MessageHandlerBase
                             new Contracts.GroupReceivedEvent(
                                 persisted.Id,
                                 persisted.ConversationId,
-                                group.Name,
+                                groupName,
                                 sender.Id,
                                 context.AuthenticatedUsername!,
                                 persisted.Text,
