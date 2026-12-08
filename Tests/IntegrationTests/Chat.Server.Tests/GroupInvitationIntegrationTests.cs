@@ -41,7 +41,7 @@ public sealed class GroupInvitationIntegrationTests : IAsyncLifetime
         if (_connectionString is not null)
         {
             _factory = new GroupInvitationDbContextFactoryStub(_connectionString);
-            _groups = new EfGroupRepository(_factory);
+            _groups = new EfGroupRepository(_factory, new GroupDeliveryCoordinator());
         }
         return Task.CompletedTask;
     }
