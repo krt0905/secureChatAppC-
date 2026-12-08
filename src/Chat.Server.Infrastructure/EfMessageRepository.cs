@@ -332,6 +332,191 @@ public sealed class EfMessageRepository : IMessageRepository
         return new GroupHistoryPage(rows, hasMore);
     }
 
+    // ------------------------------------------------------------------
+    // M5-T6: S4 — authorized group message send
+    // ------------------------------------------------------------------
+
+    public async Task<GroupSendAuthorization> SaveGroupMessageAsync(
+        long conversationId,
+        long senderAccountId,
+        Guid operationId,
+        string text,
+        CancellationToken cancellationToken = default)
+    {
+        await using var context =
+            await _contextFactory.CreateDbContextAsync(cancellationToken);
+
+        // S4 (approved decision): the FOR SHARE lock on the GROUP
+        // conversation row, the ACTIVE-membership validation and the
+        // idempotent persist run in ONE transaction. COMMIT is the
+        // authorization linearization point:
+        // - FOR SHARE is compatible with concurrent sends (many
+        //   readers) but conflicts with the FOR UPDATE lock a
+        //   revocation takes — a revocation waits until in-flight
+        //   authorized sends commit, and a committed revocation makes
+        //   the membership check below fail. Never FOR UPDATE per
+        //   send (would serialize all sends of a group).
+        // - The lock is taken on a live GROUP row only (type =
+        //   'GROUP', deleted_at IS NULL); no row → GroupNotFound.
+        await using IDbContextTransaction transaction =
+            await context.Database.BeginTransactionAsync(cancellationToken);
+
+        try
+        {
+            var lockedIds = await context.Database
+                .SqlQuery<long>($@"
+                    SELECT ""Id"" AS ""Value""
+                    FROM conversations
+                    WHERE ""Id"" = {conversationId}
+                      AND ""type"" = 'GROUP'
+                      AND ""deleted_at"" IS NULL
+                    FOR SHARE")
+                .ToListAsync(cancellationToken);
+
+            if (lockedIds.Count == 0)
+            {
+                await transaction.RollbackAsync(CancellationToken.None);
+                return new GroupSendAuthorization(
+                    GroupSendAuthorizationStatus.GroupNotFound, null);
+            }
+
+            // Idempotency fast path FIRST (inside the transaction):
+            // a retry with the same (sender, operationId) returns the
+            // ORIGINAL row and SKIPS the membership check — a
+            // pre-revocation authorized message stays ACKable after
+            // revocation (idempotency of the original authorization
+            // wins, task §12).
+            var existing = await context.Messages
+                .AsNoTracking()
+                .Where(m =>
+                    m.SenderAccountId == senderAccountId &&
+                    m.OperationId == operationId)
+                .Select(m => new { m.Id, m.ConversationId, m.Content, m.CreatedAt })
+                .SingleOrDefaultAsync(cancellationToken);
+
+            if (existing is not null)
+            {
+                // An operationId identifies exactly ONE logical
+                // operation: a retry reusing it for a DIFFERENT
+                // message (different text or conversation) is a
+                // conflict — never ACKed with the original row.
+                bool conflict =
+                    existing.Content != text ||
+                    (existing.ConversationId ?? conversationId) != conversationId;
+
+                await transaction.CommitAsync(cancellationToken);
+
+                return new GroupSendAuthorization(
+                    conflict
+                        ? GroupSendAuthorizationStatus.OperationConflict
+                        : GroupSendAuthorizationStatus.Duplicate,
+                    new SavedPrivateMessage(
+                        existing.Id,
+                        existing.ConversationId ?? conversationId,
+                        senderAccountId,
+                        existing.Content,
+                        existing.CreatedAt,
+                        WasDuplicate: true,
+                        IsConflict: conflict));
+            }
+
+            // S4 membership validation INSIDE the authorization
+            // transaction, AFTER the FOR SHARE lock: the check reads
+            // committed state that no concurrent revocation can
+            // change until this transaction commits (the revocation
+            // needs FOR UPDATE on the locked row).
+            bool isActiveMember = await context.ConversationMembers
+                .AsNoTracking()
+                .AnyAsync(
+                    cm => cm.ConversationId == conversationId &&
+                          cm.AccountId == senderAccountId &&
+                          cm.LeftAt == null,
+                    cancellationToken);
+
+            if (!isActiveMember)
+            {
+                await transaction.RollbackAsync(CancellationToken.None);
+                return new GroupSendAuthorization(
+                    GroupSendAuthorizationStatus.NotMember, null);
+            }
+
+            var message = new MessageEntity
+            {
+                SenderAccountId = senderAccountId,
+                Content = text,
+                CreatedAt = DateTimeOffset.UtcNow,
+                ConversationId = conversationId,
+                OperationId = operationId,
+                MessageType = "TEXT"
+            };
+
+            context.Messages.Add(message);
+
+            try
+            {
+                await context.SaveChangesAsync(cancellationToken);
+            }
+            catch (DbUpdateException ex) when (IsUniqueViolation(ex))
+            {
+                // Lost a race against a concurrent retry with the
+                // same operationId. Re-read the winner's row — the
+                // caller gets the original message, never a duplicate.
+                var winner = await context.Messages
+                    .AsNoTracking()
+                    .Where(m =>
+                        m.SenderAccountId == senderAccountId &&
+                        m.OperationId == operationId)
+                    .Select(m => new { m.Id, m.ConversationId, m.Content, m.CreatedAt })
+                    .SingleOrDefaultAsync(cancellationToken);
+
+                if (winner is null)
+                    throw;
+
+                bool winnerConflict =
+                    winner.Content != text ||
+                    (winner.ConversationId ?? conversationId) != conversationId;
+
+                await transaction.CommitAsync(cancellationToken);
+
+                return new GroupSendAuthorization(
+                    winnerConflict
+                        ? GroupSendAuthorizationStatus.OperationConflict
+                        : GroupSendAuthorizationStatus.Duplicate,
+                    new SavedPrivateMessage(
+                        winner.Id,
+                        winner.ConversationId ?? conversationId,
+                        senderAccountId,
+                        winner.Content,
+                        winner.CreatedAt,
+                        WasDuplicate: true,
+                        IsConflict: winnerConflict));
+            }
+
+            // COMMIT — the authorization linearization point. The
+            // message becomes visible together with the released
+            // FOR SHARE lock.
+            await transaction.CommitAsync(cancellationToken);
+
+            return new GroupSendAuthorization(
+                GroupSendAuthorizationStatus.Saved,
+                new SavedPrivateMessage(
+                    message.Id,
+                    message.ConversationId!.Value,
+                    message.SenderAccountId,
+                    message.Content,
+                    message.CreatedAt,
+                    WasDuplicate: false));
+        }
+        catch
+        {
+            // Any failure before COMMIT leaves the messages table
+            // exactly as it was — no partial state.
+            await transaction.RollbackAsync(CancellationToken.None);
+            return new GroupSendAuthorization(
+                GroupSendAuthorizationStatus.Failed, null);
+        }
+    }
+
     /// <summary>
     /// True when the DbUpdateException wraps a PostgreSQL unique
     /// violation (SQLSTATE 23505) — same mapping rule as
