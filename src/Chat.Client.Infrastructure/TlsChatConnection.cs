@@ -569,6 +569,81 @@ public sealed class TlsChatConnection : IChatTransport
     }
 
     /// <summary>
+    /// Sends groups.leave and awaits the correlated
+    /// groups.management_result (15 s timeout). M5-T6.
+    /// </summary>
+    public async Task<Contracts.GroupManagementResult> LeaveGroupAsync(
+        long conversationId,
+        CancellationToken cancellationToken = default)
+    {
+        ChatMessage response = await SendProfileRequestAsync(
+            MessageTypes.GroupsLeave,
+            new Contracts.GroupLeaveRequest(conversationId),
+            cancellationToken);
+
+        return response.GetPayload<Contracts.GroupManagementResult>()
+            ?? new Contracts.GroupManagementResult(
+                false, "unavailable", "Empty response from server.");
+    }
+
+    /// <summary>
+    /// Sends groups.remove_member and awaits the correlated
+    /// groups.management_result (15 s timeout). M5-T6.
+    /// </summary>
+    public async Task<Contracts.GroupManagementResult> RemoveGroupMemberAsync(
+        long conversationId,
+        string targetUsername,
+        CancellationToken cancellationToken = default)
+    {
+        ChatMessage response = await SendProfileRequestAsync(
+            MessageTypes.GroupsRemoveMember,
+            new Contracts.GroupRemoveMemberRequest(conversationId, targetUsername),
+            cancellationToken);
+
+        return response.GetPayload<Contracts.GroupManagementResult>()
+            ?? new Contracts.GroupManagementResult(
+                false, "unavailable", "Empty response from server.");
+    }
+
+    /// <summary>
+    /// Sends groups.set_role and awaits the correlated
+    /// groups.management_result (15 s timeout). M5-T6.
+    /// </summary>
+    public async Task<Contracts.GroupManagementResult> SetGroupMemberRoleAsync(
+        long conversationId,
+        string targetUsername,
+        string newRole,
+        CancellationToken cancellationToken = default)
+    {
+        ChatMessage response = await SendProfileRequestAsync(
+            MessageTypes.GroupsSetRole,
+            new Contracts.GroupSetRoleRequest(conversationId, targetUsername, newRole),
+            cancellationToken);
+
+        return response.GetPayload<Contracts.GroupManagementResult>()
+            ?? new Contracts.GroupManagementResult(
+                false, "unavailable", "Empty response from server.");
+    }
+
+    /// <summary>
+    /// Sends groups.delete and awaits the correlated
+    /// groups.management_result (15 s timeout). M5-T6.
+    /// </summary>
+    public async Task<Contracts.GroupManagementResult> DeleteGroupAsync(
+        long conversationId,
+        CancellationToken cancellationToken = default)
+    {
+        ChatMessage response = await SendProfileRequestAsync(
+            MessageTypes.GroupsDelete,
+            new Contracts.GroupDeleteRequest(conversationId),
+            cancellationToken);
+
+        return response.GetPayload<Contracts.GroupManagementResult>()
+            ?? new Contracts.GroupManagementResult(
+                false, "unavailable", "Empty response from server.");
+    }
+
+    /// <summary>
     /// Requests a single-use avatar upload token (M3-T4). The token
     /// response is correlated by RequestId like the profile flow.
     /// </summary>
@@ -834,7 +909,12 @@ public sealed class TlsChatConnection : IChatTransport
                     // MessageReceived subscribers.
                     // M5-T5: groups.history_result joins the same map.
                     message.Type == MessageTypes.GroupsSendResult ||
-                    message.Type == MessageTypes.GroupsHistoryResult)
+                    message.Type == MessageTypes.GroupsHistoryResult ||
+                    // M5-T6: groups.management_result joins the same
+                    // map (single response type for groups.leave,
+                    // groups.remove_member, groups.set_role and
+                    // groups.delete).
+                    message.Type == MessageTypes.GroupsManagementResult)
                 {
                     if (_pendingProfile.TryGetValue(
                             message.RequestId, out var profileWaiter))
