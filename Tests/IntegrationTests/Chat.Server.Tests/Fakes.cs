@@ -149,4 +149,51 @@ internal sealed class FakeMessageRepository : IMessageRepository
         GroupHistoryCalls.Add((conversationId, beforeId, limit, historyAccessFrom));
         return Task.FromResult(new GroupHistoryPage(GroupHistoryResult, GroupHistoryHasMore));
     }
+
+    // ------------------------------------------------------------------
+    // M5-T6: S4 authorized group send
+    // ------------------------------------------------------------------
+
+    /// <summary>Result returned by the next SaveGroupMessageAsync
+    /// call. When null, a default Saved outcome is built from
+    /// SavedPrivateResult (or a NotMember outcome when that is also
+    /// null) so existing M5-T4 tests keep their meaning.</summary>
+    public GroupSendAuthorization? SavedGroupResult { get; set; }
+
+    /// <summary>When true, SaveGroupMessageAsync throws (storage
+    /// failure).</summary>
+    public bool ThrowOnSaveGroup { get; set; }
+
+    public List<(long ConversationId, long SenderAccountId, Guid OperationId, string Text)>
+        SavedGroupCalls { get; } = new();
+
+    public Task<GroupSendAuthorization> SaveGroupMessageAsync(
+        long conversationId,
+        long senderAccountId,
+        Guid operationId,
+        string text,
+        CancellationToken cancellationToken = default)
+    {
+        if (ThrowOnSaveGroup)
+            throw new Npgsql.NpgsqlException();
+
+        SavedGroupCalls.Add((conversationId, senderAccountId, operationId, text));
+
+        if (SavedGroupResult is not null)
+            return Task.FromResult(SavedGroupResult);
+
+        if (SavedPrivateResult is not null)
+        {
+            var m = SavedPrivateResult;
+            var status = m.IsConflict
+                ? GroupSendAuthorizationStatus.OperationConflict
+                : m.WasDuplicate
+                    ? GroupSendAuthorizationStatus.Duplicate
+                    : GroupSendAuthorizationStatus.Saved;
+            return Task.FromResult(new GroupSendAuthorization(status, m));
+        }
+
+        return Task.FromResult(new GroupSendAuthorization(
+            GroupSendAuthorizationStatus.NotMember, null));
+    }
 }
