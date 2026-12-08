@@ -709,15 +709,21 @@ public sealed class MessagingSchemaIntegrationTests : IAsyncLifetime
         Assert.True(accountCount >= 1, "test database should contain pre-existing accounts");
 
         // All conversations still reference an existing creator (FK
-        // integrity intact) and keep a valid type.
+        // integrity intact) and keep a valid type. The join is
+        // evaluated in a SINGLE database query so the assertion is
+        // self-consistent: concurrent test classes may delete their
+        // own accounts between two separate reads here, which would
+        // otherwise make this test flaky (a conversation could appear
+        // to reference a creator that vanished after the snapshot).
         var conversations = await context.Conversations.ToListAsync();
-        var accountIds = (await context.Accounts.Select(a => a.Id).ToListAsync()).ToHashSet();
+        var orphaned = await context.Conversations
+            .Where(c => !context.Accounts
+                .Any(a => a.Id == c.CreatedByAccountId!.Value))
+            .Select(c => c.Id)
+            .ToListAsync();
+        Assert.Empty(orphaned);
         Assert.All(conversations, c =>
-        {
-            Assert.True(accountIds.Contains(c.CreatedByAccountId!.Value),
-                $"conversation {c.Id} references missing creator {c.CreatedByAccountId}");
-            Assert.Contains(c.Type, new[] { "GROUP", "PRIVATE" });
-        });
+            Assert.Contains(c.Type, new[] { "GROUP", "PRIVATE" }));
     }
 
     private sealed class DbContextFactoryStub : IDbContextFactory<ChatDbContext>
