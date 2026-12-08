@@ -829,6 +829,97 @@ public static class Contracts
     }
 
     // ------------------------------------------------------------------
+    // Group management & membership revocation (M5-T6, P0 GROUP-04)
+    // ------------------------------------------------------------------
+
+    /// <summary>Payload for "groups.leave" — the authenticated caller
+    /// leaves the group (left_at = now). The last ACTIVE ADMIN cannot
+    /// leave while no other ACTIVE ADMIN remains (O1/O2).</summary>
+    public sealed record GroupLeaveRequest(
+        long ConversationId);
+
+    /// <summary>Payload for "groups.remove_member" — an ACTIVE ADMIN
+    /// removes another ACTIVE member by username (left_at = now).
+    /// Equal ADMINs may remove each other; the last ADMIN is
+    /// protected (O2).</summary>
+    public sealed record GroupRemoveMemberRequest(
+        long ConversationId,
+        string TargetUsername);
+
+    /// <summary>Payload for "groups.set_role" — an ACTIVE ADMIN
+    /// promotes a MEMBER to ADMIN or demotes an ADMIN to MEMBER.
+    /// Self-demotion is allowed only when another ACTIVE ADMIN
+    /// remains (O1); at most 3 ACTIVE ADMINs (O7).</summary>
+    public sealed record GroupSetRoleRequest(
+        long ConversationId,
+        string TargetUsername,
+        string NewRole);
+
+    /// <summary>Payload for "groups.delete" — an ACTIVE ADMIN
+    /// soft-deletes the group (deleted_at = now). Pending
+    /// INVITED/WAITING_APPROVAL requests become CANCELLED atomically
+    /// (O4); terminal history is preserved (O6).</summary>
+    public sealed record GroupDeleteRequest(
+        long ConversationId);
+
+    /// <summary>Payload for "groups.management_result" — the single
+    /// response type for groups.leave, groups.remove_member,
+    /// groups.set_role and groups.delete. Success=false carries an
+    /// ErrorCode (see GroupManagementStatus) and no data.</summary>
+    public sealed record GroupManagementResult(
+        bool Success,
+        string ErrorCode,
+        string Message);
+
+    /// <summary>Outcome codes for group management (M5-T6).</summary>
+    public static class GroupManagementStatus
+    {
+        /// <summary>The operation was applied and committed.</summary>
+        public const string Ok = "ok";
+
+        /// <summary>Authentication required.</summary>
+        public const string Unauthorized = "unauthorized";
+
+        /// <summary>The conversation does not exist, is PRIVATE, or
+        /// is already soft-deleted (no enumeration of other
+        /// groups).</summary>
+        public const string GroupNotFound = "group_not_found";
+
+        /// <summary>The caller has no ACTIVE membership in the group
+        /// (covers former members with left_at != NULL).</summary>
+        public const string NotMember = "not_member";
+
+        /// <summary>The operation requires the ADMIN role and the
+        /// caller is an ACTIVE MEMBER.</summary>
+        public const string NotAdmin = "not_admin";
+
+        /// <summary>The target account does not exist.</summary>
+        public const string TargetNotFound = "target_not_found";
+
+        /// <summary>The target has no ACTIVE membership (already
+        /// left, already removed, or never a member).</summary>
+        public const string NotActiveMember = "not_active_member";
+
+        /// <summary>The requested role is not ADMIN or MEMBER.</summary>
+        public const string InvalidRole = "invalid_role";
+
+        /// <summary>The last ACTIVE ADMIN cannot leave, be removed or
+        /// be demoted while no other ACTIVE ADMIN remains
+        /// (O1/O2).</summary>
+        public const string LastAdmin = "last_admin";
+
+        /// <summary>Promotion would exceed the 3-ACTIVE-ADMIN cap
+        /// (O7).</summary>
+        public const string AdminLimitReached = "admin_limit_reached";
+
+        /// <summary>Malformed request payload.</summary>
+        public const string InvalidRequest = "invalid_request";
+
+        /// <summary>Transient storage failure.</summary>
+        public const string Unavailable = "unavailable";
+    }
+
+    // ------------------------------------------------------------------
     // Errors
     // ------------------------------------------------------------------
 
