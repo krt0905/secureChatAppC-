@@ -38,6 +38,17 @@ public static class GroupRules
     /// conversations.name column type varchar(100).</summary>
     public const int MaxNameLength = 100;
 
+    /// <summary>Minimum number of ACTIVE ADMIN members per group
+    /// (M5-T6, approved decision O7). The last ACTIVE ADMIN cannot
+    /// leave, be removed or be demoted while no other ACTIVE ADMIN
+    /// remains (O1/O2).</summary>
+    public const int MinActiveAdmins = 1;
+
+    /// <summary>Maximum number of ACTIVE ADMIN members per group
+    /// (M5-T6, approved decision O7). Promotion beyond this cap is
+    /// rejected with admin_limit_reached.</summary>
+    public const int MaxActiveAdmins = 3;
+
     /// <summary>Validates a group name per the M5-T1 rules: 1..100
     /// characters after trimming, no control characters. Returns the
     /// trimmed name when valid, null otherwise.</summary>
@@ -148,4 +159,109 @@ public interface IGroupRepository
         long conversationId,
         long accountId,
         CancellationToken cancellationToken = default);
+
+    // ------------------------------------------------------------------
+    // M5-T6: group management & membership revocation
+    // ------------------------------------------------------------------
+
+    /// <summary>
+    /// Leaves the group: sets left_at = now on the caller's ACTIVE
+    /// membership (M5-T6, O1). The last ACTIVE ADMIN cannot leave
+    /// while no other ACTIVE ADMIN remains. The caller must have an
+    /// ACTIVE membership; the group must be a live GROUP.
+    /// </summary>
+    Task<GroupManagementOutcome> LeaveGroupAsync(
+        long conversationId,
+        long accountId,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Removes another ACTIVE member: sets left_at = now on the
+    /// target's ACTIVE membership (M5-T6, O2). The caller must be an
+    /// ACTIVE ADMIN; equal ADMINs may remove each other; the last
+    /// ACTIVE ADMIN is protected. Self-removal is NOT this method —
+    /// it is <see cref="LeaveGroupAsync"/>.
+    /// </summary>
+    Task<GroupManagementOutcome> RemoveMemberAsync(
+        long conversationId,
+        long adminId,
+        long targetId,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Promotes a MEMBER to ADMIN or demotes an ADMIN to MEMBER
+    /// (M5-T6, O1/O2/O7). The caller must be an ACTIVE ADMIN.
+    /// Promotion is capped at <see cref="GroupRules.MaxActiveAdmins"/>;
+    /// demotion (including self-demotion) requires more than
+    /// <see cref="GroupRules.MinActiveAdmins"/> remaining ACTIVE
+    /// ADMINs. Only the role column changes — joined_at, left_at,
+    /// history_access_from and last_read_message_id are preserved.
+    /// </summary>
+    Task<GroupManagementOutcome> SetMemberRoleAsync(
+        long conversationId,
+        long adminId,
+        long targetId,
+        string newRole,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Soft-deletes the GROUP: sets deleted_at = now on the
+    /// conversation row and atomically transitions every pending
+    /// INVITED/WAITING_APPROVAL join request to CANCELLED (M5-T6,
+    /// O4/O6). Terminal requests (DECLINED/APPROVED/REJECTED) and all
+    /// message history are preserved. The caller must be an ACTIVE
+    /// ADMIN of a live GROUP.
+    /// </summary>
+    Task<GroupManagementOutcome> DeleteGroupAsync(
+        long conversationId,
+        long adminId,
+        CancellationToken cancellationToken = default);
+}
+
+/// <summary>Outcome of an M5-T6 group-management operation
+/// (leave / remove / set-role / delete).</summary>
+public enum GroupManagementOutcome
+{
+    /// <summary>The operation was applied and committed.</summary>
+    Success,
+
+    /// <summary>The conversation does not exist, is PRIVATE, or is
+    /// already soft-deleted. Nothing was persisted.</summary>
+    GroupNotFound,
+
+    /// <summary>The caller has no ACTIVE membership. Nothing was
+    /// persisted.</summary>
+    NotMember,
+
+    /// <summary>The operation requires the ADMIN role and the caller
+    /// is an ACTIVE MEMBER. Nothing was persisted.</summary>
+    NotAdmin,
+
+    /// <summary>The target account does not exist. Nothing was
+    /// persisted.</summary>
+    TargetNotFound,
+
+    /// <summary>The target has no ACTIVE membership (already left,
+    /// already removed, or never a member). Nothing was
+    /// persisted.</summary>
+    NotActiveMember,
+
+    /// <summary>The requested role is not ADMIN or MEMBER. Nothing
+    /// was persisted.</summary>
+    InvalidRole,
+
+    /// <summary>The last ACTIVE ADMIN cannot leave, be removed or be
+    /// demoted while no other ACTIVE ADMIN remains (O1/O2). Nothing
+    /// was persisted.</summary>
+    LastAdmin,
+
+    /// <summary>Promotion would exceed
+    /// <see cref="GroupRules.MaxActiveAdmins"/> (O7). Nothing was
+    /// persisted.</summary>
+    AdminLimitReached,
+
+    /// <summary>The operation failed inside the transaction and was
+    /// rolled back — no partial state exists. The caller may
+    /// retry.</summary>
+    Failed
 }
