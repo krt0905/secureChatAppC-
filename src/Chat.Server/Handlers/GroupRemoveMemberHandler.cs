@@ -1,0 +1,157 @@
+using System.Data.Common;
+using Chat.Protocol;
+using Chat.Server.Core;
+using Chat.Server.Core.Auth;
+using Microsoft.Extensions.Logging;
+
+namespace Chat.Server.Handlers;
+
+/// <summary>
+/// Handles "groups.remove_member" (M5-T6, P0 GROUP-04): an ACTIVE
+/// ADMIN removes another ACTIVE member by username (left_at = now).
+///
+/// Business rules (approved decisions, docs/DECISION_OVERRIDES.md):
+/// - the caller ALWAYS resolves from the authenticated identity,
+///   never from a client-supplied field;
+/// - the target must be a live GROUP conversation (type = 'GROUP',
+///   deleted_at IS NULL) — one generic group_not_found otherwise;
+/// - the caller must be an ACTIVE ADMIN (not_admin for ACTIVE
+///   MEMBERs, not_member for non-members/former members);
+/// - O2: equal ADMINs may remove each other; the last ACTIVE ADMIN
+///   is protected (last_admin);
+/// - self-removal is NOT this message — it is groups.leave (O1);
+/// - the target resolves by username server-side; an unknown
+///   username is target_not_found;
+/// - the revocation commits while holding the per-group delivery
+///   gate (corrected Approach A, decision O5).
+///
+/// Dispatcher note: one message type per handler (M3-T3 lesson);
+/// registered in BOTH DI lists in ServerServiceConfig.
+/// </summary>
+public class GroupRemoveMemberHandler : MessageHandlerBase
+{
+    private readonly IGroupRepository _groups;
+    private readonly IAccountRepository _accounts;
+
+    public override string MessageType => MessageTypes.GroupsRemoveMember;
+
+    public GroupRemoveMemberHandler(
+        IGroupRepository groups,
+        IAccountRepository accounts,
+        ILogger<GroupRemoveMemberHandler> logger)
+        : base(logger)
+    {
+        _groups = groups;
+        _accounts = accounts;
+    }
+
+    public override async Task HandleAsync(
+        IMessageContext context,
+        ChatMessage message)
+    {
+        if (!context.IsAuthenticated ||
+            string.IsNullOrEmpty(context.AuthenticatedUsername))
+        {
+            SendResult(context, message.RequestId,
+                false, Contracts.GroupManagementStatus.Unauthorized,
+                "Authentication required.");
+            return;
+        }
+
+        if (!TryGetPayload<Contracts.GroupRemoveMemberRequest>(
+                message, out var request,
+                nameof(Contracts.GroupRemoveMemberRequest.ConversationId),
+                nameof(Contracts.GroupRemoveMemberRequest.TargetUsername)) ||
+            request!.ConversationId <= 0 ||
+            string.IsNullOrWhiteSpace(request.TargetUsername))
+        {
+            SendResult(context, message.RequestId,
+                false, Contracts.GroupManagementStatus.InvalidRequest,
+                "A conversation id and a target username are required.");
+            return;
+        }
+
+        // Resolve the caller's account id from the authenticated
+        // identity (never from a client-supplied field).
+        AccountRecord? caller;
+
+        try
+        {
+            caller = await _accounts.FindByUsernameAsync(
+                context.AuthenticatedUsername!, context.CancellationToken);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or DbException)
+        {
+            Logger.LogError(ex,
+                "Group remove failed resolving caller {Username}.",
+                context.AuthenticatedUsername);
+
+            SendResult(context, message.RequestId,
+                false, Contracts.GroupManagementStatus.Unavailable,
+                "Could not remove the member. Please try again.");
+            return;
+        }
+
+        if (caller is null)
+        {
+            SendResult(context, message.RequestId,
+                false, Contracts.GroupManagementStatus.Unauthorized,
+                "Authentication required.");
+            return;
+        }
+
+        // Resolve the target by username server-side.
+        AccountRecord? target;
+
+        try
+        {
+            target = await _accounts.FindByUsernameAsync(
+                request.TargetUsername, context.CancellationToken);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or DbException)
+        {
+            Logger.LogError(ex,
+                "Group remove failed resolving target {TargetUsername}.",
+                request.TargetUsername);
+
+            SendResult(context, message.RequestId,
+                false, Contracts.GroupManagementStatus.Unavailable,
+                "Could not remove the member. Please try again.");
+            return;
+        }
+
+        if (target is null)
+        {
+            SendResult(context, message.RequestId,
+                false, Contracts.GroupManagementStatus.TargetNotFound,
+                "That user does not exist.");
+            return;
+        }
+
+        GroupManagementOutcome outcome;
+
+        try
+        {
+            outcome = await _groups.RemoveMemberAsync(
+                request.ConversationId, caller.Id, target.Id,
+                context.CancellationToken);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or DbException)
+        {
+            Logger.LogError(ex,
+                "Group remove failed for caller {Username} targeting {TargetUsername} in conversation {ConversationId}.",
+                context.AuthenticatedUsername, request.TargetUsername,
+                request.ConversationId);
+
+            SendResult(context, message.RequestId,
+                false, Contracts.GroupManagementStatus.Unavailable,
+                "Could not remove the member. Please try again.");
+            return;
+        }
+
+        GroupLeaveHandler.SendOutcome(
+            context, message.RequestId, outcome,
+            "Member removed.",
+            "Could not remove the member. Please try again.");
+    }
+}
