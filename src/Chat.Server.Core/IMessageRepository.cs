@@ -99,6 +99,84 @@ public interface IMessageRepository
         int limit,
         DateTimeOffset? historyAccessFrom,
         CancellationToken cancellationToken = default);
+
+    // ------------------------------------------------------------------
+    // M5-T6: S4 — authorized group message send
+    // ------------------------------------------------------------------
+
+    /// <summary>
+    /// Persists a GROUP text message with S4 send authorization
+    /// (M5-T6, approved decision): the FOR SHARE lock on the
+    /// conversation row, the ACTIVE-membership validation and the
+    /// idempotent persist happen in ONE transaction. COMMIT is the
+    /// authorization linearization point — a concurrent revocation
+    /// (FOR UPDATE on the same row) blocks until the send commits,
+    /// and a revocation that committed first makes the membership
+    /// check fail.
+    ///
+    /// Idempotency is preserved: a retry with the same
+    /// (<paramref name="senderAccountId"/>, <paramref name="operationId"/>)
+    /// returns the ORIGINAL row with
+    /// <see cref="SavedPrivateMessage.WasDuplicate"/> = true and the
+    /// membership check is SKIPPED on that path — a pre-revocation
+    /// authorized message stays ACKable after revocation (idempotency
+    /// of the original authorization wins). Reusing the operationId
+    /// for a DIFFERENT message still yields
+    /// <see cref="SavedPrivateMessage.IsConflict"/> = true.
+    /// </summary>
+    Task<GroupSendAuthorization> SaveGroupMessageAsync(
+        long conversationId,
+        long senderAccountId,
+        Guid operationId,
+        string text,
+        CancellationToken cancellationToken = default);
+}
+
+/// <summary>Outcome of the S4-authorized group send (M5-T6). The
+/// <see cref="SavedMessage"/> payload is null unless
+/// <see cref="Status"/> is <see cref="GroupSendAuthorizationStatus.Saved"/>
+/// or <see cref="GroupSendAuthorizationStatus.Duplicate"/>.</summary>
+public sealed record GroupSendAuthorization(
+    GroupSendAuthorizationStatus Status,
+    SavedPrivateMessage? Message)
+{
+    /// <summary>Convenience deconstruction for the success paths.</summary>
+    public bool IsOk =>
+        Status is GroupSendAuthorizationStatus.Saved
+            or GroupSendAuthorizationStatus.Duplicate;
+}
+
+/// <summary>Outcome codes for the S4 group send (M5-T6).</summary>
+public enum GroupSendAuthorizationStatus
+{
+    /// <summary>The message was persisted and committed under the
+    /// FOR SHARE authorization lock.</summary>
+    Saved,
+
+    /// <summary>Idempotent retry: the original row was returned, the
+    /// membership check was skipped (pre-revocation authorization
+    /// wins). Nothing was written.</summary>
+    Duplicate,
+
+    /// <summary>The operationId was reused for a DIFFERENT message.
+    /// Nothing was written.</summary>
+    OperationConflict,
+
+    /// <summary>The conversation does not exist, is PRIVATE, or is
+    /// soft-deleted. Nothing was written.</summary>
+    GroupNotFound,
+
+    /// <summary>The sender has no ACTIVE membership (revoked before
+    /// this send's authorization point). Nothing was written.</summary>
+    NotMember,
+
+    /// <summary>The sender account does not exist. Nothing was
+    /// written.</summary>
+    SenderNotFound,
+
+    /// <summary>The transaction failed and was rolled back — no
+    /// partial state exists. The caller may retry.</summary>
+    Failed
 }
 
 /// <summary>
