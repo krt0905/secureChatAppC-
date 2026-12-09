@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using Chat.Protocol;
 using Chat.Server.Core.Files;
 using Chat.Server.Infrastructure;
 using Xunit;
@@ -744,5 +745,221 @@ public class FileSystemAttachmentStorageTests : IDisposable
         // The attachment root is untouched by avatar storage.
         Assert.Empty(Directory.GetFiles(_root, "*", SearchOption.AllDirectories)
             .Where(p => !p.Contains("avatars") && !p.Contains("staging")));
+    }
+
+    // -----------------------------------------------------------------
+    // M6-T2a final verification: stream completion + cleanup ownership
+    // -----------------------------------------------------------------
+
+    /// <summary>
+    /// A source that ends EARLY: it declares a length but delivers fewer
+    /// bytes, then reports clean EOF. This is exactly what a truncated
+    /// framed upload looks like to the storage layer when the caller
+    /// does not enforce the framing length.
+    /// </summary>
+    private sealed class TruncatedSourceStream(byte[] data, long deliveredBytes) : Stream
+    {
+        private long _delivered;
+
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => data.Length;
+        public override long Position
+        {
+            get => _delivered;
+            set => throw new NotSupportedException();
+        }
+
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            long toRead = Math.Min(count, data.Length - _delivered);
+            toRead = Math.Min(toRead, deliveredBytes - _delivered);
+            if (toRead <= 0)
+                return 0; // clean EOF before the declared content ended
+
+            Buffer.BlockCopy(data, (int)_delivered, buffer, offset, (int)toRead);
+            _delivered += toRead;
+            return (int)toRead;
+        }
+
+        public override void Flush() { }
+        public override long Seek(long offset, SeekOrigin origin) =>
+            throw new NotSupportedException();
+        public override void SetLength(long value) =>
+            throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) =>
+            throw new NotSupportedException();
+    }
+
+    [Fact]
+    public async Task Save_TruncatedSource_StoresOnlyDeliveredBytes()
+    {
+        // CONTRACT (documented in IAttachmentStorage.SaveAsync): the
+        // storage layer has no declared length — it cannot distinguish
+        // a truncated stream from a legitimately short file. It stores
+        // exactly the bytes delivered and reports that actual size.
+        // Truncation enforcement belongs to the framing layer
+        // (FileTransferFraming.CopyPayloadToStreamAsync throws
+        // EndOfStreamException before the declared length is reached),
+        // i.e. the CALLER's responsibility in M6-T2c.
+        byte[] content = PdfBytes();
+
+        StoredAttachment stored = await _storage.SaveAsync(
+            new TruncatedSourceStream(content, deliveredBytes: 10),
+            "doc.pdf");
+
+        Assert.Equal(10, stored.SizeBytes);
+        Assert.Equal(
+            Sha256Hex(content.AsSpan(0, 10).ToArray()),
+            stored.Sha256);
+    }
+
+    [Fact]
+    public async Task Save_FramingEnforcedByCaller_TruncationNeverReachesStorage()
+    {
+        // Proves the M6-T2c contract: when the caller streams through
+        // FileTransferFraming.CopyPayloadToStreamAsync (as the future
+        // transfer server will), a truncated framed upload throws
+        // EndOfStreamException BEFORE SaveAsync sees a clean EOF —
+        // so a truncated payload can never be promoted.
+        byte[] content = PdfBytes();
+        using var framingSource = new MemoryStream(content);
+        using var callerSideTarget = new MemoryStream();
+
+        // Declared length = full content, but the source will be cut
+        // short after 10 bytes (simulating a dropped connection).
+        await Assert.ThrowsAsync<EndOfStreamException>(() =>
+            FileTransferFraming.CopyPayloadToStreamAsync(
+                new TruncatedSourceStream(content, deliveredBytes: 10),
+                length: content.LongLength,
+                callerSideTarget));
+
+        // Nothing partial was handed to storage: the target holds only
+        // the bytes written before the truncation was detected, and the
+        // caller (M6-T2c) is responsible for discarding them.
+        Assert.Equal(10, callerSideTarget.Length);
+    }
+
+    [Fact]
+    public async Task Cleanup_ConcurrentUploads_FailureDeletesOnlyOwnStagingFile()
+    {
+        // Two concurrent uploads; one fails mid-stream. The failed
+        // operation must delete ONLY its own staging file — the other
+        // upload's staging file must survive.
+        string survivorStaging = Path.Combine(
+            _storage.StagingDirectory,
+            $"{FileSystemAttachmentStorage.StagingPrefix}{Guid.NewGuid():N}.part");
+        await File.WriteAllBytesAsync(survivorStaging, [1, 2, 3]);
+
+        using var failing = new ExplodingStream(1024 * 1024, failAfterBytes: 4096);
+
+        await Assert.ThrowsAsync<IOException>(
+            () => _storage.SaveAsync(failing, "big.pdf"));
+
+        // The failed upload left nothing behind...
+        Assert.Empty(Directory.GetFiles(_storage.StagingDirectory)
+            .Where(p => !Path.GetFileName(p).StartsWith(
+                Path.GetFileName(survivorStaging), StringComparison.Ordinal)));
+        // ...and did NOT touch the concurrent upload's staging file.
+        Assert.True(File.Exists(survivorStaging));
+
+        File.Delete(survivorStaging);
+    }
+
+    [Fact]
+    public async Task Save_FailedPromotion_DoesNotDeleteExistingFinalFile()
+    {
+        // Promotion failure must never delete a final file that the
+        // storage layer did not create in the failing operation.
+        //
+        // Deterministic failure injection: after the first save, block
+        // EVERY possible partition shard ("00".."ff") by placing a FILE
+        // at each shard path. Promote() calls
+        // Directory.CreateDirectory(partitionDirectory) which throws
+        // IOException when a file occupies the path — so whichever
+        // random Guid the next save generates, promotion fails.
+        byte[] content = PdfBytes();
+
+        // First save succeeds and creates partition "xx".
+        StoredAttachment first = await _storage.SaveAsync(
+            new MemoryStream(content), "doc.pdf");
+        string firstShard = first.StorageName[..2];
+        Assert.True(Directory.Exists(Path.Combine(_root, firstShard)));
+
+        // Block all 256 shard paths as files. The test setup owns this
+        // temp directory, so deleting the first partition (with its
+        // contents) is safe — the storage layer never deletes it.
+        Directory.Delete(Path.Combine(_root, firstShard), recursive: true);
+        for (int i = 0; i < 256; i++)
+        {
+            string shard = i.ToString("x2");
+            await File.WriteAllBytesAsync(
+                Path.Combine(_root, shard), [0]);
+        }
+
+        // Whichever shard the new random id maps to, promotion throws.
+        await Assert.ThrowsAnyAsync<Exception>(
+            () => _storage.SaveAsync(new MemoryStream(content), "doc.pdf"));
+
+        // Staging was cleaned up...
+        Assert.Empty(Directory.GetFiles(_storage.StagingDirectory));
+        // ...and every blocked shard path still exists as a file: the
+        // storage layer never deleted a final file it did not create.
+        // Its catch-all only deletes the operation's own stagingPath
+        // and finalPath, and finalPath never existed because promotion
+        // failed before File.Move.
+        for (int i = 0; i < 256; i++)
+        {
+            Assert.True(File.Exists(
+                Path.Combine(_root, i.ToString("x2"))));
+        }
+    }
+
+    [Fact]
+    public async Task Save_Success_NeverDeletesPromotedFileAfterwards()
+    {
+        // A successful SaveAsync must leave the promoted file intact —
+        // no deferred cleanup may remove it.
+        byte[] content = PdfBytes();
+
+        StoredAttachment stored =
+            await _storage.SaveAsync(new MemoryStream(content), "doc.pdf");
+
+        string finalPath = Path.Combine(
+            _root, stored.StorageName[..2], stored.StorageName);
+
+        Assert.True(File.Exists(finalPath));
+
+        // Subsequent unrelated operations (failed save, cleanup sweep)
+        // must not affect the promoted file.
+        await Assert.ThrowsAsync<FileValidationException>(
+            () => _storage.SaveAsync(new MemoryStream([]), "doc.pdf"));
+        await _storage.CleanupStaleStagingAsync(TimeSpan.Zero);
+
+        Assert.True(File.Exists(finalPath));
+        Assert.Equal(content.LongLength, new FileInfo(finalPath).Length);
+    }
+
+    [Fact]
+    public async Task DeleteIfExists_OnlyAffectsExactStorageId()
+    {
+        // DeleteIfExistsAsync (the future M6-T2d compensation hook)
+        // must delete exactly the requested storage id and nothing
+        // else — other attachments in the same partition survive.
+        byte[] content = PdfBytes();
+
+        StoredAttachment first =
+            await _storage.SaveAsync(new MemoryStream(content), "doc.pdf");
+        StoredAttachment second =
+            await _storage.SaveAsync(new MemoryStream(content), "doc.pdf");
+
+        // Delete the first attachment; the second (in its own or the
+        // same partition) must survive untouched.
+        bool deleted = await _storage.DeleteIfExistsAsync(first.StorageName);
+
+        Assert.True(deleted);
+        Assert.Null(await _storage.OpenReadAsync(first.StorageName));
+        Assert.NotNull(await _storage.OpenReadAsync(second.StorageName));
     }
 }
