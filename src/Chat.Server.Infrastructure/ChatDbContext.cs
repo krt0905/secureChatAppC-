@@ -88,6 +88,14 @@ public sealed class AttachmentEntity
     /// <summary>File size in bytes; must be positive.</summary>
     public long SizeBytes { get; set; }
 
+    /// <summary>
+    /// SHA-256 integrity digest of the stored file, 64 lowercase hex
+    /// characters (M6-T2b, SDD-018). Nullable: rows created before the
+    /// column existed (and avatar-era rows) have no digest; no backfill
+    /// is performed. Integrity only — NOT authentication.
+    /// </summary>
+    public string? Sha256 { get; set; }
+
     public DateTimeOffset CreatedAt { get; set; }
 
     public MessageEntity Message { get; set; } = null!;
@@ -931,6 +939,15 @@ public sealed class ChatDbContext : DbContext
                 .HasColumnName("size_bytes")
                 .HasColumnType("bigint")
                 .IsRequired();
+
+            // SHA-256 integrity digest (M6-T2b): 64 lowercase hex chars,
+            // nullable for pre-existing rows; no backfill, no CHECK
+            // constraint (format is enforced by the application layer,
+            // matching the schema convention of no format checks).
+            entity.Property(a => a.Sha256)
+                .HasColumnName("sha256")
+                .HasColumnType("char(64)")
+                .IsRequired(false);
 
             entity.Property(a => a.CreatedAt)
                 .HasColumnName("created_at")
