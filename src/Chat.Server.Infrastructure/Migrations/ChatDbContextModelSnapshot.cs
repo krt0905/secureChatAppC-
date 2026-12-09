@@ -96,6 +96,10 @@ namespace Chat.Server.Infrastructure.Migrations
                         .HasColumnType("varchar(255)")
                         .HasColumnName("original_name");
 
+                    b.Property<string>("Sha256")
+                        .HasColumnType("char(64)")
+                        .HasColumnName("sha256");
+
                     b.Property<long>("SizeBytes")
                         .HasColumnType("bigint")
                         .HasColumnName("size_bytes");
