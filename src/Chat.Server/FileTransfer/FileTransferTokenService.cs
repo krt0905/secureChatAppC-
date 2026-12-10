@@ -20,6 +20,12 @@ public sealed class FileTransferTokenService : IFileTransferTokenService
     public const string KindUpload = "upload";
     public const string KindDownload = "download";
 
+    // M6-T2c: streaming attachment kinds. Same single-use, 60-second
+    // ticket semantics as the avatar kinds; only the wire kind value
+    // differs (see AttachmentTransferServer).
+    public const string KindAttachmentUpload = "attachment_upload";
+    public const string KindAttachmentDownload = "attachment_download";
+
     private readonly ConcurrentDictionary<string, FileTransferTicket> _tickets =
         new(StringComparer.Ordinal);
 
@@ -43,9 +49,12 @@ public sealed class FileTransferTokenService : IFileTransferTokenService
             throw new ArgumentException(
                 "Username is required.", nameof(username));
 
-        if (kind is not (KindUpload or KindDownload))
+        if (kind is not (KindUpload or KindDownload or
+                KindAttachmentUpload or KindAttachmentDownload))
+        {
             throw new ArgumentException(
                 "Unknown transfer kind.", nameof(kind));
+        }
 
         // 256 bits of randomness; opaque to the client.
         byte[] bytes = RandomNumberGenerator.GetBytes(32);
