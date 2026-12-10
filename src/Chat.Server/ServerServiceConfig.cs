@@ -130,6 +130,16 @@ public static class ServerServiceConfig
         services.AddSingleton(FileTransferEndpointOptions.FromEnvironment());
         services.AddSingleton<IFileTransferTokenService, FileTransferTokenService>();
         services.AddSingleton<IFileStorage, FileSystemAvatarStorage>();
+
+        // M6-T2c: streaming attachment storage (bounded-memory
+        // transport). Singleton so staged/promoted files outlive
+        // individual connections. The attachment transfer handler is
+        // registered but NOT yet reachable from the public JSON
+        // protocol — M6-T2d adds the authorization seam and the token
+        // issuing message handler.
+        services.AddSingleton<IAttachmentStorage, FileSystemAttachmentStorage>();
+        services.AddSingleton<AttachmentTransferServer>();
+
         services.AddSingleton<AvatarUploadTokenMessageHandler>();
         services.AddSingleton<AvatarDownloadTokenMessageHandler>();
         services.AddSingleton<FileTransferServer>();
