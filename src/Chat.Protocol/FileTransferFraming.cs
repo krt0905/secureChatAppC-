@@ -28,6 +28,50 @@ public static class FileTransferLimits
     /// this constant is only the documented fallback.
     /// </summary>
     public const int DefaultTransferPort = 5001;
+
+    /// <summary>
+    /// Maximum attachment payload: exactly 100 MiB (M6-T2c, MEDIA-08 /
+    /// NFR-PERF-06). Enforced by the attachment transport before any
+    /// payload byte is read; <see cref="MaxTransferBytes"/> stays the
+    /// wire-level hard ceiling.
+    /// </summary>
+    public const long MaxAttachmentBytes = 104857600;
+
+    /// <summary>
+    /// Handshake/control phase budget (M6-T2c, D4): TLS handshake +
+    /// token read + kind read + redemption + initial status must
+    /// complete within this window. The payload phase uses its own
+    /// idle/total policy (<see cref="PayloadIdleTimeout"/> and
+    /// <see cref="PayloadTotalTimeout"/>).
+    /// </summary>
+    public static readonly TimeSpan ControlPhaseTimeout = TimeSpan.FromSeconds(30);
+
+    /// <summary>
+    /// Payload-phase idle timeout (M6-T2c, D4): a transfer is aborted
+    /// when no bytes arrive for this long. Progress resets ONLY the
+    /// idle deadline, never the total budget.
+    /// </summary>
+    public static readonly TimeSpan PayloadIdleTimeout = TimeSpan.FromSeconds(60);
+
+    /// <summary>
+    /// Payload-phase total budget (M6-T2c, D4): conservative default
+    /// sized for 100 MiB on a slow link (~1.4 MB/s). Configurable via
+    /// CHATAPP_TRANSFER_TOTAL_BUDGET_MINUTES; never unbounded.
+    /// </summary>
+    public static readonly TimeSpan PayloadTotalTimeout = TimeSpan.FromMinutes(75);
+
+    /// <summary>
+    /// Default maximum concurrent attachment transfers (M6-T2c, D7).
+    /// Configurable via CHATAPP_TRANSFER_MAX_CONCURRENT.
+    /// </summary>
+    public const int DefaultMaxConcurrentTransfers = 4;
+
+    /// <summary>
+    /// Minimum free disk space (bytes) that must remain available on
+    /// the attachment volume before an upload is accepted (M6-T2c):
+    /// one max-size upload plus a conservative reserve.
+    /// </summary>
+    public const long MinFreeDiskBytes = MaxAttachmentBytes + 512L * 1024 * 1024;
 }
 
 /// <summary>
