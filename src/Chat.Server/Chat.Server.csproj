@@ -23,4 +23,11 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
 
+  <!-- M6-T2d-1: the internal test-only seam on AttachmentTransferServer
+       (CreateForTests) is visible to the test assemblies only. -->
+  <ItemGroup>
+    <InternalsVisibleTo Include="Chat.Client.Tests" />
+    <InternalsVisibleTo Include="Chat.Server.Tests" />
+  </ItemGroup>
+
 </Project>
