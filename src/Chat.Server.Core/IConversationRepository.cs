@@ -120,6 +120,20 @@ public interface IConversationRepository
     Task<IReadOnlyList<ConversationSummary>> ListPrivateConversationsAsync(
         long accountId,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Resolves the server-side scope of one attachment message
+    /// (M6-T2d-1): the conversation it lives in (with the canonical
+    /// PRIVATE pair ids when the conversation is PRIVATE), the
+    /// message's creation time and the storage name of its FIRST
+    /// attachment row. Returns null when the message does not exist,
+    /// is soft-deleted, has no attachment row, or its conversation is
+    /// soft-deleted. Everything is resolved from the database — the
+    /// caller never supplies a storage name.
+    /// </summary>
+    Task<AttachmentMessageScope?> FindAttachmentMessageScopeAsync(
+        long messageId,
+        CancellationToken cancellationToken = default);
 }
 
 /// <summary>
