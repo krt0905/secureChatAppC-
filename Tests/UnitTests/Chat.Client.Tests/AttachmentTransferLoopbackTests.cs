@@ -59,7 +59,13 @@ public sealed class AttachmentTransferLoopbackTests : IDisposable
         _server = new AttachmentTransferServer(
             _tokens,
             _storage,
-            NullLogger<AttachmentTransferServer>.Instance);
+            NullLogger<AttachmentTransferServer>.Instance)
+        {
+            // TEST-ONLY seam: these loopback tests exercise the
+            // streaming transport end to end. Production uploads stay
+            // rejected until M6-T2d (see UploadUnavailable tests).
+            AllowPromotingUploadsForTests = true
+        };
     }
 
     public void Dispose()
@@ -149,6 +155,96 @@ public sealed class AttachmentTransferLoopbackTests : IDisposable
     // ------------------------------------------------------------------
     // Upload scenarios (U01-U05)
     // ------------------------------------------------------------------
+
+    [Fact]
+    public async Task UploadStream_ProductionDefault_Rejected_NoPromotion()
+    {
+        // M6-T2c final verification: with the test-only seam DISABLED
+        // (the production default), an upload with a VALID attachment
+        // token is rejected and nothing is promoted or staged.
+        byte[] content = MakePdfBytes(1024);
+
+        var productionServer = new AttachmentTransferServer(
+            _tokens,
+            _storage,
+            NullLogger<AttachmentTransferServer>.Instance);
+
+        string token = _tokens
+            .Issue("alice", FileTransferTokenService.KindAttachmentUpload)
+            .Token;
+
+        (FileTransferClient client, AttachmentLoopbackServer server) =
+            await ConnectAsync(productionServer);
+
+        try
+        {
+            using var source = new MemoryStream(content);
+
+            bool stored = await client
+                .UploadStreamAsync(token, source, content.Length)
+                .WaitAsync(TestTimeout);
+
+            Assert.False(stored);
+
+            // Nothing promoted, nothing staged.
+            string[] promoted = Directory.GetFiles(
+                _attachmentRoot, "*", SearchOption.AllDirectories)
+                .Where(p => !p.Contains("staging"))
+                .ToArray();
+
+            Assert.Empty(promoted);
+
+            string[] staging = Directory.GetFiles(
+                Path.Combine(_attachmentRoot, "staging"));
+
+            Assert.Empty(staging);
+        }
+        finally
+        {
+            await server.DisposeAsync();
+            await client.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task UploadStream_ProductionDefault_NeverCreatesTxtFile()
+    {
+        // The fabricated-extension placeholder ("attachment.txt") must
+        // be unreachable in the production configuration: no .txt file
+        // may ever appear in the storage root.
+        byte[] content = MakePdfBytes(2048);
+
+        var productionServer = new AttachmentTransferServer(
+            _tokens,
+            _storage,
+            NullLogger<AttachmentTransferServer>.Instance);
+
+        string token = _tokens
+            .Issue("alice", FileTransferTokenService.KindAttachmentUpload)
+            .Token;
+
+        (FileTransferClient client, AttachmentLoopbackServer server) =
+            await ConnectAsync(productionServer);
+
+        try
+        {
+            using var source = new MemoryStream(content);
+
+            await client
+                .UploadStreamAsync(token, source, content.Length)
+                .WaitAsync(TestTimeout);
+
+            string[] txtFiles = Directory.GetFiles(
+                _attachmentRoot, "*.txt", SearchOption.AllDirectories);
+
+            Assert.Empty(txtFiles);
+        }
+        finally
+        {
+            await server.DisposeAsync();
+            await client.DisposeAsync();
+        }
+    }
 
     [Fact]
     public async Task UploadStream_SmallPdf_Succeeds_AndPromotes()
