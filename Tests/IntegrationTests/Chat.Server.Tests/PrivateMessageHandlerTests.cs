@@ -967,6 +967,10 @@ public class PrivateMessageHandlerTests : IDisposable
             ListCalls.Add(accountId);
             return Task.FromResult(ListResult);
         }
+
+        public Task<AttachmentMessageScope?> FindAttachmentMessageScopeAsync(
+            long messageId, CancellationToken cancellationToken = default)
+            => Task.FromResult<AttachmentMessageScope?>(null);
     }
 
     /// <summary>Dictionary-backed IAccountRepository fake so tests can
