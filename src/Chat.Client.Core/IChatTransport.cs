@@ -383,6 +383,29 @@ public interface IChatTransport : IAsyncDisposable
         int port,
         CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Requests a single-use, claim-bound attachment upload token for
+    /// one conversation on the main connection (file.upload_token →
+    /// file.token_result, 15 s timeout). M6-T2d-1. The actual bytes
+    /// are sent on the dedicated TLS transfer connection — binary data
+    /// never rides this channel.
+    /// </summary>
+    Task<Contracts.FileTokenResult> RequestAttachmentUploadTokenAsync(
+        long conversationId,
+        string originalFileName,
+        long declaredSizeBytes,
+        Guid operationId,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Requests a single-use, claim-bound attachment download token
+    /// for one attachment message (file.download_token →
+    /// file.token_result). M6-T2d-1.
+    /// </summary>
+    Task<Contracts.FileTokenResult> RequestAttachmentDownloadTokenAsync(
+        long messageId,
+        CancellationToken cancellationToken = default);
+
     /// <summary>Sends a framed message to the server.</summary>
     Task SendAsync(
         ChatMessage message,
