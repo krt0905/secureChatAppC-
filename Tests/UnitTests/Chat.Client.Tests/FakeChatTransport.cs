@@ -554,6 +554,78 @@ internal sealed class FakeChatTransport : IChatTransport
     }
 
     // ------------------------------------------------------------------
+    // M6-T2d-1: attachment token simulation
+    // ------------------------------------------------------------------
+
+    /// <summary>When true, attachment token requests fail with
+    /// "unauthorized".</summary>
+    public bool FailAttachmentRequests { get; set; }
+
+    /// <summary>When non-empty, attachment token requests fail with
+    /// this error code (simulates authorization denials).</summary>
+    public string? AttachmentErrorCode { get; set; }
+
+    /// <summary>Upload token the fake "server" issues, or null to use
+    /// the default fake token.</summary>
+    public string? AttachmentUploadToken { get; set; }
+
+    /// <summary>Download token the fake "server" issues, or null to
+    /// use the default fake token.</summary>
+    public string? AttachmentDownloadToken { get; set; }
+
+    public Task<Contracts.FileTokenResult> RequestAttachmentUploadTokenAsync(
+        long conversationId,
+        string originalFileName,
+        long declaredSizeBytes,
+        Guid operationId,
+        CancellationToken cancellationToken = default)
+    {
+        if (FailAttachmentRequests)
+        {
+            return Task.FromResult(new Contracts.FileTokenResult(
+                false, "unauthorized", "Authentication required.",
+                null, null, null, null, null, null, Guid.Empty));
+        }
+
+        if (AttachmentErrorCode is not null)
+        {
+            return Task.FromResult(new Contracts.FileTokenResult(
+                false, AttachmentErrorCode, "Upload not allowed.",
+                null, null, null, null, null, conversationId,
+                operationId));
+        }
+
+        return Task.FromResult(new Contracts.FileTokenResult(
+            true, "ok", "Upload token issued.",
+            AttachmentUploadToken ?? "fake-attachment-upload-token",
+            null, 5001, null, null, conversationId, operationId));
+    }
+
+    public Task<Contracts.FileTokenResult> RequestAttachmentDownloadTokenAsync(
+        long messageId,
+        CancellationToken cancellationToken = default)
+    {
+        if (FailAttachmentRequests)
+        {
+            return Task.FromResult(new Contracts.FileTokenResult(
+                false, "unauthorized", "Authentication required.",
+                null, null, null, null, null, null, Guid.Empty));
+        }
+
+        if (AttachmentErrorCode is not null)
+        {
+            return Task.FromResult(new Contracts.FileTokenResult(
+                false, AttachmentErrorCode, "Download not allowed.",
+                null, null, null, null, null, null, Guid.Empty));
+        }
+
+        return Task.FromResult(new Contracts.FileTokenResult(
+            true, "ok", "Download token issued.",
+            AttachmentDownloadToken ?? "fake-attachment-download-token",
+            null, 5001, null, null, null, Guid.Empty));
+    }
+
+    // ------------------------------------------------------------------
     // M4-T5: private messaging simulation
     // ------------------------------------------------------------------
 
