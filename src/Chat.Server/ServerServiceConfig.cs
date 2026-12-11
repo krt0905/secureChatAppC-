@@ -133,15 +133,26 @@ public static class ServerServiceConfig
 
         // M6-T2c: streaming attachment storage (bounded-memory
         // transport). Singleton so staged/promoted files outlive
-        // individual connections. The attachment transfer handler is
-        // registered but NOT yet reachable from the public JSON
-        // protocol — M6-T2d adds the authorization seam and the token
-        // issuing message handler.
+        // individual connections.
         services.AddSingleton<IAttachmentStorage, FileSystemAttachmentStorage>();
         services.AddSingleton<AttachmentTransferServer>();
 
+        // M6-T2d-1: attachment authorization (conversation-level rules
+        // for PRIVATE and GROUP transfers). Singleton — stateless over
+        // repositories; every call reads FRESH server state, so it
+        // serves both authorization points (issuance + transfer-start
+        // recheck) without caching.
+        services.AddSingleton<IAttachmentAuthorizationService,
+            AttachmentAuthorizationService>();
+
         services.AddSingleton<AvatarUploadTokenMessageHandler>();
         services.AddSingleton<AvatarDownloadTokenMessageHandler>();
+
+        // M6-T2d-1: claim-bound attachment token handlers (one message
+        // type each — file.upload_token, file.download_token).
+        services.AddSingleton<FileUploadTokenMessageHandler>();
+        services.AddSingleton<FileDownloadTokenMessageHandler>();
+
         services.AddSingleton<FileTransferServer>();
 
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<AuthMessageHandler>());
@@ -177,6 +188,8 @@ public static class ServerServiceConfig
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<GroupDeleteHandler>());
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<AvatarUploadTokenMessageHandler>());
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<AvatarDownloadTokenMessageHandler>());
+        services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<FileUploadTokenMessageHandler>());
+        services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<FileDownloadTokenMessageHandler>());
 
         services.AddSingleton<MessageDispatcher>();
 
