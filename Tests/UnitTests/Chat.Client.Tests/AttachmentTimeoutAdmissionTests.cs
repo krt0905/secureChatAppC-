@@ -76,16 +76,30 @@ public sealed class AttachmentTimeoutAdmissionTests : IDisposable
     private AttachmentTransferServer CreateServer(
         TransferTimeoutPolicy? timeouts = null,
         TransferAdmissionPolicy? admission = null)
-        => new(
+        => AttachmentTransferServer.CreateForTests(
             _tokens,
             _storage,
             NullLogger<AttachmentTransferServer>.Instance,
+            new FakeAttachmentAuthorizationService(),
             admission,
             _attachmentRoot,
-            timeouts)
-        {
-            AllowPromotingUploadsForTests = true
-        };
+            timeouts);
+
+    /// <summary>
+    /// Issues a CLAIM-BOUND attachment upload ticket (M6-T2d-1).
+    /// Attachment kinds require claims — the fail-closed token service
+    /// rejects claim-less attachment issuance.
+    /// </summary>
+    private string IssueUploadToken(string username)
+        => _tokens.IssueAttachment(
+            username,
+            FileTransferTokenService.KindAttachmentUpload,
+            AttachmentTransferClaims.ForUpload(
+                conversationId: 1,
+                operationId: Guid.NewGuid(),
+                originalFileName: "doc.pdf",
+                contentType: ".pdf",
+                declaredSizeBytes: 1024)).Token;
 
     // ------------------------------------------------------------------
     // Timeout scenarios
@@ -107,6 +121,7 @@ public sealed class AttachmentTimeoutAdmissionTests : IDisposable
             _tokens,
             _storage,
             logger,
+            new FakeAttachmentAuthorizationService(),
             timeouts: new TransferTimeoutPolicy
             {
                 ControlPhase = TimeSpan.FromMilliseconds(500)
@@ -143,9 +158,7 @@ public sealed class AttachmentTimeoutAdmissionTests : IDisposable
             PayloadIdle = TimeSpan.FromMilliseconds(500)
         });
 
-        string token = _tokens
-            .Issue("alice", FileTransferTokenService.KindAttachmentUpload)
-            .Token;
+        string token = IssueUploadToken("alice");
 
         (FileTransferClient client, AttachmentLoopbackServer loopback) =
             await ConnectAsync(server);
@@ -186,9 +199,7 @@ public sealed class AttachmentTimeoutAdmissionTests : IDisposable
             PayloadTotal = TimeSpan.FromSeconds(1)
         });
 
-        string token = _tokens
-            .Issue("alice", FileTransferTokenService.KindAttachmentUpload)
-            .Token;
+        string token = IssueUploadToken("alice");
 
         (FileTransferClient client, AttachmentLoopbackServer loopback) =
             await ConnectAsync(server);
@@ -228,9 +239,7 @@ public sealed class AttachmentTimeoutAdmissionTests : IDisposable
             PayloadTotal = TimeSpan.FromSeconds(30)
         });
 
-        string token = _tokens
-            .Issue("alice", FileTransferTokenService.KindAttachmentUpload)
-            .Token;
+        string token = IssueUploadToken("alice");
 
         (FileTransferClient client, AttachmentLoopbackServer loopback) =
             await ConnectAsync(server);
@@ -273,9 +282,7 @@ public sealed class AttachmentTimeoutAdmissionTests : IDisposable
             PayloadTotal = TimeSpan.FromSeconds(30)
         });
 
-        string token = _tokens
-            .Issue("alice", FileTransferTokenService.KindAttachmentUpload)
-            .Token;
+        string token = IssueUploadToken("alice");
 
         (FileTransferClient client, AttachmentLoopbackServer loopback) =
             await ConnectAsync(server);
@@ -343,9 +350,7 @@ public sealed class AttachmentTimeoutAdmissionTests : IDisposable
             List<Task> heldUploads = [];
             for (int i = 0; i < 4; i++)
             {
-                string heldToken = _tokens
-                    .Issue($"holder{i}", FileTransferTokenService.KindAttachmentUpload)
-                    .Token;
+                string heldToken = IssueUploadToken($"holder{i}");
 
                 (FileTransferClient hc, AttachmentLoopbackServer hs) =
                     await ConnectAsync(server);
@@ -370,9 +375,7 @@ public sealed class AttachmentTimeoutAdmissionTests : IDisposable
             // Fifth upload: must be rejected (false) within a bounded
             // time — the admission wait is 5 s in production; here the
             // TestTimeout bounds the assertion.
-            string fifthToken = _tokens
-                .Issue("fifth", FileTransferTokenService.KindAttachmentUpload)
-                .Token;
+            string fifthToken = IssueUploadToken("fifth");
 
             (FileTransferClient fc, AttachmentLoopbackServer fs) =
                 await ConnectAsync(server);
@@ -421,9 +424,7 @@ public sealed class AttachmentTimeoutAdmissionTests : IDisposable
         try
         {
             // First upload succeeds and must release the single permit.
-            string token1 = _tokens
-                .Issue("alice", FileTransferTokenService.KindAttachmentUpload)
-                .Token;
+            string token1 = IssueUploadToken("alice");
 
             bool first = await client
                 .UploadStreamAsync(
@@ -446,9 +447,7 @@ public sealed class AttachmentTimeoutAdmissionTests : IDisposable
 
             try
             {
-                string token2 = _tokens
-                    .Issue("alice", FileTransferTokenService.KindAttachmentUpload)
-                    .Token;
+                string token2 = IssueUploadToken("alice");
 
                 bool second = await client2
                     .UploadStreamAsync(
@@ -491,9 +490,7 @@ public sealed class AttachmentTimeoutAdmissionTests : IDisposable
         {
             // Upload that fails server-side (truncated payload: declare
             // 10 000, the source provides only 1 000 then ends).
-            string token = _tokens
-                .Issue("alice", FileTransferTokenService.KindAttachmentUpload)
-                .Token;
+            string token = IssueUploadToken("alice");
 
             await Assert.ThrowsAnyAsync<Exception>(() => client
                 .UploadStreamAsync(
@@ -515,9 +512,7 @@ public sealed class AttachmentTimeoutAdmissionTests : IDisposable
 
             try
             {
-                string token2 = _tokens
-                    .Issue("alice", FileTransferTokenService.KindAttachmentUpload)
-                    .Token;
+                string token2 = IssueUploadToken("alice");
 
                 bool second = await client2
                     .UploadStreamAsync(
@@ -560,9 +555,7 @@ public sealed class AttachmentTimeoutAdmissionTests : IDisposable
             using var source = new StallAfterStream(500);
             using var cts = new CancellationTokenSource();
 
-            string token = _tokens
-                .Issue("alice", FileTransferTokenService.KindAttachmentUpload)
-                .Token;
+            string token = IssueUploadToken("alice");
 
             Task uploadTask = client
                 .UploadStreamAsync(token, source, 10_000, cts.Token)
