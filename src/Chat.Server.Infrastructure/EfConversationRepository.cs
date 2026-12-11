@@ -282,6 +282,45 @@ public sealed class EfConversationRepository : IConversationRepository
             .ToList();
     }
 
+    /// <inheritdoc />
+    public async Task<AttachmentMessageScope?> FindAttachmentMessageScopeAsync(
+        long messageId,
+        CancellationToken cancellationToken = default)
+    {
+        await using var context =
+            await _contextFactory.CreateDbContextAsync(cancellationToken);
+
+        // M6-T2d-1: resolve the attachment's conversation scope
+        // server-side. The message must be live (deleted_at IS NULL),
+        // carry at least one attachment row and belong to a live
+        // conversation. The canonical PRIVATE pair ids come from the
+        // conversation row (null for GROUP). The storage name is the
+        // server-generated attachments.storage_name — never client
+        // input.
+        return await context.Messages
+            .AsNoTracking()
+            .Where(m =>
+                m.Id == messageId &&
+                m.DeletedAt == null &&
+                m.ConversationId != null &&
+                m.Conversation!.DeletedAt == null &&
+                m.Attachments.Any())
+            .Select(m => new AttachmentMessageScope(
+                m.Id,
+                m.ConversationId!.Value,
+                m.Conversation!.Type,
+                // Canonical pair columns are shadow properties on
+                // ConversationEntity (mapped in ChatDbContext).
+                EF.Property<long?>(m.Conversation!, "UserLowId"),
+                EF.Property<long?>(m.Conversation!, "UserHighId"),
+                m.CreatedAt,
+                m.Attachments
+                    .OrderBy(a => a.Id)
+                    .Select(a => a.StorageName)
+                    .First()))
+            .FirstOrDefaultAsync(cancellationToken);
+    }
+
     /// <summary>
     /// True when the DbUpdateException wraps a PostgreSQL unique
     /// violation (SQLSTATE 23505) — same mapping rule as
