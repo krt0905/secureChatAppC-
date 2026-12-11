@@ -45,6 +45,14 @@ public sealed class FileTransferTokenService : IFileTransferTokenService
 
     public FileTransferTicket Issue(string username, string kind)
     {
+        return IssueAttachment(username, kind, claims: null);
+    }
+
+    public FileTransferTicket IssueAttachment(
+        string username,
+        string kind,
+        AttachmentTransferClaims? claims)
+    {
         if (string.IsNullOrWhiteSpace(username))
             throw new ArgumentException(
                 "Username is required.", nameof(username));
@@ -56,12 +64,22 @@ public sealed class FileTransferTokenService : IFileTransferTokenService
                 "Unknown transfer kind.", nameof(kind));
         }
 
+        // M6-T2d: attachment tickets MUST be claim-bound (fail-closed
+        // — the transfer server rejects an attachment ticket without
+        // claims). Avatar kinds keep their claim-free behavior.
+        if (claims is null &&
+            kind is KindAttachmentUpload or KindAttachmentDownload)
+        {
+            throw new ArgumentException(
+                "Attachment tickets require transfer claims.", nameof(claims));
+        }
+
         // 256 bits of randomness; opaque to the client.
         byte[] bytes = RandomNumberGenerator.GetBytes(32);
         string token = Convert.ToHexString(bytes).ToLowerInvariant();
 
         var ticket = new FileTransferTicket(
-            token, username, kind, _utcNow().Add(_lifetime));
+            token, username, kind, _utcNow().Add(_lifetime), claims);
 
         _tickets[token] = ticket;
         EvictExpired();
