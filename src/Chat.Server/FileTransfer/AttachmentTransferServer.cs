@@ -31,24 +31,22 @@ namespace Chat.Server.FileTransfer;
 ///   <see cref="FileTransferFraming.WriteFromStreamAsync"/> — the file
 ///   is never fully buffered in memory.
 ///
-/// Authorization note (M6-T2d seam): token redemption proves the peer
-/// holds a single-use token issued on the authenticated chat
-/// connection, but conversation-level authorization for attachments
-/// does NOT exist yet. This handler is therefore reachable only via
-/// the internal/test seam (direct construction or DI); no public JSON
-/// message handler issues attachment tokens in M6-T2c. M6-T2d must
-/// add the transfer-time authorization recheck at the point marked
-/// AUTHORIZATION-SEAM below, before any payload byte is read or sent.
+/// Authorization (M6-T2d-1): token redemption proves the peer holds
+/// a single-use token issued on the authenticated chat connection;
+/// the token is CLAIM-BOUND (conversation, message, filename, size).
+/// Conversation-level authorization is enforced TWICE:
+/// 1. At token issuance (the JSON message handlers authorize before
+///    calling <see cref="IFileTransferTokenService.IssueAttachment"/>).
+/// 2. At transfer start (the AUTHORIZATION-SEAM recheck below, on
+///    fresh server state, before any payload byte is read or sent).
+/// The transfer-start recheck is the authorization linearization
+/// point; revocation after it does not abort an in-flight transfer.
 ///
-/// Upload safety (M6-T2c final verification): the transport carries
-/// no filename, so a promoted upload would receive a FABRICATED
-/// extension ("attachment.txt") that does not describe the real
-/// content type. Production uploads are therefore REJECTED until
-/// M6-T2d provides the real filename, approved file type,
-/// conversation authorization, claim-bound tokens and metadata
-/// persistence. The promoting path exists only as an explicit
-/// test-only seam (<see cref="AllowPromotingUploadsForTests"/>); it
-/// is never enabled by DI or any production composition root.
+/// Upload safety: the ticket claims carry the validated original
+/// filename (extension allowlist enforced at issuance); the storage
+/// layer uses it only as metadata — the filesystem path is always
+/// server-generated. Metadata persistence (attachment row INSERT) is
+/// M6-T2d-2 scope and is intentionally NOT implemented here.
 /// </summary>
 public sealed class AttachmentTransferServer
 {
@@ -60,29 +58,58 @@ public sealed class AttachmentTransferServer
 
     private readonly IFileTransferTokenService _tokens;
     private readonly IAttachmentStorage _storage;
+    private readonly IAttachmentAuthorizationService _authorization;
     private readonly ILogger<AttachmentTransferServer> _logger;
     private readonly TransferAdmissionPolicy _admission;
     private readonly TransferTimeoutPolicy _timeouts;
     private readonly string _storageRoot;
 
     /// <summary>
-    /// TEST-ONLY seam: when true, uploads are streamed into storage
-    /// and promoted with the neutral placeholder extension. Production
-    /// composition roots must NEVER set this; the default (false)
-    /// rejects every upload deterministically until M6-T2d.
+    /// INTERNAL TEST-ONLY seam (M6-T2d-1). The former public mutable
+    /// property <c>AllowPromotingUploadsForTests</c> was retired: a
+    /// public settable production bypass is no longer part of the
+    /// API. Tests construct the server through this internal factory
+    /// instead; production composition roots can never enable the
+    /// promoting path.
     /// </summary>
-    public bool AllowPromotingUploadsForTests { get; set; }
+    internal bool AllowPromotingUploadsForTests { get; private set; }
+
+    /// <summary>
+    /// INTERNAL test factory: enables the promoting upload path for
+    /// loopback/timeout/admission tests only. Production code must
+    /// use the public constructor, which leaves the seam disabled —
+    /// uploads are then rejected unless a claim-bound token passes
+    /// the transfer-start authorization recheck.
+    /// </summary>
+    internal static AttachmentTransferServer CreateForTests(
+        IFileTransferTokenService tokens,
+        IAttachmentStorage storage,
+        ILogger<AttachmentTransferServer> logger,
+        IAttachmentAuthorizationService authorization,
+        TransferAdmissionPolicy? admission = null,
+        string? storageRoot = null,
+        TransferTimeoutPolicy? timeouts = null)
+    {
+        return new AttachmentTransferServer(
+            tokens, storage, logger, authorization, admission,
+            storageRoot, timeouts)
+        {
+            AllowPromotingUploadsForTests = true
+        };
+    }
 
     public AttachmentTransferServer(
         IFileTransferTokenService tokens,
         IAttachmentStorage storage,
         ILogger<AttachmentTransferServer> logger,
+        IAttachmentAuthorizationService authorization,
         TransferAdmissionPolicy? admission = null,
         string? storageRoot = null,
         TransferTimeoutPolicy? timeouts = null)
     {
         _tokens = tokens;
         _storage = storage;
+        _authorization = authorization;
         _logger = logger;
         _admission = admission ?? new TransferAdmissionPolicy();
         _timeouts = timeouts ?? new TransferTimeoutPolicy();
@@ -191,7 +218,41 @@ public sealed class AttachmentTransferServer
         FileTransferTicket ticket,
         CancellationToken cancellationToken)
     {
-        // 4. Read the payload header with the 100 MiB attachment cap.
+        // 4. Claim-bound ticket (M6-T2d-1): attachment kinds MUST carry
+        //    claims. A null-claims ticket for an attachment kind cannot
+        //    be produced by IssueAttachment (fail-closed), so reaching
+        //    here means a forged/legacy ticket — reject.
+        if (ticket.Claims is null)
+        {
+            await WriteStatusAsync(stream, rejected: true, cancellationToken);
+            _logger.LogWarning(
+                "Attachment upload rejected for {Username}: ticket has no attachment claims.",
+                ticket.Username);
+            return;
+        }
+
+        // 5. TRANSFER-START AUTHORIZATION RECHECK (M6-T2d-1). This is
+        //    the authorization linearization point for uploads: it
+        //    runs on FRESH server state (membership, block status,
+        //    conversation existence) AFTER token redemption and BEFORE
+        //    the admission lease, the size header and the first payload
+        //    byte. Revocation after this point does not abort an
+        //    in-flight transfer (task §14 E/F).
+        AttachmentAuthorizationStatus status =
+            await _authorization.AuthorizeUploadAsync(
+                ticket.Username, ticket.Claims.ConversationId,
+                cancellationToken);
+
+        if (status != AttachmentAuthorizationStatus.Allowed)
+        {
+            await WriteStatusAsync(stream, rejected: true, cancellationToken);
+            _logger.LogInformation(
+                "Attachment upload denied for {Username} in conversation {ConversationId}: {Status}.",
+                ticket.Username, ticket.Claims.ConversationId, status);
+            return;
+        }
+
+        // 6. Read the payload header with the 100 MiB attachment cap.
         //    Oversized/zero headers are rejected by the framing layer
         //    before any allocation.
         int? length;
@@ -216,23 +277,7 @@ public sealed class AttachmentTransferServer
             return;
         }
 
-        // 5. Upload availability gate (M6-T2c final verification):
-        //    the transport carries no filename, so a promoted upload
-        //    would receive a FABRICATED extension. Production uploads
-        //    are rejected deterministically until M6-T2d provides the
-        //    real filename, approved type, conversation authorization,
-        //    claim-bound tokens and metadata persistence. The
-        //    promoting path is an explicit test-only seam.
-        if (!AllowPromotingUploadsForTests)
-        {
-            await WriteStatusAsync(stream, rejected: true, cancellationToken);
-            _logger.LogInformation(
-                "Attachment upload rejected for {Username}: uploads unavailable until M6-T2d.",
-                ticket.Username);
-            return;
-        }
-
-        // 6. Admission control (D7): bound concurrent payload work.
+        // 7. Admission control (D7): bound concurrent payload work.
         //    The lease is acquired BEFORE any payload byte is read and
         //    released in a finally block on every path. Excess
         //    transfers get the same rejected status byte as invalid
@@ -252,7 +297,8 @@ public sealed class AttachmentTransferServer
 
         try
         {
-            await HandleUploadPayloadAsync(stream, ticket, length.Value, cancellationToken);
+            await HandleUploadPayloadAsync(
+                stream, ticket, length.Value, cancellationToken);
         }
         finally
         {
@@ -305,11 +351,11 @@ public sealed class AttachmentTransferServer
         //    inside SaveAsync, so a truncated upload can never be
         //    promoted as a complete file.
         //
-        //    AUTHORIZATION-SEAM (M6-T2d): the transfer-time
-        //    authorization recheck (conversation membership, quota,
-        //    per-user limits) belongs HERE — after token redemption,
-        //    admission and header validation, BEFORE the first
-        //    payload byte is consumed into staging.
+        //    AUTHORIZATION-SEAM (M6-T2d-1): the transfer-start
+        //    recheck has ALREADY run in HandleUploadAsync (before the
+        //    admission lease and the size header). Nothing here reads
+        //    authorization state again — the linearization point is
+        //    upstream, before the first payload byte is consumed.
         StoredAttachment stored;
 
         try
@@ -317,17 +363,12 @@ public sealed class AttachmentTransferServer
             await using var payload = new BoundedPayloadStream(
                 progressStream, declaredLength, leaveOpen: true);
 
-            // TEST-ONLY promoting path (AllowPromotingUploadsForTests):
-            // the transport does not carry a filename, so a neutral
-            // placeholder with an allowed extension (.txt) is used.
-            // Documents are not magic-byte sniffed (M6-T2a scope), so
-            // any payload passes content validation. Production uploads
-            // never reach this point — the availability gate above
-            // rejects them until M6-T2d provides the real filename,
-            // approved type, authorization, claim-bound tokens and
-            // metadata persistence.
+            // The ticket claims carry the validated original filename
+            // (extension allowlist was enforced at token issuance).
+            // The storage layer uses it ONLY as metadata for the type
+            // policy; the filesystem path is always server-generated.
             stored = await _storage.SaveAsync(
-                payload, "attachment.txt", payloadCts.Token);
+                payload, ticket.Claims.OriginalFileName, payloadCts.Token);
         }
         catch (FileValidationException ex)
         {
@@ -383,22 +424,82 @@ public sealed class AttachmentTransferServer
         FileTransferTicket ticket,
         CancellationToken cancellationToken)
     {
-        // The ticket carries the storage id to download in M6-T2d
-        // (issued after conversation authorization). In M6-T2c the
-        // token service has no attachment-aware ticket payload, so the
-        // download path is exercised through the test seam where the
-        // ticket username maps to a stored attachment via the test's
-        // own token issuance. The production download flow (metadata
-        // lookup → authorization → OpenReadAsync) is completed in
-        // M6-T2d; here we reject downloads that do not resolve.
-        //
-        // AUTHORIZATION-SEAM (M6-T2d): the download authorization
-        // recheck (conversation membership for the attachment) belongs
-        // HERE — before OpenReadAsync and before any byte is sent.
-        await WriteStatusAsync(stream, rejected: true, cancellationToken);
+        // 1. Claim-bound ticket (M6-T2d-1): attachment downloads MUST
+        //    carry claims with a message id. A null-claims ticket for
+        //    an attachment kind cannot be produced by IssueAttachment
+        //    (fail-closed), so reaching here means a forged/legacy
+        //    ticket — reject.
+        if (ticket.Claims?.MessageId is not long messageId)
+        {
+            await WriteStatusAsync(stream, rejected: true, cancellationToken);
+            _logger.LogWarning(
+                "Attachment download rejected for {Username}: ticket has no message claim.",
+                ticket.Username);
+            return;
+        }
+
+        // 2. TRANSFER-START AUTHORIZATION RECHECK (M6-T2d-1). This is
+        //    the authorization linearization point for downloads: it
+        //    runs on FRESH server state (message existence, conversation
+        //    membership, block status, history access) AFTER token
+        //    redemption and BEFORE the storage file is opened and
+        //    before any byte is sent. Revocation after this point does
+        //    not abort an in-flight transfer (task §14 E/F).
+        (AttachmentAuthorizationStatus Status, string? StorageName) check =
+            await _authorization.AuthorizeDownloadAsync(
+                ticket.Username, messageId, cancellationToken);
+
+        if (check.Status != AttachmentAuthorizationStatus.Allowed ||
+            check.StorageName is null)
+        {
+            await WriteStatusAsync(stream, rejected: true, cancellationToken);
+            _logger.LogInformation(
+                "Attachment download denied for {Username} (message {MessageId}): {Status}.",
+                ticket.Username, messageId, check.Status);
+            return;
+        }
+
+        // 3. Open the stored file. The storage name comes from the
+        //    server-side attachment row (never client input); the
+        //    storage layer validates it against path traversal.
+        AttachmentReadStream? stored;
+
+        try
+        {
+            stored = await _storage.OpenReadAsync(
+                check.StorageName, cancellationToken);
+        }
+        catch (ArgumentException)
+        {
+            stored = null;
+        }
+
+        if (stored is null)
+        {
+            await WriteStatusAsync(stream, rejected: true, cancellationToken);
+            _logger.LogInformation(
+                "Attachment download rejected for {Username}: stored file missing ({StorageName}).",
+                ticket.Username, check.StorageName);
+            return;
+        }
+
+        await using (stored.Content)
+        {
+            // 4. Final ok, then content type (length-prefixed) and the
+            //    raw bytes, streamed in chunks — the file is never
+            //    fully buffered in memory (same wire format as avatars).
+            await WriteStatusAsync(stream, rejected: false, cancellationToken);
+
+            byte[] typeBytes = Encoding.UTF8.GetBytes(stored.ContentType);
+            await FileTransferFraming.WriteTransferAsync(
+                stream, typeBytes, cancellationToken);
+            await FileTransferFraming.WriteFromStreamAsync(
+                stream, stored.Content, stored.SizeBytes, cancellationToken);
+        }
+
         _logger.LogInformation(
-            "Attachment download rejected for {Username}: not available until M6-T2d.",
-            ticket.Username);
+            "Attachment downloaded for {Username} ({StorageName}, {Bytes} bytes).",
+            ticket.Username, stored.StorageName, stored.SizeBytes);
     }
 
     private static async Task WriteStatusAsync(
