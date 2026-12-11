@@ -684,6 +684,52 @@ public sealed class TlsChatConnection : IChatTransport
     }
 
     /// <summary>
+    /// Requests a single-use, claim-bound attachment upload token for
+    /// one conversation (M6-T2d-1). The token response is correlated
+    /// by RequestId like the profile flow.
+    /// </summary>
+    public async Task<Contracts.FileTokenResult>
+        RequestAttachmentUploadTokenAsync(
+            long conversationId,
+            string originalFileName,
+            long declaredSizeBytes,
+            Guid operationId,
+            CancellationToken cancellationToken = default)
+    {
+        ChatMessage response = await SendProfileRequestAsync(
+            MessageTypes.FileUploadToken,
+            new Contracts.FileUploadTokenRequest(
+                conversationId, originalFileName, declaredSizeBytes,
+                operationId),
+            cancellationToken);
+
+        return response.GetPayload<Contracts.FileTokenResult>()
+            ?? new Contracts.FileTokenResult(
+                false, "unavailable", "Empty response from server.",
+                null, null, null, null, null, null, Guid.Empty);
+    }
+
+    /// <summary>
+    /// Requests a single-use, claim-bound attachment download token
+    /// for one attachment message (M6-T2d-1).
+    /// </summary>
+    public async Task<Contracts.FileTokenResult>
+        RequestAttachmentDownloadTokenAsync(
+            long messageId,
+            CancellationToken cancellationToken = default)
+    {
+        ChatMessage response = await SendProfileRequestAsync(
+            MessageTypes.FileDownloadToken,
+            new Contracts.FileDownloadTokenRequest(messageId),
+            cancellationToken);
+
+        return response.GetPayload<Contracts.FileTokenResult>()
+            ?? new Contracts.FileTokenResult(
+                false, "unavailable", "Empty response from server.",
+                null, null, null, null, null, null, Guid.Empty);
+    }
+
+    /// <summary>
     /// Uploads avatar bytes on a SEPARATE TLS connection (M3-T4).
     /// Binary image data never travels through the JSON chat channel.
     /// The transfer connection uses the same certificate pinning
@@ -914,7 +960,11 @@ public sealed class TlsChatConnection : IChatTransport
                     // map (single response type for groups.leave,
                     // groups.remove_member, groups.set_role and
                     // groups.delete).
-                    message.Type == MessageTypes.GroupsManagementResult)
+                    message.Type == MessageTypes.GroupsManagementResult ||
+                    // M6-T2d-1: file.token_result joins the same map
+                    // (single response type for file.upload_token and
+                    // file.download_token).
+                    message.Type == MessageTypes.FileTokenResult)
                 {
                     if (_pendingProfile.TryGetValue(
                             message.RequestId, out var profileWaiter))
