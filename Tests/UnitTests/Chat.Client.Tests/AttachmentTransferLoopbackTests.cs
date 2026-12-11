@@ -51,21 +51,17 @@ public sealed class AttachmentTransferLoopbackTests : IDisposable
 
     private readonly FileSystemAttachmentStorage _storage;
     private readonly FileTransferTokenService _tokens = new();
+    private readonly FakeAttachmentAuthorizationService _authorization = new();
     private readonly AttachmentTransferServer _server;
 
     public AttachmentTransferLoopbackTests()
     {
         _storage = new FileSystemAttachmentStorage(_attachmentRoot);
-        _server = new AttachmentTransferServer(
+        _server = AttachmentTransferServer.CreateForTests(
             _tokens,
             _storage,
-            NullLogger<AttachmentTransferServer>.Instance)
-        {
-            // TEST-ONLY seam: these loopback tests exercise the
-            // streaming transport end to end. Production uploads stay
-            // rejected until M6-T2d (see UploadUnavailable tests).
-            AllowPromotingUploadsForTests = true
-        };
+            NullLogger<AttachmentTransferServer>.Instance,
+            _authorization);
     }
 
     public void Dispose()
@@ -159,18 +155,28 @@ public sealed class AttachmentTransferLoopbackTests : IDisposable
     [Fact]
     public async Task UploadStream_ProductionDefault_Rejected_NoPromotion()
     {
-        // M6-T2c final verification: with the test-only seam DISABLED
-        // (the production default), an upload with a VALID attachment
-        // token is rejected and nothing is promoted or staged.
+        // M6-T2d-1: with the PUBLIC constructor (no test seam), an
+        // upload with a VALID claim-bound token is still rejected when
+        // the transfer-start authorization recheck denies it — and
+        // nothing is promoted or staged.
         byte[] content = MakePdfBytes(1024);
 
         var productionServer = new AttachmentTransferServer(
             _tokens,
             _storage,
-            NullLogger<AttachmentTransferServer>.Instance);
+            NullLogger<AttachmentTransferServer>.Instance,
+            new FakeAttachmentAuthorizationService
+            {
+                UploadStatus = AttachmentAuthorizationStatus.NotMember
+            });
 
         string token = _tokens
-            .Issue("alice", FileTransferTokenService.KindAttachmentUpload)
+            .IssueAttachment(
+                "alice",
+                FileTransferTokenService.KindAttachmentUpload,
+                AttachmentTransferClaims.ForUpload(
+                    1, Guid.NewGuid(), "doc.pdf",
+                    ".pdf", content.Length))
             .Token;
 
         (FileTransferClient client, AttachmentLoopbackServer server) =
@@ -209,18 +215,27 @@ public sealed class AttachmentTransferLoopbackTests : IDisposable
     [Fact]
     public async Task UploadStream_ProductionDefault_NeverCreatesTxtFile()
     {
-        // The fabricated-extension placeholder ("attachment.txt") must
-        // be unreachable in the production configuration: no .txt file
-        // may ever appear in the storage root.
+        // The fabricated-extension placeholder ("attachment.txt") is
+        // unreachable: uploads are rejected at the transfer-start
+        // recheck, so no .txt file may ever appear in the storage root.
         byte[] content = MakePdfBytes(2048);
 
         var productionServer = new AttachmentTransferServer(
             _tokens,
             _storage,
-            NullLogger<AttachmentTransferServer>.Instance);
+            NullLogger<AttachmentTransferServer>.Instance,
+            new FakeAttachmentAuthorizationService
+            {
+                UploadStatus = AttachmentAuthorizationStatus.NotMember
+            });
 
         string token = _tokens
-            .Issue("alice", FileTransferTokenService.KindAttachmentUpload)
+            .IssueAttachment(
+                "alice",
+                FileTransferTokenService.KindAttachmentUpload,
+                AttachmentTransferClaims.ForUpload(
+                    1, Guid.NewGuid(), "doc.pdf",
+                    ".pdf", content.Length))
             .Token;
 
         (FileTransferClient client, AttachmentLoopbackServer server) =
@@ -251,9 +266,7 @@ public sealed class AttachmentTransferLoopbackTests : IDisposable
     {
         byte[] content = MakePdfBytes(64 * 1024);
 
-        string token = _tokens
-            .Issue("alice", FileTransferTokenService.KindAttachmentUpload)
-            .Token;
+        string token = IssueUploadToken("alice");
 
         (FileTransferClient client, AttachmentLoopbackServer server) =
             await ConnectAsync();
@@ -291,9 +304,7 @@ public sealed class AttachmentTransferLoopbackTests : IDisposable
     {
         const long length = FileTransferLimits.MaxAttachmentBytes;
 
-        string token = _tokens
-            .Issue("alice", FileTransferTokenService.KindAttachmentUpload)
-            .Token;
+        string token = IssueUploadToken("alice");
 
         (FileTransferClient client, AttachmentLoopbackServer server) =
             await ConnectAsync();
@@ -334,9 +345,7 @@ public sealed class AttachmentTransferLoopbackTests : IDisposable
         // header before a single payload byte is read.
         const long oversized = FileTransferLimits.MaxAttachmentBytes + 1;
 
-        string token = _tokens
-            .Issue("alice", FileTransferTokenService.KindAttachmentUpload)
-            .Token;
+        string token = IssueUploadToken("alice");
 
         // Raw-socket test: no pinned FileTransferClient is created, so
         // the loopback server's single accept is reserved for this raw
@@ -389,9 +398,7 @@ public sealed class AttachmentTransferLoopbackTests : IDisposable
         const int declared = 10_000;
         const int sent = 4_000;
 
-        string token = _tokens
-            .Issue("alice", FileTransferTokenService.KindAttachmentUpload)
-            .Token;
+        string token = IssueUploadToken("alice");
 
         // Raw-socket test: the loopback server's single accept is
         // reserved for this raw TLS connection.
@@ -450,9 +457,7 @@ public sealed class AttachmentTransferLoopbackTests : IDisposable
         using var source = new BlockingCancelStream();
         using var cts = new CancellationTokenSource();
 
-        string token = _tokens
-            .Issue("alice", FileTransferTokenService.KindAttachmentUpload)
-            .Token;
+        string token = IssueUploadToken("alice");
 
         (FileTransferClient client, AttachmentLoopbackServer server) =
             await ConnectAsync();
@@ -495,9 +500,7 @@ public sealed class AttachmentTransferLoopbackTests : IDisposable
     {
         byte[] content = MakePdfBytes(1024);
 
-        string token = _tokens
-            .Issue("alice", FileTransferTokenService.KindAttachmentUpload)
-            .Token;
+        string token = IssueUploadToken("alice");
 
         // First use succeeds.
         (FileTransferClient first, AttachmentLoopbackServer server) =
@@ -599,13 +602,18 @@ public sealed class AttachmentTransferLoopbackTests : IDisposable
             TimeSpan.FromSeconds(1));
 
         string token = tokens
-            .Issue("alice", FileTransferTokenService.KindAttachmentUpload)
+            .IssueAttachment(
+                "alice",
+                FileTransferTokenService.KindAttachmentUpload,
+                AttachmentTransferClaims.ForUpload(
+                    1, Guid.NewGuid(), "doc.pdf", ".pdf", 1024))
             .Token;
 
         var server = new AttachmentTransferServer(
             tokens,
             _storage,
-            NullLogger<AttachmentTransferServer>.Instance);
+            NullLogger<AttachmentTransferServer>.Instance,
+            new FakeAttachmentAuthorizationService());
 
         (FileTransferClient client, AttachmentLoopbackServer loopback) =
             await ConnectAsync(server);
@@ -634,14 +642,31 @@ public sealed class AttachmentTransferLoopbackTests : IDisposable
     // ------------------------------------------------------------------
 
     [Fact]
-    public async Task DownloadStream_InM6T2c_RejectedUntilM6T2d()
+    public async Task DownloadStream_UnauthorizedRecheck_Rejected()
     {
+        // M6-T2d-1: a claim-bound download token whose transfer-start
+        // recheck denies access is rejected — no bytes are sent.
         string token = _tokens
-            .Issue("alice", FileTransferTokenService.KindAttachmentDownload)
+            .IssueAttachment(
+                "alice",
+                FileTransferTokenService.KindAttachmentDownload,
+                AttachmentTransferClaims.ForDownload(
+                    1, 42, "doc.pdf", "application/pdf", 1024,
+                    "stored-attachment"))
             .Token;
 
-        (FileTransferClient client, AttachmentLoopbackServer server) =
-            await ConnectAsync();
+        var server = new AttachmentTransferServer(
+            _tokens,
+            _storage,
+            NullLogger<AttachmentTransferServer>.Instance,
+            new FakeAttachmentAuthorizationService
+            {
+                DownloadStatus = AttachmentAuthorizationStatus.NotMember,
+                DownloadStorageName = null
+            });
+
+        (FileTransferClient client, AttachmentLoopbackServer loopback) =
+            await ConnectAsync(server);
 
         try
         {
@@ -651,15 +676,13 @@ public sealed class AttachmentTransferLoopbackTests : IDisposable
                 .DownloadStreamAsync(token, target)
                 .WaitAsync(TestTimeout);
 
-            // M6-T2c has no attachment metadata/authorization yet, so
-            // the download path rejects deterministically.
             Assert.Null(result);
             Assert.Equal(0, target.Length);
         }
         finally
         {
             await client.DisposeAsync();
-            await server.DisposeAsync();
+            await loopback.DisposeAsync();
         }
     }
 
@@ -676,7 +699,8 @@ public sealed class AttachmentTransferLoopbackTests : IDisposable
         var logger = new CollectingLogger<AttachmentTransferServer>(logSink);
 
         var server = new AttachmentTransferServer(
-            _tokens, _storage, logger);
+            _tokens, _storage, logger,
+            new FakeAttachmentAuthorizationService());
 
         (FileTransferClient client, AttachmentLoopbackServer loopback) =
             await ConnectAsync(server);
@@ -706,6 +730,22 @@ public sealed class AttachmentTransferLoopbackTests : IDisposable
     // ------------------------------------------------------------------
     // Helpers
     // ------------------------------------------------------------------
+
+    /// <summary>
+    /// Issues a CLAIM-BOUND attachment upload ticket (M6-T2d-1).
+    /// Attachment kinds require claims — the fail-closed token service
+    /// rejects claim-less attachment issuance.
+    /// </summary>
+    private string IssueUploadToken(string username)
+        => _tokens.IssueAttachment(
+            username,
+            FileTransferTokenService.KindAttachmentUpload,
+            AttachmentTransferClaims.ForUpload(
+                conversationId: 1,
+                operationId: Guid.NewGuid(),
+                originalFileName: "doc.pdf",
+                contentType: ".pdf",
+                declaredSizeBytes: 1024)).Token;
 
     private async Task<(FileTransferClient Client, AttachmentLoopbackServer Server)>
         ConnectAsync()
