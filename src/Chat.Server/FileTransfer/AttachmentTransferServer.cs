@@ -39,6 +39,16 @@ namespace Chat.Server.FileTransfer;
 /// message handler issues attachment tokens in M6-T2c. M6-T2d must
 /// add the transfer-time authorization recheck at the point marked
 /// AUTHORIZATION-SEAM below, before any payload byte is read or sent.
+///
+/// Upload safety (M6-T2c final verification): the transport carries
+/// no filename, so a promoted upload would receive a FABRICATED
+/// extension ("attachment.txt") that does not describe the real
+/// content type. Production uploads are therefore REJECTED until
+/// M6-T2d provides the real filename, approved file type,
+/// conversation authorization, claim-bound tokens and metadata
+/// persistence. The promoting path exists only as an explicit
+/// test-only seam (<see cref="AllowPromotingUploadsForTests"/>); it
+/// is never enabled by DI or any production composition root.
 /// </summary>
 public sealed class AttachmentTransferServer
 {
@@ -54,6 +64,14 @@ public sealed class AttachmentTransferServer
     private readonly TransferAdmissionPolicy _admission;
     private readonly TransferTimeoutPolicy _timeouts;
     private readonly string _storageRoot;
+
+    /// <summary>
+    /// TEST-ONLY seam: when true, uploads are streamed into storage
+    /// and promoted with the neutral placeholder extension. Production
+    /// composition roots must NEVER set this; the default (false)
+    /// rejects every upload deterministically until M6-T2d.
+    /// </summary>
+    public bool AllowPromotingUploadsForTests { get; set; }
 
     public AttachmentTransferServer(
         IFileTransferTokenService tokens,
@@ -84,14 +102,16 @@ public sealed class AttachmentTransferServer
     {
         // Control phase (D4): token frame + kind frame + redemption +
         // initial status are bounded by the control-phase budget. The
-        // payload phase gets its own idle/total budgets below.
+        // payload phase gets its own idle/total budgets below and must
+        // NOT inherit this deadline (a 100 MiB transfer can take
+        // longer than 30 s on a real network).
         using var controlCts = CancellationTokenSource.CreateLinkedTokenSource(
             cancellationToken);
         controlCts.CancelAfter(_timeouts.ControlPhase);
 
         try
         {
-            await HandleControlPhaseAsync(stream, controlCts.Token);
+            await HandleControlPhaseAsync(stream, controlCts.Token, cancellationToken);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
@@ -103,29 +123,30 @@ public sealed class AttachmentTransferServer
 
     private async Task HandleControlPhaseAsync(
         SslStream stream,
-        CancellationToken cancellationToken)
+        CancellationToken controlToken,
+        CancellationToken connectionToken)
     {
         // 1. Read the transfer token (length-prefixed, small cap).
         int? tokenLength = await FileTransferFraming.ReadHeaderAsync(
-            stream, maxBytes: 256, cancellationToken);
+            stream, maxBytes: 256, controlToken);
 
         if (tokenLength is null)
             return;
 
         byte[] tokenBytes = await FileTransferFraming.ReadPayloadAsync(
-            stream, tokenLength.Value, cancellationToken);
+            stream, tokenLength.Value, controlToken);
 
         string token = Encoding.UTF8.GetString(tokenBytes);
 
         // 2. Read the requested kind.
         int? kindLength = await FileTransferFraming.ReadHeaderAsync(
-            stream, maxBytes: 32, cancellationToken);
+            stream, maxBytes: 32, controlToken);
 
         if (kindLength is null)
             return;
 
         byte[] kindBytes = await FileTransferFraming.ReadPayloadAsync(
-            stream, kindLength.Value, cancellationToken);
+            stream, kindLength.Value, controlToken);
 
         string kind = Encoding.UTF8.GetString(kindBytes);
 
@@ -136,7 +157,7 @@ public sealed class AttachmentTransferServer
 
         if (ticket is null)
         {
-            await WriteStatusAsync(stream, rejected: true, cancellationToken);
+            await WriteStatusAsync(stream, rejected: true, controlToken);
             _logger.LogWarning(
                 "Attachment transfer rejected: invalid or expired token ({Kind}).",
                 kind);
@@ -145,16 +166,20 @@ public sealed class AttachmentTransferServer
 
         if (kind == KindAttachmentUpload)
         {
-            await WriteStatusAsync(stream, rejected: false, cancellationToken);
-            await HandleUploadAsync(stream, ticket, cancellationToken);
+            await WriteStatusAsync(stream, rejected: false, controlToken);
+
+            // The payload phase must NOT inherit the control-phase
+            // budget: it has its own idle/total budgets. Pass the
+            // connection token (unbounded here) downstream.
+            await HandleUploadAsync(stream, ticket, connectionToken);
         }
         else if (kind == KindAttachmentDownload)
         {
-            await HandleDownloadAsync(stream, ticket, cancellationToken);
+            await HandleDownloadAsync(stream, ticket, connectionToken);
         }
         else
         {
-            await WriteStatusAsync(stream, rejected: true, cancellationToken);
+            await WriteStatusAsync(stream, rejected: true, controlToken);
             _logger.LogWarning(
                 "Attachment transfer rejected: unknown kind ({Kind}).",
                 kind);
@@ -191,7 +216,23 @@ public sealed class AttachmentTransferServer
             return;
         }
 
-        // 5. Admission control (D7): bound concurrent payload work.
+        // 5. Upload availability gate (M6-T2c final verification):
+        //    the transport carries no filename, so a promoted upload
+        //    would receive a FABRICATED extension. Production uploads
+        //    are rejected deterministically until M6-T2d provides the
+        //    real filename, approved type, conversation authorization,
+        //    claim-bound tokens and metadata persistence. The
+        //    promoting path is an explicit test-only seam.
+        if (!AllowPromotingUploadsForTests)
+        {
+            await WriteStatusAsync(stream, rejected: true, cancellationToken);
+            _logger.LogInformation(
+                "Attachment upload rejected for {Username}: uploads unavailable until M6-T2d.",
+                ticket.Username);
+            return;
+        }
+
+        // 6. Admission control (D7): bound concurrent payload work.
         //    The lease is acquired BEFORE any payload byte is read and
         //    released in a finally block on every path. Excess
         //    transfers get the same rejected status byte as invalid
@@ -258,20 +299,7 @@ public sealed class AttachmentTransferServer
         using var payloadCts = CancellationTokenSource.CreateLinkedTokenSource(
             totalCts.Token, idleCts.Token, cancellationToken);
 
-        // 5c. Disk-capacity gate (D8): verify the storage volume can
-        //    hold one max-size upload plus reserve BEFORE staging.
-        //    Undeterminable capacity fails closed.
-        if (!DiskCapacityGate.HasFreeSpace(
-                _storageRoot, FileTransferLimits.MinFreeDiskBytes))
-        {
-            await WriteStatusAsync(stream, rejected: true, cancellationToken);
-            _logger.LogWarning(
-                "Attachment upload rejected for {Username}: insufficient disk capacity.",
-                ticket.Username);
-            return;
-        }
-
-        // 5d. Stream the payload into storage through the bounded
+        // 5c. Stream the payload into storage through the bounded
         //    adapter. The adapter delivers EXACTLY the declared byte
         //    count; premature EOF surfaces as EndOfStreamException
         //    inside SaveAsync, so a truncated upload can never be
@@ -289,15 +317,17 @@ public sealed class AttachmentTransferServer
             await using var payload = new BoundedPayloadStream(
                 progressStream, declaredLength, leaveOpen: true);
 
-            // The original filename is metadata only; the transport
-            // does not carry one in M6-T2c, so a neutral placeholder
-            // with an allowed extension (.txt) is used. Documents are
-            // not magic-byte sniffed (M6-T2a scope), so any payload
-            // passes content validation; the real filename and its
-            // extension arrive with the attachment metadata message in
-            // M6-T2d, which re-validates the type policy.
+            // TEST-ONLY promoting path (AllowPromotingUploadsForTests):
+            // the transport does not carry a filename, so a neutral
+            // placeholder with an allowed extension (.txt) is used.
+            // Documents are not magic-byte sniffed (M6-T2a scope), so
+            // any payload passes content validation. Production uploads
+            // never reach this point — the availability gate above
+            // rejects them until M6-T2d provides the real filename,
+            // approved type, authorization, claim-bound tokens and
+            // metadata persistence.
             stored = await _storage.SaveAsync(
-                payload, "attachment.txt", cancellationToken);
+                payload, "attachment.txt", payloadCts.Token);
         }
         catch (FileValidationException ex)
         {
