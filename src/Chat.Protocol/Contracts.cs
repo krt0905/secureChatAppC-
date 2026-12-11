@@ -920,6 +920,95 @@ public static class Contracts
     }
 
     // ------------------------------------------------------------------
+    // Attachment transfer tokens (M6-T2d-1, P0 MEDIA-03/04)
+    // ------------------------------------------------------------------
+
+    /// <summary>Payload for "file.upload_token" — request a single-use,
+    /// claim-bound upload token for one conversation. The server binds
+    /// the conversation id, the client idempotency operationId, the
+    /// original filename (extension allowlist) and the declared size
+    /// into the token claims; none of them can be changed afterwards.</summary>
+    public sealed record FileUploadTokenRequest(
+        long ConversationId,
+        string OriginalFileName,
+        long DeclaredSizeBytes,
+        Guid OperationId);
+
+    /// <summary>Payload for "file.download_token" — request a single-use,
+    /// claim-bound download token for one attachment message. The server
+    /// resolves the message's attachment server-side; the client never
+    /// supplies a storage name.</summary>
+    public sealed record FileDownloadTokenRequest(long MessageId);
+
+    /// <summary>Payload for "file.token_result" — the single response
+    /// type for both token requests. On success it carries the transfer
+    /// token plus the dedicated file-transfer TLS endpoint and the
+    /// attachment metadata the client needs for the binary phase.
+    /// SECURITY: the response NEVER contains the server storage name or
+    /// any other internal claim — those stay server-side in the token.</summary>
+    public sealed record FileTokenResult(
+        bool Success,
+        string ErrorCode,
+        string Message,
+        string? TransferToken,
+        string? Host,
+        int? Port,
+        string? ContentType,
+        long? SizeBytes,
+        long? ConversationId,
+        Guid OperationId);
+
+    /// <summary>Outcome codes for attachment token issuance (M6-T2d-1).
+    /// The codes deliberately mirror the authorization statuses without
+    /// exposing which check failed internally.</summary>
+    public static class FileTokenStatus
+    {
+        /// <summary>A claim-bound token was issued.</summary>
+        public const string Ok = "ok";
+
+        /// <summary>Authentication required.</summary>
+        public const string Unauthorized = "unauthorized";
+
+        /// <summary>Malformed request payload (missing fields, empty
+        /// filename, non-positive size, empty operationId).</summary>
+        public const string InvalidRequest = "invalid_request";
+
+        /// <summary>The original filename is malformed (empty, control
+        /// characters, path separators).</summary>
+        public const string InvalidFileName = "invalid_file_name";
+
+        /// <summary>The file extension is not on the approved
+        /// allowlist.</summary>
+        public const string UnsupportedFileType = "unsupported_file_type";
+
+        /// <summary>The declared size exceeds the 100 MiB attachment
+        /// cap (or is non-positive).</summary>
+        public const string FileTooLarge = "file_too_large";
+
+        /// <summary>The conversation does not exist, is of the wrong
+        /// type, or is soft-deleted (one generic code — no
+        /// enumeration).</summary>
+        public const string ConversationNotFound = "conversation_not_found";
+
+        /// <summary>The caller has no ACTIVE membership (groups) or is
+        /// not an active participant (private); for downloads this also
+        /// covers the group history boundary.</summary>
+        public const string NotMember = "not_member";
+
+        /// <summary>A bidirectional block exists between the caller and
+        /// the other PRIVATE participant.</summary>
+        public const string Blocked = "blocked";
+
+        /// <summary>The requested attachment message does not exist, is
+        /// soft-deleted, or carries no attachment.</summary>
+        public const string AttachmentNotFound = "attachment_not_found";
+
+        /// <summary>Transient storage failure — the caller may
+        /// retry.</summary>
+        public const string Unavailable = "unavailable";
+    }
+
+    // ------------------------------------------------------------------
     // Errors
     // ------------------------------------------------------------------
 
