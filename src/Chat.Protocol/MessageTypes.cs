@@ -204,6 +204,20 @@ public static class MessageTypes
     public const string GroupsDelete = "groups.delete";
     public const string GroupsManagementResult = "groups.management_result";
 
+    // Attachment transfer tokens (M6-T2d-1, P0 MEDIA-03/04). The JSON
+    // control-channel messages that authorize and issue the single-use,
+    // claim-bound binary transfer tokens. The binary payload itself
+    // flows over the dedicated TLS file-transfer channel (kinds
+    // "attachment_upload" / "attachment_download").
+    // file.upload_token   — request a claim-bound upload token for one
+    //                       conversation (PRIVATE or GROUP).
+    // file.download_token — request a claim-bound download token for
+    //                       one attachment message.
+    // file.token_result   — single response type for both requests.
+    public const string FileUploadToken = "file.upload_token";
+    public const string FileDownloadToken = "file.download_token";
+    public const string FileTokenResult = "file.token_result";
+
     // Errors
     public const string Error = "error";
 }
