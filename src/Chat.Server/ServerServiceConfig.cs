@@ -127,6 +127,11 @@ public static class ServerServiceConfig
         services.AddSingleton<GroupSetRoleHandler>();
         services.AddSingleton<GroupDeleteHandler>();
 
+        // M6-T3 (O3): post-commit push events for group-management
+        // operations. Singleton — stateless over the repositories and
+        // the session manager; shared by all management handlers.
+        services.AddSingleton<GroupEventPublisher>();
+
         // M3-T4: avatar file transfer. The token service and storage
         // are singletons so issued tickets and stored files outlive
         // individual connections. M3-T4.1: the advertised transfer
