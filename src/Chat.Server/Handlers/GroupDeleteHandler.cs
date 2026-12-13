@@ -35,17 +35,20 @@ public class GroupDeleteHandler : MessageHandlerBase
 {
     private readonly IGroupRepository _groups;
     private readonly IAccountRepository _accounts;
+    private readonly GroupEventPublisher _events;
 
     public override string MessageType => MessageTypes.GroupsDelete;
 
     public GroupDeleteHandler(
         IGroupRepository groups,
         IAccountRepository accounts,
+        GroupEventPublisher events,
         ILogger<GroupDeleteHandler> logger)
         : base(logger)
     {
         _groups = groups;
         _accounts = accounts;
+        _events = events;
     }
 
     public override async Task HandleAsync(
@@ -124,6 +127,20 @@ public class GroupDeleteHandler : MessageHandlerBase
             context, message.RequestId, outcome,
             "Group deleted.",
             "Could not delete the group. Please try again.");
+
+        // M6-T3 (O3): notify the (now former) ONLINE members after the
+        // soft-delete commit. The group row is already soft-deleted,
+        // so the publisher's live-group check would skip the push;
+        // deliver directly through the gate using the member list
+        // captured BEFORE the delete (the members were authorized
+        // until the commit that ended the group).
+        if (outcome == GroupManagementOutcome.Success)
+        {
+            await _events.PublishGroupDeletedAsync(
+                request.ConversationId,
+                context.AuthenticatedUsername!,
+                context.CancellationToken);
+        }
     }
 
     private void SendResult(
