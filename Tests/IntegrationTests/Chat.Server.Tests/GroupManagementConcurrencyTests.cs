@@ -51,6 +51,9 @@ public class GroupManagementConcurrencyTests : IDisposable
         services.AddSingleton<IAccountRepository>(_accounts);
         services.AddSingleton(_sessions);
         services.AddSingleton<IGroupDeliveryCoordinator>(_coordinator);
+        // M6-T3 (O3): management handlers publish groups.event pushes
+        // after a successful commit.
+        services.AddSingleton<GroupEventPublisher>();
         services.AddSingleton<GroupSendMessageHandler>();
         services.AddSingleton<GroupLeaveHandler>();
         services.AddSingleton<GroupRemoveMemberHandler>();
