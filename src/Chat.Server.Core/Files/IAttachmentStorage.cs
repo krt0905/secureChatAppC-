@@ -147,4 +147,14 @@ public interface IAttachmentStorage
         TimeSpan staleAfter,
         Action<string, Exception>? onError = null,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Lists the storage names of all PROMOTED files in the final
+    /// storage tree (M6 review finding 2, startup-only orphan
+    /// reconciliation). Never touches staging. The caller decides
+    /// which entries are orphans — this method only enumerates.
+    /// Returns an empty sequence when the storage root does not exist.
+    /// </summary>
+    Task<IReadOnlyList<string>> ListStoredNamesAsync(
+        CancellationToken cancellationToken = default);
 }
