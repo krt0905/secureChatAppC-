@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
@@ -52,6 +53,13 @@ public partial class ConversationListWindow : Window
             LastMessageAtUtc.HasValue
                 ? LastMessageAtUtc.Value.ToLocalTime().ToString("dd/MM HH:mm")
                 : "";
+
+        /// <summary>M6-T3 (NOTI-04): unread badge text (empty when 0).</summary>
+        public string UnreadCountText { get; init; } = "";
+
+        /// <summary>M6-T3 (NOTI-04): badge visibility (Collapsed when 0).</summary>
+        public System.Windows.Visibility UnreadBadgeVisibility { get; init; } =
+            System.Windows.Visibility.Collapsed;
     }
 
     private readonly IChatTransport _connection;
@@ -88,7 +96,7 @@ public partial class ConversationListWindow : Window
                 return;
             }
 
-            ConversationsList.ItemsSource = result.Conversations
+            var rows = result.Conversations
                 .Select(c => new ConversationRow(
                     c.ConversationId,
                     c.OtherUsername,
@@ -96,6 +104,49 @@ public partial class ConversationListWindow : Window
                     c.AvatarPath,
                     c.LastMessagePreview,
                     c.LastMessageAtUtc))
+                .ToList();
+
+            // M6-T3 (NOTI-04): fetch each conversation's unread count.
+            // A failed count simply leaves the badge hidden — the list
+            // itself must still load.
+            var unread = new Dictionary<long, long>();
+
+            foreach (ConversationRow row in rows)
+            {
+                try
+                {
+                    Contracts.UnreadCountResult count =
+                        await _connection.GetUnreadCountAsync(row.ConversationId);
+
+                    if (count.Success && count.UnreadCount is > 0)
+                        unread[row.ConversationId] = count.UnreadCount.Value;
+                }
+                catch (Exception ex) when (
+                    ex is IOException ||
+                    ex is InvalidOperationException ||
+                    ex is TimeoutException ||
+                    ex is ObjectDisposedException)
+                {
+                    // Badge stays hidden for this conversation.
+                }
+            }
+
+            ConversationsList.ItemsSource = rows
+                .Select(r =>
+                {
+                    bool hasUnread = unread.TryGetValue(
+                        r.ConversationId, out long count);
+
+                    return r with
+                    {
+                        UnreadCountText = hasUnread
+                            ? (count > 99 ? "99+" : count.ToString())
+                            : "",
+                        UnreadBadgeVisibility = hasUnread
+                            ? System.Windows.Visibility.Visible
+                            : System.Windows.Visibility.Collapsed
+                    };
+                })
                 .ToList();
 
             StatusText.Text = result.Conversations.Count == 0
@@ -114,6 +165,11 @@ public partial class ConversationListWindow : Window
 
     private void OpenConversation(ConversationRow row)
     {
+        // M6-T3 (NOTI-04): mark the conversation read up to the newest
+        // visible message (the preview's source). Fire-and-forget: a
+        // failure only means the badge may reappear on next refresh.
+        _ = MarkConversationReadAsync(row.ConversationId);
+
         // Reuse the existing M4-T5 private chat implementation: the
         // conversation id addresses the existing PRIVATE conversation,
         // so no duplicate is created and the full history loads there.
@@ -124,6 +180,23 @@ public partial class ConversationListWindow : Window
         };
 
         window.Show();
+    }
+
+    private async Task MarkConversationReadAsync(long conversationId)
+    {
+        try
+        {
+            await _connection.MarkConversationReadAsync(
+                conversationId, messageId: long.MaxValue);
+        }
+        catch (Exception ex) when (
+            ex is IOException ||
+            ex is InvalidOperationException ||
+            ex is TimeoutException ||
+            ex is ObjectDisposedException)
+        {
+            // Non-fatal: the badge may reappear on next refresh.
+        }
     }
 
     private void OpenConversationButton_Click(
