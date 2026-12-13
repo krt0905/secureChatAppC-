@@ -406,6 +406,40 @@ public interface IChatTransport : IAsyncDisposable
         long messageId,
         CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Uploads attachment bytes from a stream over the dedicated
+    /// file-transfer TLS connection using a token previously obtained
+    /// from <see cref="RequestAttachmentUploadTokenAsync"/>. M6-T2e.
+    /// <paramref name="host"/> may be null when the server does not
+    /// advertise a transfer host; the implementation then reuses the
+    /// host of the authenticated chat connection.
+    /// Returns true when the server accepted and stored the file.
+    /// </summary>
+    Task<bool> UploadAttachmentStreamAsync(
+        string transferToken,
+        string? host,
+        int port,
+        Stream source,
+        long length,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Downloads attachment bytes into a stream over the dedicated
+    /// file-transfer TLS connection using a token previously obtained
+    /// from <see cref="RequestAttachmentDownloadTokenAsync"/>. M6-T2e.
+    /// <paramref name="host"/> may be null when the server does not
+    /// advertise a transfer host; the implementation then reuses the
+    /// host of the authenticated chat connection.
+    /// Returns null when the server rejected the transfer; on failure
+    /// the caller must discard the partially written bytes.
+    /// </summary>
+    Task<(string ContentType, long BytesWritten)?> DownloadAttachmentStreamAsync(
+        string transferToken,
+        string? host,
+        int port,
+        Stream target,
+        CancellationToken cancellationToken = default);
+
     /// <summary>Sends a framed message to the server.</summary>
     Task SendAsync(
         ChatMessage message,
