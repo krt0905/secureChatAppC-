@@ -815,4 +815,144 @@ public sealed class EfMessageRepository : IMessageRepository
 
         return names;
     }
+
+    // ------------------------------------------------------------------
+    // M6-T3 (NOTI-04): read cursors & unread counts
+    // ------------------------------------------------------------------
+
+    /// <inheritdoc />
+    public async Task<MarkReadStatus> MarkConversationReadAsync(
+        long conversationId,
+        long accountId,
+        long messageId,
+        CancellationToken cancellationToken = default)
+    {
+        await using var context =
+            await _contextFactory.CreateDbContextAsync(cancellationToken);
+
+        await using IDbContextTransaction transaction =
+            await context.Database.BeginTransactionAsync(cancellationToken);
+
+        try
+        {
+            // FOR SHARE on the live conversation row: consistent with
+            // the S4 send path. A concurrent membership revocation
+            // (FOR UPDATE) blocks until this mark-read commits, so the
+            // ACTIVE-membership check below cannot race a removal.
+            var lockedIds = await context.Database
+                .SqlQuery<long>($@"
+                    SELECT ""Id"" AS ""Value""
+                    FROM conversations
+                    WHERE ""Id"" = {conversationId}
+                      AND ""deleted_at"" IS NULL
+                    FOR SHARE")
+                .ToListAsync(cancellationToken);
+
+            if (lockedIds.Count == 0)
+            {
+                await transaction.RollbackAsync(CancellationToken.None);
+                return MarkReadStatus.ConversationNotFound;
+            }
+
+            // ACTIVE-membership validation INSIDE the transaction,
+            // AFTER the lock: a client can never advance a read
+            // cursor into a conversation it does not actively belong
+            // to (former members and non-members are rejected).
+            var membership = await context.ConversationMembers
+                .Where(cm =>
+                    cm.ConversationId == conversationId &&
+                    cm.AccountId == accountId &&
+                    cm.LeftAt == null)
+                .Select(cm => new { cm.Id, cm.LastReadMessageId })
+                .SingleOrDefaultAsync(cancellationToken);
+
+            if (membership is null)
+            {
+                await transaction.RollbackAsync(CancellationToken.None);
+                return MarkReadStatus.NotMember;
+            }
+
+            // Monotonic advance, evaluated ATOMICALLY in the UPDATE:
+            // the cursor never regresses. Concurrent mark-read
+            // requests serialize on the membership row — the highest
+            // message id always wins regardless of arrival order; a
+            // stale (lower) id is a no-op, not an error.
+            int updated = await context.Database
+                .ExecuteSqlAsync($@"
+                    UPDATE conversation_members
+                    SET last_read_message_id = {messageId}
+                    WHERE ""Id"" = {membership.Id}
+                      AND (last_read_message_id IS NULL
+                           OR last_read_message_id < {messageId})",
+                    cancellationToken);
+
+            await transaction.CommitAsync(cancellationToken);
+
+            return MarkReadStatus.Success;
+        }
+        catch
+        {
+            await transaction.RollbackAsync(CancellationToken.None);
+            return MarkReadStatus.Failed;
+        }
+    }
+
+    /// <inheritdoc />
+    public async Task<long?> GetUnreadCountAsync(
+        long conversationId,
+        long accountId,
+        CancellationToken cancellationToken = default)
+    {
+        await using var context =
+            await _contextFactory.CreateDbContextAsync(cancellationToken);
+
+        // The caller's ACTIVE membership supplies both the
+        // authorization (null ⇒ no active membership) and the read
+        // cursor. The GROUP history boundary comes from the same row
+        // (history_access_from) — messages predating the boundary are
+        // never counted, matching the authorized history semantics.
+        var membership = await context.ConversationMembers
+            .AsNoTracking()
+            .Where(cm =>
+                cm.ConversationId == conversationId &&
+                cm.AccountId == accountId &&
+                cm.LeftAt == null)
+            .Select(cm => new { cm.LastReadMessageId, cm.HistoryAccessFrom })
+            .SingleOrDefaultAsync(cancellationToken);
+
+        if (membership is null)
+            return null;
+
+        // Unread = authorized messages after the read cursor,
+        // excluding the caller's own messages and soft-deleted rows
+        // (SDD-017). The count is computed IN the database — no
+        // full-history scan on the client and no per-message rows.
+        // The conversation must still be live (a soft-deleted
+        // conversation has no unread state).
+        bool conversationLive = await context.Conversations
+            .AsNoTracking()
+            .AnyAsync(
+                c => c.Id == conversationId && c.DeletedAt == null,
+                cancellationToken);
+
+        if (!conversationLive)
+            return 0;
+
+        var query = context.Messages
+            .AsNoTracking()
+            .Where(m =>
+                m.ConversationId == conversationId &&
+                m.DeletedAt == null &&
+                m.SenderAccountId != accountId &&
+                (membership.LastReadMessageId == null ||
+                 m.Id > membership.LastReadMessageId.Value));
+
+        if (membership.HistoryAccessFrom.HasValue)
+        {
+            DateTimeOffset boundary = membership.HistoryAccessFrom.Value;
+            query = query.Where(m => m.CreatedAt >= boundary);
+        }
+
+        return await query.CountAsync(cancellationToken);
+    }
 }
