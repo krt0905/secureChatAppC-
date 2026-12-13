@@ -259,4 +259,22 @@ internal sealed class FakeMessageRepository : IMessageRepository
         return Task.FromResult(new AttachmentSendAuthorization(
             AttachmentSendAuthorizationStatus.NotMember, null));
     }
+
+    /// <summary>Storage names returned by
+    /// GetReferencedAttachmentStorageNamesAsync.</summary>
+    public List<string> ReferencedStorageNames { get; set; } = new();
+
+    /// <summary>When true, GetReferencedAttachmentStorageNamesAsync
+    /// throws (database unavailable — fail closed).</summary>
+    public bool ThrowOnGetReferencedNames { get; set; }
+
+    public Task<IReadOnlyList<string>> GetReferencedAttachmentStorageNamesAsync(
+        CancellationToken cancellationToken = default)
+    {
+        if (ThrowOnGetReferencedNames)
+            throw new Npgsql.NpgsqlException();
+
+        IReadOnlyList<string> result = ReferencedStorageNames;
+        return Task.FromResult(result);
+    }
 }
