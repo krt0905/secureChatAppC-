@@ -62,10 +62,14 @@ public sealed class AttachmentLifecycleTests : IAsyncLifetime
         if (_connectionString is not null)
         {
             _factory = new AttachmentLifecycleDbContextFactoryStub(_connectionString);
-            _messages = new EfMessageRepository(_factory);
             _conversations = new EfConversationRepository(_factory);
             _groups = new EfGroupRepository(_factory, new GroupDeliveryCoordinator());
             _friends = new EfFriendRepository(_factory);
+            // M6-T3 Phase C: the message repository gets the block
+            // probe so the PRIVATE persist transaction re-checks the
+            // bidirectional block state (block-vs-commit closure).
+            _messages = new EfMessageRepository(
+                _factory, _friends.IsBlockedAsync);
             _accounts = new EfAccountRepository(_factory);
             _authorization = new AttachmentAuthorizationService(
                 _conversations,
@@ -457,6 +461,196 @@ public sealed class AttachmentLifecycleTests : IAsyncLifetime
         Assert.Equal(AttachmentAuthorizationStatus.Blocked,
             await _authorization.AuthorizeUploadAsync(
                 senderUsername, conversation));
+    }
+
+    // ------------------------------------------------------------------
+    // M6-T3 Phase C: block-vs-commit race closure
+    // ------------------------------------------------------------------
+
+    [Fact]
+    public async Task BlockCommittedBeforePersist_PrivateAttachment_IsRejected()
+    {
+        SkipIfNoDatabase();
+        long sender = await CreateAccountAsync("rcs");
+        long receiver = await CreateAccountAsync("rcr");
+        long conversation = await CreatePrivateConversationAsync(sender, receiver);
+
+        // The block commits BEFORE the persist attempt.
+        Assert.Equal(BlockUserStatus.Created,
+            await _friends!.BlockUserAsync(receiver, sender));
+
+        string storageName = new string('8', 32) + ".pdf";
+        var result = await _messages!.SaveAttachmentMessageAsync(
+            conversation, sender, Guid.NewGuid(), isGroupConversation: false,
+            "raced.pdf", storageName, "application/pdf", 256, TestSha256);
+
+        // The in-transaction block re-check catches the committed
+        // block — nothing is written.
+        Assert.Equal(AttachmentSendAuthorizationStatus.Blocked, result.Status);
+        Assert.Null(result.Message);
+    }
+
+    [Fact]
+    public async Task BlockCommittedBeforePersist_ReverseDirection_IsRejected()
+    {
+        SkipIfNoDatabase();
+        long sender = await CreateAccountAsync("rds");
+        long receiver = await CreateAccountAsync("rdr");
+        long conversation = await CreatePrivateConversationAsync(sender, receiver);
+
+        // The SENDER blocks the receiver — the bidirectional policy
+        // still prevents the sender from sending.
+        Assert.Equal(BlockUserStatus.Created,
+            await _friends!.BlockUserAsync(sender, receiver));
+
+        string storageName = new string('9', 32) + ".pdf";
+        var result = await _messages!.SaveAttachmentMessageAsync(
+            conversation, sender, Guid.NewGuid(), isGroupConversation: false,
+            "raced2.pdf", storageName, "application/pdf", 256, TestSha256);
+
+        Assert.Equal(AttachmentSendAuthorizationStatus.Blocked, result.Status);
+    }
+
+    [Fact]
+    public async Task NoBlock_PrivateAttachment_StillSucceeds()
+    {
+        SkipIfNoDatabase();
+        long sender = await CreateAccountAsync("nbs");
+        long receiver = await CreateAccountAsync("nbr");
+        long conversation = await CreatePrivateConversationAsync(sender, receiver);
+
+        string storageName = new string('a', 32) + ".pdf";
+        var result = await _messages!.SaveAttachmentMessageAsync(
+            conversation, sender, Guid.NewGuid(), isGroupConversation: false,
+            "clean.pdf", storageName, "application/pdf", 256, TestSha256);
+
+        // No block anywhere — the persist succeeds (no false positive
+        // from the new re-check).
+        Assert.Equal(AttachmentSendAuthorizationStatus.Saved, result.Status);
+        Assert.NotNull(result.Message);
+    }
+
+    [Fact]
+    public async Task BlockAfterPersistCommit_MessageStays()
+    {
+        SkipIfNoDatabase();
+        long sender = await CreateAccountAsync("abs");
+        long receiver = await CreateAccountAsync("abr");
+        long conversation = await CreatePrivateConversationAsync(sender, receiver);
+
+        string storageName = new string('b', 32) + ".pdf";
+        var saved = Persist(await _messages!.SaveAttachmentMessageAsync(
+            conversation, sender, Guid.NewGuid(), isGroupConversation: false,
+            "before.pdf", storageName, "application/pdf", 256, TestSha256));
+
+        // The block commits AFTER the persist committed — the persist
+        // was authorized at its linearization point; the message row
+        // stays (history is not rewritten by a later block).
+        Assert.Equal(BlockUserStatus.Created,
+            await _friends!.BlockUserAsync(receiver, sender));
+
+        await using var context = await _factory!.CreateDbContextAsync();
+        bool stillThere = await context.Messages
+            .AnyAsync(m => m.Id == saved.Id && m.DeletedAt == null);
+        Assert.True(stillThere);
+    }
+
+    [Fact]
+    public async Task ConcurrentBlockAndPersist_ExactlyOneLinearization()
+    {
+        SkipIfNoDatabase();
+        long sender = await CreateAccountAsync("ccs");
+        long receiver = await CreateAccountAsync("ccr");
+        long conversation = await CreatePrivateConversationAsync(sender, receiver);
+
+        string storageName = new string('c', 32) + ".pdf";
+
+        // Fire the persist and the block concurrently. The FOR
+        // UPDATE/FOR SHARE lock pair on the conversation row
+        // serializes them: either the persist commits first (Saved)
+        // or the block commits first (Blocked) — never a persisted
+        // message AND a "Blocked" outcome, and never a deadlock.
+        Task<AttachmentSendAuthorization> persistTask =
+            _messages!.SaveAttachmentMessageAsync(
+                conversation, sender, Guid.NewGuid(), isGroupConversation: false,
+                "concurrent.pdf", storageName, "application/pdf", 256,
+                TestSha256);
+        Task<BlockUserStatus> blockTask =
+            _friends!.BlockUserAsync(receiver, sender);
+
+        await Task.WhenAll(persistTask, blockTask);
+
+        AttachmentSendAuthorization persist = persistTask.Result;
+        Assert.Equal(BlockUserStatus.Created, blockTask.Result);
+
+        if (persist.Status == AttachmentSendAuthorizationStatus.Saved)
+        {
+            // Persist won the race — the row exists.
+            await using var context = await _factory!.CreateDbContextAsync();
+            bool exists = await context.Messages
+                .AnyAsync(m => m.Id == persist.Message!.Id);
+            Assert.True(exists);
+        }
+        else
+        {
+            // Block won the race — nothing was written.
+            Assert.Equal(AttachmentSendAuthorizationStatus.Blocked,
+                persist.Status);
+            Assert.Null(persist.Message);
+        }
+    }
+
+    [Fact]
+    public async Task GroupAttachment_UnaffectedByBlockRecheck()
+    {
+        SkipIfNoDatabase();
+        long creator = await CreateAccountAsync("gbc");
+        long member = await CreateAccountAsync("gbm");
+        long conversation = await CreateGroupWithMemberAsync(
+            creator, member, shareAllHistory: false);
+
+        // A block between two GROUP members must NOT affect the
+        // group attachment path (the re-check is PRIVATE-only).
+        Assert.Equal(BlockUserStatus.Created,
+            await _friends!.BlockUserAsync(creator, member));
+
+        string storageName = new string('d', 32) + ".pdf";
+        var result = await _messages!.SaveAttachmentMessageAsync(
+            conversation, member, Guid.NewGuid(), isGroupConversation: true,
+            "group.pdf", storageName, "application/pdf", 256, TestSha256);
+
+        Assert.Equal(AttachmentSendAuthorizationStatus.Saved, result.Status);
+    }
+
+    [Fact]
+    public async Task RetryAfterBlock_WithSameOperationId_IsConflictNotBlocked()
+    {
+        SkipIfNoDatabase();
+        long sender = await CreateAccountAsync("rbs");
+        long receiver = await CreateAccountAsync("rbr");
+        long conversation = await CreatePrivateConversationAsync(sender, receiver);
+
+        Guid operationId = Guid.NewGuid();
+        string storageName = new string('e', 32) + ".pdf";
+
+        // First persist succeeds (pre-block authorization).
+        var first = Persist(await _messages!.SaveAttachmentMessageAsync(
+            conversation, sender, operationId, isGroupConversation: false,
+            "retry.pdf", storageName, "application/pdf", 256, TestSha256));
+
+        // The block commits.
+        Assert.Equal(BlockUserStatus.Created,
+            await _friends!.BlockUserAsync(receiver, sender));
+
+        // A retry with the SAME operationId hits the idempotency fast
+        // path BEFORE the block re-check — the original authorization
+        // wins (Duplicate), never Blocked.
+        var retry = await _messages.SaveAttachmentMessageAsync(
+            conversation, sender, operationId, isGroupConversation: false,
+            "retry.pdf", storageName, "application/pdf", 256, TestSha256);
+
+        Assert.Equal(AttachmentSendAuthorizationStatus.Duplicate, retry.Status);
+        Assert.Equal(first.Id, retry.Message!.Id);
     }
 
     // ------------------------------------------------------------------
