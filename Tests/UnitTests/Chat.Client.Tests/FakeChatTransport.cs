@@ -625,6 +625,43 @@ internal sealed class FakeChatTransport : IChatTransport
             null, 5001, null, null, null, Guid.Empty));
     }
 
+    /// <summary>When true, attachment stream transfers fail.</summary>
+    public bool FailAttachmentTransfer { get; set; }
+
+    /// <summary>Content type the fake "server" reports on attachment
+    /// download.</summary>
+    public string AttachmentContentType { get; set; } = "application/octet-stream";
+
+    public Task<bool> UploadAttachmentStreamAsync(
+        string transferToken,
+        string? host,
+        int port,
+        Stream source,
+        long length,
+        CancellationToken cancellationToken = default)
+    {
+        if (FailAttachmentTransfer)
+            return Task.FromResult(false);
+
+        return Task.FromResult(true);
+    }
+
+    public async Task<(string ContentType, long BytesWritten)?>
+        DownloadAttachmentStreamAsync(
+            string transferToken,
+            string? host,
+            int port,
+            Stream target,
+            CancellationToken cancellationToken = default)
+    {
+        if (FailAttachmentTransfer)
+            return null;
+
+        byte[] content = "fake-attachment-bytes"u8.ToArray();
+        await target.WriteAsync(content, cancellationToken);
+        return (AttachmentContentType, content.Length);
+    }
+
     // ------------------------------------------------------------------
     // M4-T5: private messaging simulation
     // ------------------------------------------------------------------
