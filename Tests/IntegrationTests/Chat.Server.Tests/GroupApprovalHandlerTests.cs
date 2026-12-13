@@ -35,6 +35,13 @@ public class GroupApprovalHandlerTests : IDisposable
         services.AddLogging();
         services.AddSingleton<IGroupInvitationRepository>(_invitations);
         services.AddSingleton<IAccountRepository>(_accounts);
+        // M6-T3 (O3): the review handler publishes member_added push
+        // events after an approved review commits. The publisher is
+        // inert here (no sessions registered, empty fake repository).
+        services.AddSingleton<GroupEventPublisher>(new GroupEventPublisher(
+            new FakeGroupMessagingGroupRepository(),
+            new SessionManager(),
+            new GroupDeliveryCoordinator()));
         services.AddSingleton<GroupListApprovalsHandler>();
         services.AddSingleton<GroupReviewInvitationHandler>();
         // Mirror ServerServiceConfig: the dispatcher resolves
@@ -425,6 +432,11 @@ public class GroupApprovalHandlerTests : IDisposable
                 invitationId, adminId, approve, shareAllHistory));
             return Task.FromResult(NextReviewStatus);
         }
+
+        public Task<GroupInvitationDetail?> FindInvitationDetailAsync(
+            long invitationId,
+            CancellationToken cancellationToken = default)
+            => Task.FromResult<GroupInvitationDetail?>(null);
     }
 
     /// <summary>Dictionary-backed IAccountRepository fake.</summary>
