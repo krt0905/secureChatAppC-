@@ -89,6 +89,11 @@ public static class ServerServiceConfig
         services.AddSingleton<PrivateMessageHandler>();
         services.AddSingleton<PrivateHistoryHandler>();
 
+        // M6-T3: read cursors & unread counts (one message type each —
+        // private.mark_read, private.unread_count_get).
+        services.AddSingleton<MarkReadHandler>();
+        services.AddSingleton<UnreadCountHandler>();
+
         // M4-T6: conversation list (one message type —
         // conversations.list).
         services.AddSingleton<ConversationsListHandler>();
@@ -183,6 +188,8 @@ public static class ServerServiceConfig
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<BlockedListMessageHandler>());
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<PrivateMessageHandler>());
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<PrivateHistoryHandler>());
+        services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<MarkReadHandler>());
+        services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<UnreadCountHandler>());
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<ConversationsListHandler>());
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<GroupsCreateHandler>());
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<GroupInviteHandler>());
