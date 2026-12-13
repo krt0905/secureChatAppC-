@@ -60,6 +60,8 @@ var sessions = serviceProvider.GetRequiredService<SessionManager>();
 var transferServer = serviceProvider.GetRequiredService<FileTransferServer>();
 var attachmentServer = serviceProvider.GetRequiredService<AttachmentTransferServer>();
 var attachmentStorage = serviceProvider.GetRequiredService<IAttachmentStorage>();
+var orphanReconciler = serviceProvider.GetRequiredService<AttachmentOrphanReconciler>();
+var messageRepository = serviceProvider.GetRequiredService<IMessageRepository>();
 
 using var shutdown = new CancellationTokenSource();
 using var listener = new TcpListener(IPAddress.Any, port);
@@ -77,9 +79,8 @@ listener.Start();
 Console.WriteLine($"[SERVER] Listening on port {port} (TLS required)");
 
 // M6-T2d-2 startup reconciliation (D8): sweep stale staging files
-// and promoted files without metadata rows BEFORE accepting
-// connections. Fail-closed is not required here — cleanup failures
-// are logged and never prevent startup.
+// BEFORE accepting connections. Cleanup failures are logged and
+// never prevent startup.
 try
 {
     int stagingRemoved = await attachmentStorage.CleanupStaleStagingAsync(
@@ -95,6 +96,27 @@ try
 catch (Exception ex)
 {
     Console.WriteLine($"[CLEANUP] Staging sweep failed: {ex.Message}");
+}
+
+// M6 review finding 2: STARTUP-ONLY orphan reconciliation for
+// promoted files without committed metadata. FAIL CLOSED: when the
+// database is unavailable the sweep deletes NOTHING (the exception
+// is logged and startup continues — the sweep is retried at the
+// next startup; no periodic cleanup is introduced).
+try
+{
+    int orphansRemoved = await orphanReconciler.ReconcileAsync(
+        cancellationToken: shutdown.Token);
+
+    if (orphansRemoved > 0)
+    {
+        Console.WriteLine($"[CLEANUP] Removed {orphansRemoved} orphaned attachment file(s).");
+    }
+}
+catch (Exception ex)
+{
+    // Fail closed: metadata state unknown → nothing was deleted.
+    Console.WriteLine($"[CLEANUP] Orphan reconciliation skipped (database unavailable): {ex.Message}");
 }
 
 // M3-T4: dedicated TLS endpoint for binary file transfers (avatars).
