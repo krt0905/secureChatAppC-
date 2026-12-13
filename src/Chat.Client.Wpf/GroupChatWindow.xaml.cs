@@ -25,7 +25,11 @@ namespace Chat.Client.Wpf;
 /// </summary>
 public partial class GroupChatWindow : Window
 {
-    public sealed record GroupLine(long Id, string Text);
+    /// <summary>IsAttachment (M6-T3 Phase D): true for ATTACHMENT
+    /// messages — Text is the original filename and double-click
+    /// downloads the file. Legacy payloads (no message-type field)
+    /// deserialize as TEXT.</summary>
+    public sealed record GroupLine(long Id, string Text, bool IsAttachment = false);
 
     /// <summary>M6-T2e: allowed attachment extensions (mirrors the
     /// server-side AttachmentTypePolicy allowlist).</summary>
@@ -92,7 +96,13 @@ public partial class GroupChatWindow : Window
             string sender = ReadString(message.Payload, "senderUsername") ?? "?";
             string text = ReadString(message.Payload, "text") ?? "";
 
-            AddMessage(messageId, $"{sender}: {text}");
+            // M6-T3 Phase D: legacy/missing message-type fields are
+            // treated as TEXT (backward-compatible additive contract).
+            string messageType =
+                ReadString(message.Payload, "messageType") ?? "TEXT";
+
+            AddMessage(messageId, $"{sender}: {text}",
+                messageType == "ATTACHMENT");
         });
     }
 
@@ -175,12 +185,16 @@ public partial class GroupChatWindow : Window
         }
     }
 
-    private void AddMessage(long id, string text)
+    private void AddMessage(long id, string text, bool isAttachment = false)
     {
         if (!_knownMessageIds.Add(id))
             return;
 
-        _messages.Add(new GroupLine(id, text));
+        // M6-T3 Phase D: live attachment pushes render with the same
+        // paperclip marker as history rows.
+        string rendered = isAttachment ? $"📎 {text}" : text;
+
+        _messages.Add(new GroupLine(id, rendered, isAttachment));
         MessagesList.ScrollIntoView(_messages[^1]);
     }
 
@@ -205,8 +219,14 @@ public partial class GroupChatWindow : Window
     private async void MessagesList_MouseDoubleClick(
         object sender, MouseButtonEventArgs e)
     {
-        if (MessagesList.SelectedItem is GroupLine line)
+        // M6-T3 Phase D: only ATTACHMENT lines start a download —
+        // double-clicking a TEXT line no longer fires a doomed token
+        // request.
+        if (MessagesList.SelectedItem is GroupLine line &&
+            line.IsAttachment)
+        {
             await DownloadAttachmentAsync(line);
+        }
     }
 
     private async Task UploadAttachmentAsync()
@@ -449,9 +469,20 @@ public partial class GroupChatWindow : Window
             }
 
             var page = result.Messages
-                .Select(m => new GroupLine(
-                    m.MessageId,
-                    $"[{m.CreatedAtUtc:dd/MM HH:mm}] {m.SenderUsername}: {m.Text}"))
+                .Select(m =>
+                {
+                    // M6-T3 Phase D: attachment messages render with a
+                    // paperclip marker; TEXT messages render as before.
+                    bool isAttachment = m.MessageType == "ATTACHMENT";
+                    string rendered = isAttachment
+                        ? $"📎 {m.Text}"
+                        : m.Text;
+
+                    return new GroupLine(
+                        m.MessageId,
+                        $"[{m.CreatedAtUtc:dd/MM HH:mm}] {m.SenderUsername}: {rendered}",
+                        isAttachment);
+                })
                 .ToList();
 
             if (!older)
