@@ -32,17 +32,20 @@ public class GroupRemoveMemberHandler : MessageHandlerBase
 {
     private readonly IGroupRepository _groups;
     private readonly IAccountRepository _accounts;
+    private readonly GroupEventPublisher _events;
 
     public override string MessageType => MessageTypes.GroupsRemoveMember;
 
     public GroupRemoveMemberHandler(
         IGroupRepository groups,
         IAccountRepository accounts,
+        GroupEventPublisher events,
         ILogger<GroupRemoveMemberHandler> logger)
         : base(logger)
     {
         _groups = groups;
         _accounts = accounts;
+        _events = events;
     }
 
     public override async Task HandleAsync(
@@ -153,6 +156,27 @@ public class GroupRemoveMemberHandler : MessageHandlerBase
             context, message.RequestId, outcome,
             "Member removed.",
             "Could not remove the member. Please try again.");
+
+        // M6-T3 (O3): notify the remaining ONLINE ACTIVE members after
+        // the commit. The removed member is NEVER notified — the
+        // member list is read inside the delivery gate AFTER the
+        // revocation commit, so they are already excluded (O5).
+        if (outcome == GroupManagementOutcome.Success)
+        {
+            CreatedGroup? group = await _groups.FindGroupByIdAsync(
+                request.ConversationId, context.CancellationToken);
+
+            if (group is not null)
+            {
+                await _events.PublishAsync(
+                    Contracts.GroupEventTypes.MemberRemoved,
+                    request.ConversationId,
+                    group.Name,
+                    context.AuthenticatedUsername!,
+                    request.TargetUsername.Trim(),
+                    cancellationToken: context.CancellationToken);
+            }
+        }
     }
 
     private void SendResult(
