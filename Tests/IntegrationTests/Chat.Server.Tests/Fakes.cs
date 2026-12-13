@@ -277,4 +277,44 @@ internal sealed class FakeMessageRepository : IMessageRepository
         IReadOnlyList<string> result = ReferencedStorageNames;
         return Task.FromResult(result);
     }
+
+    // ------------------------------------------------------------------
+    // M6-T3 (NOTI-04): read cursors & unread counts simulation
+    // ------------------------------------------------------------------
+
+    /// <summary>Outcome returned by MarkConversationReadAsync.</summary>
+    public MarkReadStatus MarkReadOutcome { get; set; } =
+        MarkReadStatus.Success;
+
+    /// <summary>Unread counts returned by GetUnreadCountAsync, keyed
+    /// by conversation id. A missing key returns 0.</summary>
+    public Dictionary<long, long> UnreadCounts { get; } = new();
+
+    /// <summary>When true, GetUnreadCountAsync reports "no active
+    /// membership" (null).</summary>
+    public bool NoMembershipForUnread { get; set; }
+
+    public Task<MarkReadStatus> MarkConversationReadAsync(
+        long conversationId,
+        long accountId,
+        long messageId,
+        CancellationToken cancellationToken = default)
+    {
+        return Task.FromResult(MarkReadOutcome);
+    }
+
+    public Task<long?> GetUnreadCountAsync(
+        long conversationId,
+        long accountId,
+        CancellationToken cancellationToken = default)
+    {
+        if (NoMembershipForUnread)
+            return Task.FromResult<long?>(null);
+
+        long count = UnreadCounts.TryGetValue(conversationId, out long value)
+            ? value
+            : 0;
+
+        return Task.FromResult<long?>(count);
+    }
 }
