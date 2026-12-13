@@ -264,6 +264,48 @@ public sealed class FileSystemAttachmentStorage : IAttachmentStorage
         return Task.FromResult(removed);
     }
 
+    /// <inheritdoc />
+    public Task<IReadOnlyList<string>> ListStoredNamesAsync(
+        CancellationToken cancellationToken = default)
+    {
+        var names = new List<string>();
+
+        if (!Directory.Exists(_rootDirectory))
+            return Task.FromResult<IReadOnlyList<string>>(names);
+
+        // Enumerate ONLY the partition shards (two-hex-char
+        // subdirectories); never descend into staging or anything else.
+        foreach (string directory in Directory.EnumerateDirectories(_rootDirectory))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            string shard = Path.GetFileName(directory);
+
+            if (shard.Length != 2 || !IsAllHexDigits(shard))
+                continue;
+
+            foreach (string path in Directory.EnumerateFiles(directory))
+            {
+                string fileName = Path.GetFileName(path);
+
+                // Only storage-id-shaped files (32 hex + approved
+                // extension); anything else is not ours to report.
+                try
+                {
+                    ValidateStorageName(fileName);
+                }
+                catch (ArgumentException)
+                {
+                    continue;
+                }
+
+                names.Add(fileName);
+            }
+        }
+
+        return Task.FromResult<IReadOnlyList<string>>(names);
+    }
+
     // -----------------------------------------------------------------
     // Streaming staging + promotion
     // -----------------------------------------------------------------
