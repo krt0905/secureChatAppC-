@@ -162,6 +162,7 @@
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*"/>
                 <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
 
             <TextBox x:Name="MessageTextBox"
@@ -176,8 +177,15 @@
                      AutomationProperties.AutomationId="GroupMessageTextBox"
                      KeyDown="MessageTextBox_KeyDown"/>
 
-            <Button x:Name="SendButton"
+            <Button x:Name="AttachButton"
                     Grid.Column="1"
+                    Content="📎 Đính kèm"
+                    Margin="10,0,0,0"
+                    AutomationProperties.AutomationId="GroupAttachButton"
+                    Click="AttachButton_Click"/>
+
+            <Button x:Name="SendButton"
+                    Grid.Column="2"
                     Content="Gửi"
                     Margin="10,0,0,0"
                     FontWeight="SemiBold"
