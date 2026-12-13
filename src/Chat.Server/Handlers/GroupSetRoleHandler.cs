@@ -33,17 +33,20 @@ public class GroupSetRoleHandler : MessageHandlerBase
 {
     private readonly IGroupRepository _groups;
     private readonly IAccountRepository _accounts;
+    private readonly GroupEventPublisher _events;
 
     public override string MessageType => MessageTypes.GroupsSetRole;
 
     public GroupSetRoleHandler(
         IGroupRepository groups,
         IAccountRepository accounts,
+        GroupEventPublisher events,
         ILogger<GroupSetRoleHandler> logger)
         : base(logger)
     {
         _groups = groups;
         _accounts = accounts;
+        _events = events;
     }
 
     public override async Task HandleAsync(
@@ -168,6 +171,26 @@ public class GroupSetRoleHandler : MessageHandlerBase
             context, message.RequestId, outcome,
             "Role updated.",
             "Could not change the role. Please try again.");
+
+        // M6-T3 (O3): notify the ONLINE ACTIVE members (including the
+        // retargeted member) after the commit.
+        if (outcome == GroupManagementOutcome.Success)
+        {
+            CreatedGroup? group = await _groups.FindGroupByIdAsync(
+                request.ConversationId, context.CancellationToken);
+
+            if (group is not null)
+            {
+                await _events.PublishAsync(
+                    Contracts.GroupEventTypes.RoleChanged,
+                    request.ConversationId,
+                    group.Name,
+                    context.AuthenticatedUsername!,
+                    request.TargetUsername.Trim(),
+                    newRole,
+                    context.CancellationToken);
+            }
+        }
     }
 
     private void SendResult(
