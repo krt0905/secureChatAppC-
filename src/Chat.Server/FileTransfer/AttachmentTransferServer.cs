@@ -598,9 +598,16 @@ public sealed class AttachmentTransferServer
         {
             case AttachmentSendAuthorizationStatus.ConversationNotFound:
             case AttachmentSendAuthorizationStatus.NotMember:
+            case AttachmentSendAuthorizationStatus.Blocked:
             case AttachmentSendAuthorizationStatus.SenderNotFound:
                 // Authorization failed at the transaction level — the
-                // promoted file must be compensated away.
+                // promoted file must be compensated away. Blocked
+                // (M6-T3 Phase C): the bidirectional block re-check
+                // inside the persist transaction caught a block that
+                // committed after the transfer server's final
+                // authorization — same compensation, generic
+                // rejected byte (the wire cannot carry the
+                // distinction; task §17).
                 await CompensateAsync(stream, ticket, stored,
                     $"persist denied ({saved.Status})", null,
                     cancellationToken);
