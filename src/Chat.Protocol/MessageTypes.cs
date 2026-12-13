@@ -204,6 +204,15 @@ public static class MessageTypes
     public const string GroupsDelete = "groups.delete";
     public const string GroupsManagementResult = "groups.management_result";
 
+    // Group management push events (M6-T3, O3 — deferred from M5-T6).
+    // groups.event — server-push event to ONLINE ACTIVE members after
+    //                a successful group-management DB commit: member
+    //                added, member removed, member role changed, or
+    //                group deleted. Removed members are NEVER notified
+    //                (they are no longer authorized recipients); the
+    //                actor receives the management_result ACK instead.
+    public const string GroupsEvent = "groups.event";
+
     // Attachment transfer tokens (M6-T2d-1, P0 MEDIA-03/04). The JSON
     // control-channel messages that authorize and issue the single-use,
     // claim-bound binary transfer tokens. The binary payload itself
