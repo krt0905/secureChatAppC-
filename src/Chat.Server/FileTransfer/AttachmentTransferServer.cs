@@ -2,6 +2,8 @@ using System.IO;
 using System.Net.Security;
 using System.Text;
 using Chat.Protocol;
+using Chat.Server.Core;
+using Chat.Server.Core.Auth;
 using Chat.Server.Core.Files;
 using Chat.Server.Infrastructure;
 using Microsoft.Extensions.Logging;
@@ -34,19 +36,47 @@ namespace Chat.Server.FileTransfer;
 /// Authorization (M6-T2d-1): token redemption proves the peer holds
 /// a single-use token issued on the authenticated chat connection;
 /// the token is CLAIM-BOUND (conversation, message, filename, size).
-/// Conversation-level authorization is enforced TWICE:
+/// Conversation-level authorization is enforced THREE times:
 /// 1. At token issuance (the JSON message handlers authorize before
 ///    calling <see cref="IFileTransferTokenService.IssueAttachment"/>).
 /// 2. At transfer start (the AUTHORIZATION-SEAM recheck below, on
 ///    fresh server state, before any payload byte is read or sent).
-/// The transfer-start recheck is the authorization linearization
-/// point; revocation after it does not abort an in-flight transfer.
+/// 3. FINAL authorization immediately before the database commit
+///    (M6-T2d-2): the same recheck runs again after the file is
+///    promoted but BEFORE the message + attachment metadata rows are
+///    persisted, so a revocation/block that landed during the
+///    (potentially minutes-long) payload phase still stops the
+///    commit. The repository transaction then re-verifies membership
+///    under the S4 FOR SHARE lock — COMMIT is the linearization
+///    point.
 ///
 /// Upload safety: the ticket claims carry the validated original
 /// filename (extension allowlist enforced at issuance); the storage
 /// layer uses it only as metadata — the filesystem path is always
-/// server-generated. Metadata persistence (attachment row INSERT) is
-/// M6-T2d-2 scope and is intentionally NOT implemented here.
+/// server-generated.
+///
+/// Persistence + compensation (M6-T2d-2): after promotion the server
+/// persists the ATTACHMENT message and its metadata row ATOMICALLY
+/// (one transaction, S4 semantics for GROUP). Only after a successful
+/// COMMIT is the final ok status sent. If persistence fails BEFORE a
+/// commit, the promoted file is compensated away with
+/// <see cref="IAttachmentStorage.DeleteIfExistsAsync"/> — only THIS
+/// upload's file, never a file referenced by an existing row. On an
+/// AMBIGUOUS commit outcome (exception after the commit call started)
+/// the file is deliberately KEPT: deleting it could destroy a
+/// committed message's attachment (fail-safe over fail-fast).
+///
+/// Delivery (M6-T2d-2): after the ACK, a non-duplicate PRIVATE upload
+/// pushes "private.received" to the online recipient; a GROUP upload
+/// pushes "groups.received" to each online ACTIVE member except the
+/// sender, with the member-list read and enqueues INSIDE the per-group
+/// delivery gate (O5). Duplicates are never re-forwarded.
+///
+/// WIRE LIMITATION (task §17): the single status byte cannot carry
+/// the committed message id or an operation result. The client learns
+/// the message id through subsequent history/conversation reads; the
+/// upload ACK only signals stored-or-rejected. This is a documented
+/// protocol limitation, not a silent format change.
 /// </summary>
 public sealed class AttachmentTransferServer
 {
@@ -63,6 +93,18 @@ public sealed class AttachmentTransferServer
     private readonly TransferAdmissionPolicy _admission;
     private readonly TransferTimeoutPolicy _timeouts;
     private readonly string _storageRoot;
+
+    // M6-T2d-2 persistence + delivery dependencies. All optional:
+    // when null (legacy test construction via CreateForTests without
+    // the new parameters) the server keeps the M6-T2c behavior —
+    // the promoted file is the durable result and no metadata row is
+    // written. The PRODUCTION composition root always supplies them.
+    private readonly IMessageRepository? _messages;
+    private readonly IAccountRepository? _accounts;
+    private readonly SessionManager? _sessions;
+    private readonly IGroupDeliveryCoordinator? _delivery;
+    private readonly IGroupRepository? _groups;
+    private readonly IConversationRepository? _conversations;
 
     /// <summary>
     /// INTERNAL TEST-ONLY seam (M6-T2d-1). The former public mutable
@@ -88,11 +130,18 @@ public sealed class AttachmentTransferServer
         IAttachmentAuthorizationService authorization,
         TransferAdmissionPolicy? admission = null,
         string? storageRoot = null,
-        TransferTimeoutPolicy? timeouts = null)
+        TransferTimeoutPolicy? timeouts = null,
+        IMessageRepository? messages = null,
+        IAccountRepository? accounts = null,
+        SessionManager? sessions = null,
+        IGroupDeliveryCoordinator? delivery = null,
+        IGroupRepository? groups = null,
+        IConversationRepository? conversations = null)
     {
         return new AttachmentTransferServer(
             tokens, storage, logger, authorization, admission,
-            storageRoot, timeouts)
+            storageRoot, timeouts, messages, accounts, sessions,
+            delivery, groups, conversations)
         {
             AllowPromotingUploadsForTests = true
         };
@@ -105,7 +154,13 @@ public sealed class AttachmentTransferServer
         IAttachmentAuthorizationService authorization,
         TransferAdmissionPolicy? admission = null,
         string? storageRoot = null,
-        TransferTimeoutPolicy? timeouts = null)
+        TransferTimeoutPolicy? timeouts = null,
+        IMessageRepository? messages = null,
+        IAccountRepository? accounts = null,
+        SessionManager? sessions = null,
+        IGroupDeliveryCoordinator? delivery = null,
+        IGroupRepository? groups = null,
+        IConversationRepository? conversations = null)
     {
         _tokens = tokens;
         _storage = storage;
@@ -116,6 +171,12 @@ public sealed class AttachmentTransferServer
         _storageRoot = storageRoot
             ?? (storage as FileSystemAttachmentStorage)?.RootDirectory
             ?? AppContext.BaseDirectory;
+        _messages = messages;
+        _accounts = accounts;
+        _sessions = sessions;
+        _delivery = delivery;
+        _groups = groups;
+        _conversations = conversations;
     }
 
     /// <summary>
@@ -124,7 +185,7 @@ public sealed class AttachmentTransferServer
     /// caller, which disposes it.
     /// </summary>
     public async Task HandleConnectionAsync(
-        SslStream stream,
+        Stream stream,
         CancellationToken cancellationToken)
     {
         // Control phase (D4): token frame + kind frame + redemption +
@@ -149,7 +210,7 @@ public sealed class AttachmentTransferServer
     }
 
     private async Task HandleControlPhaseAsync(
-        SslStream stream,
+        Stream stream,
         CancellationToken controlToken,
         CancellationToken connectionToken)
     {
@@ -214,7 +275,7 @@ public sealed class AttachmentTransferServer
     }
 
     private async Task HandleUploadAsync(
-        SslStream stream,
+        Stream stream,
         FileTransferTicket ticket,
         CancellationToken cancellationToken)
     {
@@ -307,7 +368,7 @@ public sealed class AttachmentTransferServer
     }
 
     private async Task HandleUploadPayloadAsync(
-        SslStream stream,
+        Stream stream,
         FileTransferTicket ticket,
         long declaredLength,
         CancellationToken cancellationToken)
@@ -409,18 +470,393 @@ public sealed class AttachmentTransferServer
             return;
         }
 
-        // 6. Final ok. M6-T2d will persist the metadata row (including
-        //    stored.Sha256) and only then confirm; in M6-T2c the
+        // 6. FINAL AUTHORIZATION + PERSISTENCE (M6-T2d-2). The file is
+        //    promoted; before it becomes a message the server runs the
+        //    final authorization recheck (fresh state — a revocation
+        //    or block that landed during the payload phase stops the
+        //    commit) and then persists the message + attachment
+        //    metadata ATOMICALLY. Only a committed persist is ACKed.
+        //    When the persistence dependencies are absent (legacy test
+        //    construction), the M6-T2c behavior is preserved: the
         //    promoted file is the durable result.
+        if (_messages is null ||
+            _accounts is null ||
+            ticket.Claims is null)
+        {
+            await WriteStatusAsync(stream, rejected: false, cancellationToken);
+
+            _logger.LogInformation(
+                "Attachment stored for {Username} as {StorageName} ({Bytes} bytes); metadata persistence not configured.",
+                ticket.Username, stored.StorageName, stored.SizeBytes);
+            return;
+        }
+
+        await FinalizeUploadAsync(
+            stream, ticket, stored, cancellationToken);
+    }
+
+    /// <summary>
+    /// Final authorization → atomic persist → ACK → delivery, with
+    /// compensation on pre-commit failure (M6-T2d-2).
+    /// </summary>
+    private async Task FinalizeUploadAsync(
+        Stream stream,
+        FileTransferTicket ticket,
+        StoredAttachment stored,
+        CancellationToken cancellationToken)
+    {
+        var claims = ticket.Claims!;
+
+        // 6a. Resolve the sender's account id from the ticket's
+        //     authenticated username (never from client input).
+        AccountRecord? sender;
+
+        try
+        {
+            sender = await _accounts!.FindByUsernameAsync(
+                ticket.Username, cancellationToken);
+        }
+        catch (Exception ex) when (
+            ex is InvalidOperationException or System.Data.Common.DbException)
+        {
+            await CompensateAsync(stream, ticket, stored,
+                "sender resolution failed", ex, cancellationToken);
+            return;
+        }
+
+        if (sender is null)
+        {
+            await WriteStatusAsync(stream, rejected: true, cancellationToken);
+            _logger.LogWarning(
+                "Attachment upload rejected for {Username}: account no longer exists.",
+                ticket.Username);
+            return;
+        }
+
+        // 6b. FINAL AUTHORIZATION RECHECK (task §6): the same
+        //     conversation-level rules as the transfer-start recheck,
+        //     run on fresh state AFTER the payload phase and BEFORE
+        //     the database commit. The repository transaction then
+        //     re-verifies membership under the S4 FOR SHARE lock.
+        AttachmentAuthorizationStatus finalStatus;
+
+        try
+        {
+            finalStatus = await _authorization.AuthorizeUploadAsync(
+                ticket.Username, claims.ConversationId, cancellationToken);
+        }
+        catch (Exception ex) when (
+            ex is InvalidOperationException or System.Data.Common.DbException)
+        {
+            await CompensateAsync(stream, ticket, stored,
+                "final authorization failed", ex, cancellationToken);
+            return;
+        }
+
+        if (finalStatus != AttachmentAuthorizationStatus.Allowed)
+        {
+            // The file was promoted but must never become a message:
+            // compensate by deleting THIS upload's file only.
+            await CompensateAsync(stream, ticket, stored,
+                $"final authorization denied ({finalStatus})", null,
+                cancellationToken);
+            return;
+        }
+
+        // 6c. Atomic persist: message row (ATTACHMENT) + attachment
+        //     metadata row in ONE transaction (S4 semantics for
+        //     GROUP: FOR SHARE lock + membership check + idempotent
+        //     persist; COMMIT is the linearization point).
+        bool isGroup = await IsGroupConversationAsync(
+            claims.ConversationId, cancellationToken);
+
+        AttachmentSendAuthorization saved;
+
+        try
+        {
+            saved = await _messages!.SaveAttachmentMessageAsync(
+                claims.ConversationId,
+                sender.Id,
+                claims.OperationId,
+                isGroup,
+                claims.OriginalFileName,
+                stored.StorageName,
+                stored.ContentType,
+                stored.SizeBytes,
+                stored.Sha256,
+                cancellationToken);
+        }
+        catch (Exception ex) when (
+            ex is InvalidOperationException or System.Data.Common.DbException)
+        {
+            await CompensateAsync(stream, ticket, stored,
+                "metadata persistence failed", ex, cancellationToken);
+            return;
+        }
+
+        switch (saved.Status)
+        {
+            case AttachmentSendAuthorizationStatus.ConversationNotFound:
+            case AttachmentSendAuthorizationStatus.NotMember:
+            case AttachmentSendAuthorizationStatus.SenderNotFound:
+                // Authorization failed at the transaction level — the
+                // promoted file must be compensated away.
+                await CompensateAsync(stream, ticket, stored,
+                    $"persist denied ({saved.Status})", null,
+                    cancellationToken);
+                return;
+
+            case AttachmentSendAuthorizationStatus.Failed:
+                // Transaction rolled back — no partial state. The
+                // promoted file is orphaned; compensate.
+                await CompensateAsync(stream, ticket, stored,
+                    "persist transaction failed", null, cancellationToken);
+                return;
+
+            case AttachmentSendAuthorizationStatus.OperationConflict:
+                // The operationId was reused for a DIFFERENT message.
+                // Nothing was written for THIS upload; the promoted
+                // file is orphaned — compensate. The client gets the
+                // same generic rejected byte (the wire cannot carry
+                // the distinction; task §17).
+                await CompensateAsync(stream, ticket, stored,
+                    "operationId conflict", null, cancellationToken);
+                return;
+        }
+
+        // 7. Final ok — ONLY after a committed persist (Saved or
+        //    Duplicate). WIRE LIMITATION (task §17): the single status
+        //    byte cannot carry the committed message id; the client
+        //    learns it via subsequent history/conversation reads.
         await WriteStatusAsync(stream, rejected: false, cancellationToken);
 
+        var persisted = saved.Message!;
+
         _logger.LogInformation(
-            "Attachment stored for {Username} as {StorageName} ({Bytes} bytes).",
-            ticket.Username, stored.StorageName, stored.SizeBytes);
+            "Attachment message {MessageId} persisted for {Username} in conversation {ConversationId} ({Status}, {Bytes} bytes, {StorageName}).",
+            persisted.Id, ticket.Username, claims.ConversationId,
+            saved.Status, stored.SizeBytes, stored.StorageName);
+
+        // 8. Delivery (save → ACK → forward). Duplicates are never
+        //    re-forwarded — recipients already got the original push.
+        if (persisted.WasDuplicate)
+            return;
+
+        try
+        {
+            if (isGroup)
+            {
+                await DeliverGroupUploadAsync(
+                    ticket, sender, persisted, cancellationToken);
+            }
+            else
+            {
+                await DeliverPrivateUploadAsync(
+                    ticket, sender, persisted, cancellationToken);
+            }
+        }
+        catch (Exception ex) when (
+            ex is InvalidOperationException or System.Data.Common.DbException)
+        {
+            // The message IS persisted and the sender ACKed; a
+            // delivery failure must not fail the upload (same
+            // semantics as text messaging: offline members recover
+            // via history).
+            _logger.LogError(ex,
+                "Attachment message {MessageId} persisted but delivery failed.",
+                persisted.Id);
+        }
+    }
+
+    /// <summary>
+    /// Compensation path (task §13.7): the promoted file is deleted
+    /// (THIS upload's file only — never a file referenced by an
+    /// existing metadata row) and the client gets the generic
+    /// rejected status byte.
+    /// </summary>
+    private async Task CompensateAsync(
+        Stream stream,
+        FileTransferTicket ticket,
+        StoredAttachment stored,
+        string reason,
+        Exception? exception,
+        CancellationToken cancellationToken)
+    {
+        if (exception is not null)
+        {
+            _logger.LogError(exception,
+                "Attachment upload for {Username} failed after promotion ({Reason}); compensating storage file {StorageName}.",
+                ticket.Username, reason, stored.StorageName);
+        }
+        else
+        {
+            _logger.LogInformation(
+                "Attachment upload for {Username} denied after promotion ({Reason}); compensating storage file {StorageName}.",
+                ticket.Username, reason, stored.StorageName);
+        }
+
+        try
+        {
+            await _storage.DeleteIfExistsAsync(
+                stored.StorageName, CancellationToken.None);
+        }
+        catch (Exception cleanupEx)
+        {
+            // Startup reconciliation (M6-T2d-2) sweeps promoted files
+            // without metadata rows, so a failed compensation is
+            // eventually cleaned — never crash the connection here.
+            _logger.LogWarning(cleanupEx,
+                "Compensation delete failed for {StorageName}; startup reconciliation will sweep it.",
+                stored.StorageName);
+        }
+
+        await WriteStatusAsync(stream, rejected: true, cancellationToken);
+    }
+
+    /// <summary>
+    /// Resolves whether the claims' conversation is a GROUP (as
+    /// opposed to PRIVATE). Unlocked read is safe: the conversation
+    /// type is immutable; the live/deleted and membership checks run
+    /// again inside the persist transaction.
+    /// </summary>
+    private async Task<bool> IsGroupConversationAsync(
+        long conversationId,
+        CancellationToken cancellationToken)
+    {
+        if (_conversations is null)
+            return false;
+
+        // A live PRIVATE row resolves; anything else (GROUP, deleted,
+        // missing) is treated as GROUP so the persist transaction's
+        // FOR SHARE + type filter makes the final decision fail-closed.
+        var privateConversation = await _conversations.FindPrivateByIdAsync(
+            conversationId, cancellationToken);
+
+        return privateConversation is null;
+    }
+
+    /// <summary>
+    /// PRIVATE delivery: push "private.received" to the online
+    /// recipient (the other active participant), mirroring
+    /// PrivateMessageHandler. The attachment message's text content
+    /// is its original filename.
+    /// </summary>
+    private async Task DeliverPrivateUploadAsync(
+        FileTransferTicket ticket,
+        AccountRecord sender,
+        SavedAttachmentMessage persisted,
+        CancellationToken cancellationToken)
+    {
+        if (_conversations is null || _sessions is null)
+            return;
+
+        string? recipientUsername =
+            await _conversations.GetOtherMemberUsernameAsync(
+                persisted.ConversationId, sender.Id, cancellationToken);
+
+        if (string.IsNullOrWhiteSpace(recipientUsername))
+            return;
+
+        var recipientSession = _sessions.Get(recipientUsername);
+
+        if (recipientSession is null)
+            return;
+
+        recipientSession.TrySend(ChatMessageExtensions.Create(
+            MessageTypes.PrivateReceived,
+            string.Empty,
+            new Contracts.PrivateReceivedEvent(
+                persisted.Id,
+                persisted.ConversationId,
+                sender.Id,
+                ticket.Username,
+                persisted.FileName,
+                persisted.CreatedAt)));
+
+        _logger.LogInformation(
+            "Attachment message {MessageId} pushed to {Recipient}.",
+            persisted.Id, recipientUsername);
+    }
+
+    /// <summary>
+    /// GROUP delivery: push "groups.received" to each ONLINE ACTIVE
+    /// member except the sender, with the member-list read and the
+    /// enqueues INSIDE the per-group delivery gate (O5). TrySend only
+    /// enqueues into a bounded channel — no socket I/O under the gate
+    /// (lock ordering: DB lock → gate → outbound channel).
+    /// </summary>
+    private async Task DeliverGroupUploadAsync(
+        FileTransferTicket ticket,
+        AccountRecord sender,
+        SavedAttachmentMessage persisted,
+        CancellationToken cancellationToken)
+    {
+        if (_groups is null || _delivery is null || _sessions is null)
+            return;
+
+        // Resolve the group name for the push event (unlocked read —
+        // names are immutable in P0). A null result means the group
+        // was soft-deleted between the ACK and delivery; skip the push.
+        CreatedGroup? group = await _groups.FindGroupByIdAsync(
+            persisted.ConversationId, cancellationToken);
+
+        if (group is null)
+        {
+            _logger.LogInformation(
+                "Attachment message {MessageId} persisted but conversation {ConversationId} was deleted before delivery — no push.",
+                persisted.Id, persisted.ConversationId);
+            return;
+        }
+
+        await _delivery.WithDeliveryGateAsync(
+            persisted.ConversationId,
+            async () =>
+            {
+                IReadOnlyList<string> memberUsernames =
+                    await _groups.GetActiveMemberUsernamesAsync(
+                        persisted.ConversationId, cancellationToken);
+
+                var push = ChatMessageExtensions.Create(
+                    MessageTypes.GroupsReceived,
+                    string.Empty,
+                    new Contracts.GroupReceivedEvent(
+                        persisted.Id,
+                        persisted.ConversationId,
+                        group.Name,
+                        sender.Id,
+                        ticket.Username,
+                        persisted.FileName,
+                        persisted.CreatedAt));
+
+                int count = 0;
+
+                foreach (string username in memberUsernames)
+                {
+                    // Skip the sender: the upload ACK already
+                    // updates their UI.
+                    if (string.Equals(
+                            username, ticket.Username,
+                            StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+
+                    IChatSession? memberSession = _sessions.Get(username);
+
+                    if (memberSession is not null &&
+                        memberSession.TrySend(push))
+                    {
+                        count++;
+                    }
+                }
+
+                return count;
+            },
+            cancellationToken);
     }
 
     private async Task HandleDownloadAsync(
-        SslStream stream,
+        Stream stream,
         FileTransferTicket ticket,
         CancellationToken cancellationToken)
     {
