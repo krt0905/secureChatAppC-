@@ -806,6 +806,11 @@ public class GroupInvitationHandlerTests : IDisposable
             bool shareAllHistory,
             CancellationToken cancellationToken = default)
             => Task.FromResult(GroupApprovalStatus.Success);
+
+        public Task<GroupInvitationDetail?> FindInvitationDetailAsync(
+            long invitationId,
+            CancellationToken cancellationToken = default)
+            => Task.FromResult<GroupInvitationDetail?>(null);
     }
 
     /// <summary>Dictionary-backed IAccountRepository fake.</summary>
