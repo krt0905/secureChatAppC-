@@ -281,6 +281,13 @@ public enum AttachmentSendAuthorizationStatus
     /// written.</summary>
     NotMember,
 
+    /// <summary>A bidirectional block exists between the sender and
+    /// the other PRIVATE participant, re-checked INSIDE the persist
+    /// transaction after the FOR SHARE lock (M6-T3 Phase C). Nothing
+    /// was written — a block that committed before the persist
+    /// transaction's linearization point stops the commit.</summary>
+    Blocked,
+
     /// <summary>The sender account does not exist. Nothing was
     /// written.</summary>
     SenderNotFound,
