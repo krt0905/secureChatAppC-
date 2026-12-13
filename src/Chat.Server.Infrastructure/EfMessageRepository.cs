@@ -262,7 +262,7 @@ public sealed class EfMessageRepository : IMessageRepository
                 context.Accounts.AsNoTracking(),
                 m => m.SenderAccountId,
                 a => a.Id,
-                (m, a) => new { m.Id, m.SenderAccountId, m.ConversationId, a.Username, m.Content, m.CreatedAt, m.DeletedAt })
+                (m, a) => new { m.Id, m.SenderAccountId, m.ConversationId, a.Username, m.Content, m.CreatedAt, m.DeletedAt, m.MessageType })
             .Where(x => x.ConversationId == conversationId &&
                         x.DeletedAt == null &&
                         (beforeId == null || x.Id < beforeId.Value))
@@ -276,7 +276,8 @@ public sealed class EfMessageRepository : IMessageRepository
                 x.SenderAccountId,
                 x.Username,
                 x.Content,
-                x.CreatedAt))
+                x.CreatedAt,
+                x.MessageType))
             .ToListAsync(cancellationToken);
 
         bool hasMore = rows.Count > fetchLimit;
@@ -325,7 +326,7 @@ public sealed class EfMessageRepository : IMessageRepository
                 context.Accounts.AsNoTracking(),
                 m => m.SenderAccountId,
                 a => a.Id,
-                (m, a) => new { m.Id, m.SenderAccountId, m.ConversationId, a.Username, m.Content, m.CreatedAt, m.DeletedAt })
+                (m, a) => new { m.Id, m.SenderAccountId, m.ConversationId, a.Username, m.Content, m.CreatedAt, m.DeletedAt, m.MessageType })
             .Where(x => x.ConversationId == conversationId &&
                         x.DeletedAt == null &&
                         (beforeId == null || x.Id < beforeId.Value) &&
@@ -341,7 +342,8 @@ public sealed class EfMessageRepository : IMessageRepository
                 x.SenderAccountId,
                 x.Username,
                 x.Content,
-                x.CreatedAt))
+                x.CreatedAt,
+                x.MessageType))
             .ToListAsync(cancellationToken);
 
         bool hasMore = rows.Count > fetchLimit;
