@@ -778,7 +778,8 @@ public sealed class AttachmentTransferServer
                 sender.Id,
                 ticket.Username,
                 persisted.FileName,
-                persisted.CreatedAt)));
+                persisted.CreatedAt,
+                "ATTACHMENT")));
 
         _logger.LogInformation(
             "Attachment message {MessageId} pushed to {Recipient}.",
@@ -833,7 +834,8 @@ public sealed class AttachmentTransferServer
                         sender.Id,
                         ticket.Username,
                         persisted.FileName,
-                        persisted.CreatedAt));
+                        persisted.CreatedAt,
+                        "ATTACHMENT"));
 
                 int count = 0;
 
