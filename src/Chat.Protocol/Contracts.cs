@@ -920,6 +920,49 @@ public static class Contracts
     }
 
     // ------------------------------------------------------------------
+    // Group management push events (M6-T3, O3 — deferred from M5-T6)
+    // ------------------------------------------------------------------
+
+    /// <summary>Payload for "groups.event" — the server-push event
+    /// delivered to each ONLINE ACTIVE member (except the actor)
+    /// AFTER a successful group-management DB commit. RequestId is
+    /// empty (unsolicited event).
+    ///
+    /// SECURITY: the payload carries only public data (usernames,
+    /// role names, the group name). A removed member is NEVER a
+    /// recipient — the member list is read inside the per-group
+    /// delivery gate AFTER the revocation commit, so the removed
+    /// member is already excluded (O5). Membership is never leaked:
+    /// recipients only learn about the one member the event names.</summary>
+    public sealed record GroupEvent(
+        string EventType,
+        long ConversationId,
+        string GroupName,
+        string ActorUsername,
+        string TargetUsername,
+        string? NewRole);
+
+    /// <summary>Event types carried in <see cref="GroupEvent.EventType"/>
+    /// (M6-T3, O3).</summary>
+    public static class GroupEventTypes
+    {
+        /// <summary>A member was added (invitation approved).</summary>
+        public const string MemberAdded = "member_added";
+
+        /// <summary>A member was removed by an admin.</summary>
+        public const string MemberRemoved = "member_removed";
+
+        /// <summary>A member left the group.</summary>
+        public const string MemberLeft = "member_left";
+
+        /// <summary>A member's role changed (ADMIN/MEMBER).</summary>
+        public const string RoleChanged = "role_changed";
+
+        /// <summary>The group was soft-deleted by an admin.</summary>
+        public const string GroupDeleted = "group_deleted";
+    }
+
+    // ------------------------------------------------------------------
     // Attachment transfer tokens (M6-T2d-1, P0 MEDIA-03/04)
     // ------------------------------------------------------------------
 
