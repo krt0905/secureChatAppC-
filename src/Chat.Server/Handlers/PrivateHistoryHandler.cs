@@ -149,7 +149,8 @@ public class PrivateHistoryHandler : MessageHandlerBase
                 m.SenderAccountId,
                 m.SenderUsername,
                 m.Text,
-                m.CreatedAt))
+                m.CreatedAt,
+                m.MessageType))
             .ToList();
 
         SendResult(context, message.RequestId,
