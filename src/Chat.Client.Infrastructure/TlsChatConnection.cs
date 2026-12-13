@@ -775,6 +775,50 @@ public sealed class TlsChatConnection : IChatTransport
     }
 
     /// <summary>
+    /// Uploads attachment bytes from a stream on a SEPARATE TLS
+    /// connection (M6-T2e). The stream is consumed in chunks — the
+    /// whole file is never buffered in memory. Same host-resolution
+    /// and certificate-pinning rules as the avatar transfer.
+    /// </summary>
+    public async Task<bool> UploadAttachmentStreamAsync(
+        string transferToken,
+        string? host,
+        int port,
+        Stream source,
+        long length,
+        CancellationToken cancellationToken = default)
+    {
+        string resolvedHost = ResolveTransferHost(host);
+
+        await using var transfer = new FileTransferClient(_pinnedFingerprint);
+        await transfer.ConnectAsync(resolvedHost, port, cancellationToken);
+        return await transfer.UploadStreamAsync(
+            transferToken, source, length, cancellationToken);
+    }
+
+    /// <summary>
+    /// Downloads attachment bytes into a stream on a SEPARATE TLS
+    /// connection (M6-T2e). Returns null when the server rejected the
+    /// transfer; the caller must discard partially written bytes.
+    /// M3-T4.1: same host-resolution rule as upload.
+    /// </summary>
+    public async Task<(string ContentType, long BytesWritten)?>
+        DownloadAttachmentStreamAsync(
+            string transferToken,
+            string? host,
+            int port,
+            Stream target,
+            CancellationToken cancellationToken = default)
+    {
+        string resolvedHost = ResolveTransferHost(host);
+
+        await using var transfer = new FileTransferClient(_pinnedFingerprint);
+        await transfer.ConnectAsync(resolvedHost, port, cancellationToken);
+        return await transfer.DownloadStreamAsync(
+            transferToken, target, cancellationToken);
+    }
+
+    /// <summary>
     /// M3-T4.1: the advertised host wins when present; otherwise the
     /// host of the authenticated chat connection is reused. Throws
     /// when neither is available (never falls back to a hardcoded
