@@ -1057,6 +1057,25 @@ public sealed class EfGroupRepository : IGroupRepository, IGroupInvitationReposi
     // Admin approval & membership (M5-T3, P0 GROUP-01 workflow)
     // ------------------------------------------------------------------
 
+    /// <inheritdoc />
+    public async Task<GroupInvitationDetail?> FindInvitationDetailAsync(
+        long invitationId,
+        CancellationToken cancellationToken = default)
+    {
+        await using var context =
+            await _contextFactory.CreateDbContextAsync(cancellationToken);
+
+        return await context.GroupJoinRequests
+            .AsNoTracking()
+            .Where(g => g.Id == invitationId)
+            .Select(g => new GroupInvitationDetail(
+                g.Id,
+                g.ConversationId,
+                g.Conversation.Name ?? string.Empty,
+                g.TargetUser.Username))
+            .SingleOrDefaultAsync(cancellationToken);
+    }
+
     public async Task<IReadOnlyList<GroupApprovalSummary>>
         ListPendingApprovalsAsync(
             long adminId,
