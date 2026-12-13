@@ -352,6 +352,32 @@ public sealed class EfFriendRepository : IFriendRepository
 
         try
         {
+            // M6-T3 Phase C (block-vs-commit race closure): take FOR
+            // UPDATE on the pair's PRIVATE conversation row (when one
+            // exists) as the SERIALIZATION POINT against the PRIVATE
+            // attachment persist transaction, which holds FOR SHARE on
+            // the same row while it re-checks the block state inside
+            // its own transaction. Same approved S4 lock pattern as
+            // the group revocation gate: whichever transaction
+            // commits first wins — a block that commits first makes
+            // the persist's in-transaction block re-check fail; a
+            // persist that commits first was authorized at its
+            // linearization point. No PRIVATE conversation exists →
+            // no row to lock (the block still applies to future
+            // conversations via the pre-write checks).
+            long pairId1 = Math.Min(blockerId, blockedId);
+            long pairId2 = Math.Max(blockerId, blockedId);
+
+            await context.Database
+                .SqlQuery<long>($@"
+                    SELECT ""Id"" AS ""Value""
+                    FROM conversations
+                    WHERE ""type"" = 'PRIVATE'
+                      AND ""user_low_id"" = {pairId1}
+                      AND ""user_high_id"" = {pairId2}
+                    FOR UPDATE")
+                .ToListAsync(cancellationToken);
+
             // Idempotency: an existing identical directional block is
             // left untouched and still reported as success.
             bool alreadyBlocked = await context.BlockedUsers
