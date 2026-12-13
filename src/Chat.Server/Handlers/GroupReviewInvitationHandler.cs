@@ -40,17 +40,20 @@ public class GroupReviewInvitationHandler : MessageHandlerBase
 {
     private readonly IGroupInvitationRepository _invitations;
     private readonly IAccountRepository _accounts;
+    private readonly GroupEventPublisher _events;
 
     public override string MessageType => MessageTypes.GroupsReviewInvitation;
 
     public GroupReviewInvitationHandler(
         IGroupInvitationRepository invitations,
         IAccountRepository accounts,
+        GroupEventPublisher events,
         ILogger<GroupReviewInvitationHandler> logger)
         : base(logger)
     {
         _invitations = invitations;
         _accounts = accounts;
+        _events = events;
     }
 
     public override async Task HandleAsync(
@@ -143,6 +146,29 @@ public class GroupReviewInvitationHandler : MessageHandlerBase
                         ? "Invitation approved. The member has been added."
                         : "Invitation rejected.",
                     []);
+
+                // M6-T3 (O3): on approval the target's membership was
+                // created in the same committed transaction — notify
+                // the ONLINE ACTIVE members (including the new member)
+                // after the commit. Rejections never notify.
+                if (request.Approve)
+                {
+                    GroupInvitationDetail? detail =
+                        await _invitations.FindInvitationDetailAsync(
+                            request.InvitationId, context.CancellationToken);
+
+                    if (detail is not null)
+                    {
+                        await _events.PublishAsync(
+                            Contracts.GroupEventTypes.MemberAdded,
+                            detail.ConversationId,
+                            detail.GroupName,
+                            context.AuthenticatedUsername!,
+                            detail.TargetUsername,
+                            cancellationToken: context.CancellationToken);
+                    }
+                }
+
                 break;
 
             case GroupApprovalStatus.NotFound:
