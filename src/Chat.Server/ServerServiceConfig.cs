@@ -150,6 +150,11 @@ public static class ServerServiceConfig
         // dependencies resolve from the same container.
         services.AddSingleton<AttachmentTransferServer>();
 
+        // M6 review finding 2: startup-only orphan reconciliation for
+        // promoted files without committed metadata (fail closed on
+        // database unavailability; no periodic cleanup).
+        services.AddSingleton<AttachmentOrphanReconciler>();
+
         services.AddSingleton<AvatarUploadTokenMessageHandler>();
         services.AddSingleton<AvatarDownloadTokenMessageHandler>();
 
