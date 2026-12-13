@@ -18,10 +18,32 @@ public sealed class EfMessageRepository : IMessageRepository
 {
     private readonly IDbContextFactory<ChatDbContext> _contextFactory;
 
+    /// <summary>
+    /// M6-T3 Phase C: bidirectional block probe used by the PRIVATE
+    /// attachment persist transaction. Backed by the shared
+    /// IFriendRepository (same blocked_users aggregate) so the
+    /// re-check reads the same committed state the block handler
+    /// writes. Optional for legacy construction (tests).
+    /// </summary>
+    public delegate Task<bool> BlockChecker(
+        long blockerId, long blockedId, CancellationToken cancellationToken);
+
+    private readonly BlockChecker? _isBlocked;
+
     public EfMessageRepository(
         IDbContextFactory<ChatDbContext> contextFactory)
     {
         _contextFactory = contextFactory;
+    }
+
+    /// <summary>Constructor with the block probe (M6-T3 Phase C).
+    /// Required for the PRIVATE block-vs-commit race closure.</summary>
+    public EfMessageRepository(
+        IDbContextFactory<ChatDbContext> contextFactory,
+        BlockChecker isBlocked)
+    {
+        _contextFactory = contextFactory;
+        _isBlocked = isBlocked;
     }
 
     public async Task<SavedMessage?> SaveAsync(
@@ -675,6 +697,52 @@ public sealed class EfMessageRepository : IMessageRepository
                 await transaction.RollbackAsync(CancellationToken.None);
                 return new AttachmentSendAuthorization(
                     AttachmentSendAuthorizationStatus.NotMember, null);
+            }
+
+            // M6-T3 Phase C: PRIVATE block re-check INSIDE the
+            // authorization transaction, AFTER the FOR SHARE lock.
+            // The transfer server's final authorization ran BEFORE
+            // this transaction opened; a block that commits between
+            // that check and this transaction's linearization point
+            // is caught here. The FOR SHARE lock on the conversation
+            // row serializes this read against BlockUserAsync's
+            // FOR UPDATE on the same row (same approved S4 lock
+            // ordering as the group revocation gate): whichever
+            // transaction commits first wins — a block that commits
+            // first makes this check fail; a persist that commits
+            // first was authorized at its linearization point.
+            if (!isGroupConversation && _isBlocked is not null)
+            {
+                // The canonical pair ids live on the conversations
+                // columns user_low_id/user_high_id (shadow properties
+                // — not mapped onto ConversationEntity).
+                long? otherId = await context.Database
+                    .SqlQuery<long?>($@"
+                        SELECT CASE WHEN ""user_low_id"" = {senderAccountId}
+                                    THEN ""user_high_id""
+                                    ELSE ""user_low_id""
+                               END AS ""Value""
+                        FROM conversations
+                        WHERE ""Id"" = {conversationId}")
+                    .SingleOrDefaultAsync(cancellationToken);
+
+                if (otherId is long other)
+                {
+                    bool blocked =
+                        await _isBlocked(senderAccountId, other,
+                            cancellationToken) ||
+                        await _isBlocked(other, senderAccountId,
+                            cancellationToken);
+
+                    if (blocked)
+                    {
+                        await transaction.RollbackAsync(
+                            CancellationToken.None);
+                        return new AttachmentSendAuthorization(
+                            AttachmentSendAuthorizationStatus.Blocked,
+                            null);
+                    }
+                }
             }
 
             var message = new MessageEntity
