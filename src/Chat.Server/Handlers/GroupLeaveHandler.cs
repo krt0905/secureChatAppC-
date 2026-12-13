@@ -33,17 +33,20 @@ public class GroupLeaveHandler : MessageHandlerBase
 {
     private readonly IGroupRepository _groups;
     private readonly IAccountRepository _accounts;
+    private readonly GroupEventPublisher _events;
 
     public override string MessageType => MessageTypes.GroupsLeave;
 
     public GroupLeaveHandler(
         IGroupRepository groups,
         IAccountRepository accounts,
+        GroupEventPublisher events,
         ILogger<GroupLeaveHandler> logger)
         : base(logger)
     {
         _groups = groups;
         _accounts = accounts;
+        _events = events;
     }
 
     public override async Task HandleAsync(
@@ -121,6 +124,27 @@ public class GroupLeaveHandler : MessageHandlerBase
         SendManagementResult(context, message.RequestId, outcome,
             "You have left the group.",
             "Could not leave the group. Please try again.");
+
+        // M6-T3 (O3): notify the remaining ONLINE ACTIVE members after
+        // the commit. The leaver is the actor (excluded); the leaver
+        // themselves is no longer an active member, so the gate-read
+        // member list can never target them.
+        if (outcome == GroupManagementOutcome.Success)
+        {
+            CreatedGroup? group = await _groups.FindGroupByIdAsync(
+                request.ConversationId, context.CancellationToken);
+
+            if (group is not null)
+            {
+                await _events.PublishAsync(
+                    Contracts.GroupEventTypes.MemberLeft,
+                    request.ConversationId,
+                    group.Name,
+                    context.AuthenticatedUsername!,
+                    context.AuthenticatedUsername!,
+                    cancellationToken: context.CancellationToken);
+            }
+        }
     }
 
     internal static void SendManagementResult(
