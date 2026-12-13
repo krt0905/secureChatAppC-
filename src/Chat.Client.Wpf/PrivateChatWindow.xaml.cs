@@ -22,7 +22,11 @@ namespace Chat.Client.Wpf;
 /// </summary>
 public partial class PrivateChatWindow : Window
 {
-    public sealed record PrivateLine(long Id, string Text);
+    /// <summary>IsAttachment (M6-T3 Phase D): true for ATTACHMENT
+    /// messages — Text is the original filename and double-click
+    /// downloads the file. Legacy payloads (no message-type field)
+    /// deserialize as TEXT.</summary>
+    public sealed record PrivateLine(long Id, string Text, bool IsAttachment = false);
 
     /// <summary>M6-T2e: allowed attachment extensions (mirrors the
     /// server-side AttachmentTypePolicy allowlist).</summary>
@@ -90,7 +94,13 @@ public partial class PrivateChatWindow : Window
             string sender = ReadString(message.Payload, "senderUsername") ?? "?";
             string text = ReadString(message.Payload, "text") ?? "";
 
-            AddMessage(messageId, $"{sender}: {text}");
+            // M6-T3 Phase D: legacy/missing message-type fields are
+            // treated as TEXT (backward-compatible additive contract).
+            string messageType =
+                ReadString(message.Payload, "messageType") ?? "TEXT";
+
+            AddMessage(messageId, $"{sender}: {text}",
+            messageType == "ATTACHMENT");
         });
     }
 
@@ -190,8 +200,14 @@ public partial class PrivateChatWindow : Window
     private async void MessagesList_MouseDoubleClick(
         object sender, MouseButtonEventArgs e)
     {
-        if (MessagesList.SelectedItem is PrivateLine line)
+        // M6-T3 Phase D: only ATTACHMENT lines start a download —
+        // double-clicking a TEXT line no longer fires a doomed token
+        // request.
+        if (MessagesList.SelectedItem is PrivateLine line &&
+            line.IsAttachment)
+        {
             await DownloadAttachmentAsync(line);
+        }
     }
 
     private async Task UploadAttachmentAsync()
@@ -440,9 +456,20 @@ public partial class PrivateChatWindow : Window
             }
 
             var page = result.Messages
-                .Select(m => new PrivateLine(
-                    m.MessageId,
-                    $"[{m.CreatedAtUtc:dd/MM HH:mm}] {m.SenderUsername}: {m.Text}"))
+                .Select(m =>
+                {
+                    // M6-T3 Phase D: attachment messages render with a
+                    // paperclip marker; TEXT messages render as before.
+                    bool isAttachment = m.MessageType == "ATTACHMENT";
+                    string rendered = isAttachment
+                        ? $"📎 {m.Text}"
+                        : m.Text;
+
+                    return new PrivateLine(
+                        m.MessageId,
+                        $"[{m.CreatedAtUtc:dd/MM HH:mm}] {m.SenderUsername}: {rendered}",
+                        isAttachment);
+                })
                 .ToList();
 
             if (!older)
@@ -501,12 +528,16 @@ public partial class PrivateChatWindow : Window
         }
     }
 
-    private void AddMessage(long id, string text)
+    private void AddMessage(long id, string text, bool isAttachment = false)
     {
         if (!_knownMessageIds.Add(id))
             return;
 
-        _messages.Add(new PrivateLine(id, text));
+        // M6-T3 Phase D: live attachment pushes render with the same
+        // paperclip marker as history rows.
+        string rendered = isAttachment ? $"📎 {text}" : text;
+
+        _messages.Add(new PrivateLine(id, rendered, isAttachment));
         MessagesList.ScrollIntoView(_messages[^1]);
     }
 
