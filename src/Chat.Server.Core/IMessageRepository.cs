@@ -183,6 +183,64 @@ public interface IMessageRepository
     /// </summary>
     Task<IReadOnlyList<string>> GetReferencedAttachmentStorageNamesAsync(
         CancellationToken cancellationToken = default);
+
+    // ------------------------------------------------------------------
+    // M6-T3 (NOTI-04): read cursors & unread counts
+    // ------------------------------------------------------------------
+
+    /// <summary>
+    /// Advances the caller's read cursor for one conversation
+    /// (M6-T3, NOTI-04, SDD-017). The caller must be an ACTIVE member
+    /// (left_at IS NULL) — otherwise nothing is written and
+    /// <see cref="MarkReadStatus.NotMember"/> is returned.
+    ///
+    /// Monotonic guarantee: the cursor NEVER regresses — the update
+    /// only applies when the new id is greater than the stored one
+    /// (or the stored one is NULL). Concurrent mark-read requests are
+    /// safe: the monotonic condition is evaluated atomically in the
+    /// UPDATE statement, so the highest id always wins regardless of
+    /// arrival order.
+    /// </summary>
+    Task<MarkReadStatus> MarkConversationReadAsync(
+        long conversationId,
+        long accountId,
+        long messageId,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Returns the caller's unread message count for one conversation
+    /// (M6-T3, NOTI-04, SDD-017): authorized messages AFTER the
+    /// caller's read cursor, EXCLUDING the caller's own messages and
+    /// soft-deleted rows. For GROUP conversations the ACTIVE
+    /// membership's history_access_from boundary is applied (messages
+    /// predating the boundary are never counted). Returns null when
+    /// the caller has no ACTIVE membership (non-member/former member
+    /// — the handler maps this to a generic error, no enumeration).
+    /// </summary>
+    Task<long?> GetUnreadCountAsync(
+        long conversationId,
+        long accountId,
+        CancellationToken cancellationToken = default);
+}
+
+/// <summary>Outcome of a mark-read request (M6-T3, NOTI-04).</summary>
+public enum MarkReadStatus
+{
+    /// <summary>The cursor was advanced (or already satisfied).</summary>
+    Success,
+
+    /// <summary>The conversation does not exist, is of the wrong type,
+    /// or is soft-deleted. Nothing was written.</summary>
+    ConversationNotFound,
+
+    /// <summary>The caller has no ACTIVE membership. Nothing was
+    /// written — a client can never advance a cursor into a
+    /// conversation it does not actively belong to.</summary>
+    NotMember,
+
+    /// <summary>The transaction failed and was rolled back. The
+    /// caller may retry.</summary>
+    Failed
 }
 
 /// <summary>Outcome of the atomic attachment message persist
