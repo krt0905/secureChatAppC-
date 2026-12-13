@@ -536,4 +536,227 @@ public sealed class EfMessageRepository : IMessageRepository
 
         return false;
     }
+
+    // ------------------------------------------------------------------
+    // M6-T2d-2: atomic attachment message + metadata persistence
+    // ------------------------------------------------------------------
+
+    public async Task<AttachmentSendAuthorization> SaveAttachmentMessageAsync(
+        long conversationId,
+        long senderAccountId,
+        Guid operationId,
+        bool isGroupConversation,
+        string originalFileName,
+        string storageName,
+        string contentType,
+        long sizeBytes,
+        string? sha256,
+        CancellationToken cancellationToken = default)
+    {
+        await using var context =
+            await _contextFactory.CreateDbContextAsync(cancellationToken);
+
+        // Same transaction shape as SaveGroupMessageAsync (S4, approved
+        // decision): the conversation-row lock, the membership
+        // validation and the idempotent persist run in ONE transaction;
+        // COMMIT is the authorization linearization point.
+        // - GROUP: FOR SHARE on the live GROUP row — compatible with
+        //   concurrent sends, conflicts with a revocation's FOR UPDATE.
+        // - PRIVATE: FOR SHARE on the live PRIVATE row — the
+        //   bidirectional block check already ran in the transfer
+        //   server's final authorization immediately before this call;
+        //   the block-vs-commit race is a documented limitation (task
+        //   §10: no new locking policy without approval).
+        await using IDbContextTransaction transaction =
+            await context.Database.BeginTransactionAsync(cancellationToken);
+
+        try
+        {
+            string conversationType = isGroupConversation ? "GROUP" : "PRIVATE";
+
+            var lockedIds = await context.Database
+                .SqlQuery<long>($@"
+                    SELECT ""Id"" AS ""Value""
+                    FROM conversations
+                    WHERE ""Id"" = {conversationId}
+                      AND ""type"" = {conversationType}
+                      AND ""deleted_at"" IS NULL
+                    FOR SHARE")
+                .ToListAsync(cancellationToken);
+
+            if (lockedIds.Count == 0)
+            {
+                await transaction.RollbackAsync(CancellationToken.None);
+                return new AttachmentSendAuthorization(
+                    AttachmentSendAuthorizationStatus.ConversationNotFound, null);
+            }
+
+            // Idempotency fast path FIRST (inside the transaction): a
+            // retry with the same (sender, operationId) returns the
+            // ORIGINAL row and SKIPS the membership check — the
+            // original authorization wins (task §12).
+            var existing = await context.Messages
+                .AsNoTracking()
+                .Where(m =>
+                    m.SenderAccountId == senderAccountId &&
+                    m.OperationId == operationId)
+                .Select(m => new
+                {
+                    m.Id,
+                    m.ConversationId,
+                    m.Content,
+                    m.CreatedAt,
+                    StorageName = m.Attachments
+                        .Select(a => a.StorageName)
+                        .FirstOrDefault()
+                })
+                .SingleOrDefaultAsync(cancellationToken);
+
+            if (existing is not null)
+            {
+                // An operationId identifies exactly ONE logical
+                // operation. A retry reusing it for a DIFFERENT message
+                // (different conversation or different stored file) is
+                // a conflict — never ACKed with the original row.
+                bool conflict =
+                    (existing.ConversationId ?? conversationId) != conversationId ||
+                    existing.StorageName != storageName;
+
+                await transaction.CommitAsync(cancellationToken);
+
+                return new AttachmentSendAuthorization(
+                    conflict
+                        ? AttachmentSendAuthorizationStatus.OperationConflict
+                        : AttachmentSendAuthorizationStatus.Duplicate,
+                    new SavedAttachmentMessage(
+                        existing.Id,
+                        existing.ConversationId ?? conversationId,
+                        senderAccountId,
+                        existing.Content,
+                        existing.CreatedAt,
+                        WasDuplicate: true,
+                        IsConflict: conflict));
+            }
+
+            // Membership validation INSIDE the authorization
+            // transaction, AFTER the FOR SHARE lock (S4).
+            bool isActiveMember = await context.ConversationMembers
+                .AsNoTracking()
+                .AnyAsync(
+                    cm => cm.ConversationId == conversationId &&
+                          cm.AccountId == senderAccountId &&
+                          cm.LeftAt == null,
+                    cancellationToken);
+
+            if (!isActiveMember)
+            {
+                await transaction.RollbackAsync(CancellationToken.None);
+                return new AttachmentSendAuthorization(
+                    AttachmentSendAuthorizationStatus.NotMember, null);
+            }
+
+            var message = new MessageEntity
+            {
+                SenderAccountId = senderAccountId,
+                // The attachment message's content is its original
+                // filename (metadata only — the file lives in storage).
+                Content = originalFileName,
+                CreatedAt = DateTimeOffset.UtcNow,
+                ConversationId = conversationId,
+                OperationId = operationId,
+                MessageType = "ATTACHMENT",
+                Attachments =
+                [
+                    new AttachmentEntity
+                    {
+                        OriginalName = originalFileName,
+                        StorageName = storageName,
+                        ContentType = contentType,
+                        SizeBytes = sizeBytes,
+                        Sha256 = sha256,
+                        CreatedAt = DateTimeOffset.UtcNow
+                    }
+                ]
+            };
+
+            context.Messages.Add(message);
+
+            try
+            {
+                await context.SaveChangesAsync(cancellationToken);
+            }
+            catch (DbUpdateException ex) when (IsUniqueViolation(ex))
+            {
+                // Lost a race against a concurrent retry with the same
+                // operationId (UX_messages_sender_operation) or the
+                // same storage name (UX_attachments_storage_name —
+                // impossible for distinct uploads since storage names
+                // are random, but handled fail-closed regardless).
+                // Re-read the winner's row.
+                var winner = await context.Messages
+                    .AsNoTracking()
+                    .Where(m =>
+                        m.SenderAccountId == senderAccountId &&
+                        m.OperationId == operationId)
+                    .Select(m => new
+                    {
+                        m.Id,
+                        m.ConversationId,
+                        m.Content,
+                        m.CreatedAt,
+                        StorageName = m.Attachments
+                            .Select(a => a.StorageName)
+                            .FirstOrDefault()
+                    })
+                    .SingleOrDefaultAsync(cancellationToken);
+
+                if (winner is null)
+                    throw;
+
+                bool winnerConflict =
+                    (winner.ConversationId ?? conversationId) != conversationId ||
+                    winner.StorageName != storageName;
+
+                await transaction.CommitAsync(cancellationToken);
+
+                return new AttachmentSendAuthorization(
+                    winnerConflict
+                        ? AttachmentSendAuthorizationStatus.OperationConflict
+                        : AttachmentSendAuthorizationStatus.Duplicate,
+                    new SavedAttachmentMessage(
+                        winner.Id,
+                        winner.ConversationId ?? conversationId,
+                        senderAccountId,
+                        winner.Content,
+                        winner.CreatedAt,
+                        WasDuplicate: true,
+                        IsConflict: winnerConflict));
+            }
+
+            // COMMIT — the authorization linearization point. The
+            // message and its attachment metadata become visible
+            // together with the released FOR SHARE lock.
+            await transaction.CommitAsync(cancellationToken);
+
+            return new AttachmentSendAuthorization(
+                AttachmentSendAuthorizationStatus.Saved,
+                new SavedAttachmentMessage(
+                    message.Id,
+                    message.ConversationId!.Value,
+                    message.SenderAccountId,
+                    message.Content,
+                    message.CreatedAt,
+                    WasDuplicate: false));
+        }
+        catch
+        {
+            // Any failure before COMMIT leaves the messages and
+            // attachments tables exactly as they were — no partial
+            // state. The caller compensates by deleting the promoted
+            // file (task §13.7).
+            await transaction.RollbackAsync(CancellationToken.None);
+            return new AttachmentSendAuthorization(
+                AttachmentSendAuthorizationStatus.Failed, null);
+        }
+    }
 }
