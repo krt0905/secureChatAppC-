@@ -595,6 +595,15 @@ public sealed class EfMessageRepository : IMessageRepository
             // retry with the same (sender, operationId) returns the
             // ORIGINAL row and SKIPS the membership check — the
             // original authorization wins (task §12).
+            //
+            // CONFLICT COMPARISON (M6 review finding 1): the logical
+            // attachment identity is (original filename, content type,
+            // size, sha256) — NOT the storage name, which is a PHYSICAL
+            // identifier that legitimately differs between two uploads
+            // of the same logical file (each upload gets a fresh
+            // random storage id). An identical retry (same logical
+            // content) must return Duplicate even when the storage
+            // names differ; different content must be OperationConflict.
             var existing = await context.Messages
                 .AsNoTracking()
                 .Where(m =>
@@ -606,8 +615,17 @@ public sealed class EfMessageRepository : IMessageRepository
                     m.ConversationId,
                     m.Content,
                     m.CreatedAt,
-                    StorageName = m.Attachments
-                        .Select(a => a.StorageName)
+                    OriginalName = m.Attachments
+                        .Select(a => a.OriginalName)
+                        .FirstOrDefault(),
+                    ContentType = m.Attachments
+                        .Select(a => a.ContentType)
+                        .FirstOrDefault(),
+                    SizeBytes = m.Attachments
+                        .Select(a => (long?)a.SizeBytes)
+                        .FirstOrDefault(),
+                    Sha256 = m.Attachments
+                        .Select(a => a.Sha256)
                         .FirstOrDefault()
                 })
                 .SingleOrDefaultAsync(cancellationToken);
@@ -616,11 +634,15 @@ public sealed class EfMessageRepository : IMessageRepository
             {
                 // An operationId identifies exactly ONE logical
                 // operation. A retry reusing it for a DIFFERENT message
-                // (different conversation or different stored file) is
-                // a conflict — never ACKed with the original row.
+                // (different conversation or different logical file
+                // content) is a conflict — never ACKed with the
+                // original row.
                 bool conflict =
                     (existing.ConversationId ?? conversationId) != conversationId ||
-                    existing.StorageName != storageName;
+                    existing.OriginalName != originalFileName ||
+                    existing.ContentType != contentType ||
+                    existing.SizeBytes != sizeBytes ||
+                    existing.Sha256 != sha256;
 
                 await transaction.CommitAsync(cancellationToken);
 
@@ -692,7 +714,9 @@ public sealed class EfMessageRepository : IMessageRepository
                 // same storage name (UX_attachments_storage_name —
                 // impossible for distinct uploads since storage names
                 // are random, but handled fail-closed regardless).
-                // Re-read the winner's row.
+                // Re-read the winner's row. Same logical-identity
+                // conflict rule as the fast path above (review
+                // finding 1): storage names may legitimately differ.
                 var winner = await context.Messages
                     .AsNoTracking()
                     .Where(m =>
@@ -704,8 +728,17 @@ public sealed class EfMessageRepository : IMessageRepository
                         m.ConversationId,
                         m.Content,
                         m.CreatedAt,
-                        StorageName = m.Attachments
-                            .Select(a => a.StorageName)
+                        OriginalName = m.Attachments
+                            .Select(a => a.OriginalName)
+                            .FirstOrDefault(),
+                        ContentType = m.Attachments
+                            .Select(a => a.ContentType)
+                            .FirstOrDefault(),
+                        SizeBytes = m.Attachments
+                            .Select(a => (long?)a.SizeBytes)
+                            .FirstOrDefault(),
+                        Sha256 = m.Attachments
+                            .Select(a => a.Sha256)
                             .FirstOrDefault()
                     })
                     .SingleOrDefaultAsync(cancellationToken);
@@ -715,7 +748,10 @@ public sealed class EfMessageRepository : IMessageRepository
 
                 bool winnerConflict =
                     (winner.ConversationId ?? conversationId) != conversationId ||
-                    winner.StorageName != storageName;
+                    winner.OriginalName != originalFileName ||
+                    winner.ContentType != contentType ||
+                    winner.SizeBytes != sizeBytes ||
+                    winner.Sha256 != sha256;
 
                 await transaction.CommitAsync(cancellationToken);
 
@@ -758,5 +794,25 @@ public sealed class EfMessageRepository : IMessageRepository
             return new AttachmentSendAuthorization(
                 AttachmentSendAuthorizationStatus.Failed, null);
         }
+    }
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<string>> GetReferencedAttachmentStorageNamesAsync(
+        CancellationToken cancellationToken = default)
+    {
+        await using var context =
+            await _contextFactory.CreateDbContextAsync(cancellationToken);
+
+        // Every committed attachment metadata row's storage name.
+        // Soft-deleted messages are INCLUDED: their files are still
+        // referenced by a committed row (soft delete is recoverable
+        // metadata state, not a deletion of the file) — the orphan
+        // sweep must never delete a file a row points at.
+        List<string> names = await context.Attachments
+            .AsNoTracking()
+            .Select(a => a.StorageName)
+            .ToListAsync(cancellationToken);
+
+        return names;
     }
 }
