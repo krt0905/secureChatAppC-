@@ -2,6 +2,7 @@ using System;
 using System.Collections.ObjectModel;
 using System.IO;
 using System.Linq;
+using System.Net.Sockets;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Input;
@@ -25,6 +26,17 @@ namespace Chat.Client.Wpf;
 public partial class GroupChatWindow : Window
 {
     public sealed record GroupLine(long Id, string Text);
+
+    /// <summary>M6-T2e: allowed attachment extensions (mirrors the
+    /// server-side AttachmentTypePolicy allowlist).</summary>
+    private static readonly string[] AllowedExtensions =
+    {
+        ".jpg", ".jpeg", ".png", ".webp", ".pdf",
+        ".txt", ".docx", ".xlsx", ".pptx"
+    };
+
+    private const string AttachmentDialogFilter =
+        "Tất cả tệp được phép|*.jpg;*.jpeg;*.png;*.webp;*.pdf;*.txt;*.docx;*.xlsx;*.pptx|Tất cả tệp|*.*";
 
     private readonly IChatTransport _connection;
     private readonly string _myUsername;
@@ -54,6 +66,7 @@ public partial class GroupChatWindow : Window
 
         _connection.MessageReceived += OnMessageReceived;
         _connection.Disconnected += OnDisconnected;
+        MessagesList.MouseDoubleClick += MessagesList_MouseDoubleClick;
 
         // M5-T5: load the authorized history when the window opens.
         Loaded += async (_, _) => await LoadHistoryAsync(older: false);
@@ -91,6 +104,7 @@ public partial class GroupChatWindow : Window
             {
                 StatusText.Text = "Đã mất kết nối với server.";
                 SendButton.IsEnabled = false;
+                AttachButton.IsEnabled = false;
                 HistoryButton.IsEnabled = false;
             }
         });
@@ -178,6 +192,228 @@ public partial class GroupChatWindow : Window
     {
         await LoadHistoryAsync(older: true);
     }
+
+    // ------------------------------------------------------------------
+    // M6-T2e: attachment upload / download
+    // ------------------------------------------------------------------
+
+    private async void AttachButton_Click(object sender, RoutedEventArgs e)
+    {
+        await UploadAttachmentAsync();
+    }
+
+    private async void MessagesList_MouseDoubleClick(
+        object sender, MouseButtonEventArgs e)
+    {
+        if (MessagesList.SelectedItem is GroupLine line)
+            await DownloadAttachmentAsync(line);
+    }
+
+    private async Task UploadAttachmentAsync()
+    {
+        if (!_conversationId.HasValue)
+        {
+            StatusText.Text = "Chưa có cuộc trò chuyện — hãy gửi một tin nhắn trước.";
+            return;
+        }
+
+        var dialog = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = "Chọn tệp đính kèm",
+            Filter = AttachmentDialogFilter
+        };
+
+        if (dialog.ShowDialog(this) != true)
+            return;
+
+        string fileName = Path.GetFileName(dialog.FileName);
+        string? extension = Path.GetExtension(fileName)?.ToLowerInvariant();
+
+        if (string.IsNullOrWhiteSpace(fileName) ||
+            !AllowedExtensions.Contains(extension))
+        {
+            StatusText.Text = "Loại tệp không được phép đính kèm.";
+            return;
+        }
+
+        long size;
+        try
+        {
+            size = new FileInfo(dialog.FileName).Length;
+        }
+        catch (IOException)
+        {
+            StatusText.Text = "Không đọc được thông tin tệp. Vui lòng thử lại.";
+            return;
+        }
+
+        if (size < 1 || size > FileTransferLimits.MaxAttachmentBytes)
+        {
+            StatusText.Text = "Tệp phải có kích thước từ 1 byte đến 100 MB.";
+            return;
+        }
+
+        AttachButton.IsEnabled = false;
+        SendButton.IsEnabled = false;
+        StatusText.Text = $"Đang tải lên {fileName}…";
+
+        try
+        {
+            Guid operationId = Guid.NewGuid();
+
+            Contracts.FileTokenResult token = await _connection.RequestAttachmentUploadTokenAsync(
+                _conversationId.Value, fileName, size, operationId);
+
+            if (!token.Success || token.TransferToken is null)
+            {
+                StatusText.Text = FileTokenErrorToVietnamese(token.ErrorCode, token.Message);
+                return;
+            }
+
+            await using var fileStream = new FileStream(
+                dialog.FileName, FileMode.Open, FileAccess.Read, FileShare.Read);
+
+            bool stored = await _connection.UploadAttachmentStreamAsync(
+                token.TransferToken,
+                token.Host,
+                token.Port ?? FileTransferLimits.DefaultTransferPort,
+                fileStream,
+                size);
+
+            if (stored)
+            {
+                StatusText.SetResourceReference(
+                    System.Windows.Controls.TextBlock.ForegroundProperty,
+                    "SuccessAccentBrush");
+                StatusText.Text = $"Đã gửi tệp đính kèm: {fileName}.";
+            }
+            else
+            {
+                StatusText.Text = "Máy chủ từ chối tệp đính kèm.";
+            }
+        }
+        catch (Exception ex) when (
+            ex is IOException ||
+            ex is InvalidOperationException ||
+            ex is TimeoutException ||
+            ex is ObjectDisposedException ||
+            ex is SocketException ||
+            ex is EndOfStreamException)
+        {
+            StatusText.Text = "Không tải lên được tệp. Vui lòng thử lại.";
+        }
+        finally
+        {
+            AttachButton.IsEnabled = _connection.IsConnected;
+            SendButton.IsEnabled = _connection.IsConnected;
+            MessageTextBox.Focus();
+        }
+    }
+
+    private async Task DownloadAttachmentAsync(GroupLine line)
+    {
+        AttachButton.IsEnabled = false;
+        SendButton.IsEnabled = false;
+        StatusText.Text = "Đang tải tệp đính kèm…";
+
+        try
+        {
+            Contracts.FileTokenResult token = await _connection.RequestAttachmentDownloadTokenAsync(
+                line.Id);
+
+            if (!token.Success || token.TransferToken is null)
+            {
+                StatusText.Text = FileTokenErrorToVietnamese(token.ErrorCode, token.Message);
+                return;
+            }
+
+            string suggestedName = ExtractFileName(line.Text) ?? "attachment";
+            var dialog = new Microsoft.Win32.SaveFileDialog
+            {
+                Title = "Lưu tệp đính kèm",
+                FileName = suggestedName
+            };
+
+            if (dialog.ShowDialog(this) != true)
+                return;
+
+            string targetPath = dialog.FileName;
+
+            await using (var targetStream = new FileStream(
+                targetPath, FileMode.Create, FileAccess.Write, FileShare.None))
+            {
+                var result = await _connection.DownloadAttachmentStreamAsync(
+                    token.TransferToken,
+                    token.Host,
+                    token.Port ?? FileTransferLimits.DefaultTransferPort,
+                    targetStream);
+
+                if (result is null || result.Value.BytesWritten <= 0)
+                {
+                    StatusText.Text = "Máy chủ từ chối tải tệp.";
+                    return;
+                }
+            }
+
+            StatusText.SetResourceReference(
+                System.Windows.Controls.TextBlock.ForegroundProperty,
+                "SuccessAccentBrush");
+            StatusText.Text = $"Đã tải tệp: {targetPath}.";
+        }
+        catch (Exception ex) when (
+            ex is IOException ||
+            ex is InvalidOperationException ||
+            ex is TimeoutException ||
+            ex is ObjectDisposedException ||
+            ex is SocketException ||
+            ex is EndOfStreamException)
+        {
+            StatusText.Text = "Không tải được tệp. Vui lòng thử lại.";
+        }
+        finally
+        {
+            AttachButton.IsEnabled = _connection.IsConnected;
+            SendButton.IsEnabled = _connection.IsConnected;
+        }
+    }
+
+    /// <summary>Extracts a plausible file name from a chat line so the
+    /// save dialog can suggest it (attachment messages display their
+    /// original file name as text).</summary>
+    private static string? ExtractFileName(string lineText)
+    {
+        // Lines look like "[dd/MM HH:mm] sender: name.ext" — take the
+        // last colon-separated segment and validate it loosely.
+        int lastColon = lineText.LastIndexOf(": ", StringComparison.Ordinal);
+        string candidate = lastColon >= 0
+            ? lineText[(lastColon + 2)..].Trim()
+            : lineText.Trim();
+
+        if (candidate.Length == 0 || candidate.Length > 255)
+            return null;
+
+        if (candidate.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+            return null;
+
+        return candidate;
+    }
+
+    /// <summary>Maps file.token_result error codes to Vietnamese.</summary>
+    private static string FileTokenErrorToVietnamese(
+        string? errorCode, string serverMessage) => errorCode switch
+    {
+        "unauthorized" => "Phiên đăng nhập đã hết. Vui lòng đăng nhập lại.",
+        "invalid_request" => "Yêu cầu tệp đính kèm không hợp lệ.",
+        "invalid_file_name" => "Tên tệp không hợp lệ.",
+        "unsupported_file_type" => "Loại tệp không được phép đính kèm.",
+        "file_too_large" => "Tệp vượt quá giới hạn 100 MB.",
+        "conversation_not_found" => "Không tìm thấy cuộc trò chuyện này.",
+        "not_member" => "Bạn không phải thành viên của cuộc trò chuyện này.",
+        "blocked" => "Không thể gửi tệp đến người dùng này.",
+        "attachment_not_found" => "Tệp đính kèm không tồn tại hoặc đã bị xóa.",
+        "unavailable" => "Máy chủ tạm thời không phản hồi. Vui lòng thử lại.",
+        _ => serverMessage
+    };
 
     private async Task LoadHistoryAsync(bool older)
     {
@@ -524,6 +760,7 @@ public partial class GroupChatWindow : Window
         _closing = true;
         _connection.MessageReceived -= OnMessageReceived;
         _connection.Disconnected -= OnDisconnected;
+        MessagesList.MouseDoubleClick -= MessagesList_MouseDoubleClick;
         base.OnClosed(e);
     }
 }
