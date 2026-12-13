@@ -292,7 +292,8 @@ public class GroupSendMessageHandler : MessageHandlerBase
                                 sender.Id,
                                 context.AuthenticatedUsername!,
                                 persisted.Text,
-                                persisted.CreatedAt));
+                                persisted.CreatedAt,
+                                "TEXT"));
 
                         int count = 0;
 
