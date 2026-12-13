@@ -218,6 +218,18 @@ public static class MessageTypes
     public const string FileDownloadToken = "file.download_token";
     public const string FileTokenResult = "file.token_result";
 
+    // Read cursors & unread counts (M6-T3, NOTI-04, SDD-017).
+    // private.mark_read        — advance the caller's read cursor for
+    //                            one conversation (PRIVATE or GROUP);
+    //                            monotonic, membership-authorized.
+    // private.unread_count_get — request the caller's unread count for
+    //                            one conversation.
+    // private.unread_count_result — single response type for both:
+    //                            mark-read ACK and unread count.
+    public const string PrivateMarkRead = "private.mark_read";
+    public const string PrivateUnreadCountGet = "private.unread_count_get";
+    public const string PrivateUnreadCountResult = "private.unread_count_result";
+
     // Errors
     public const string Error = "error";
 }
