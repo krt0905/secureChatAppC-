@@ -168,6 +168,21 @@ public interface IMessageRepository
         long sizeBytes,
         string? sha256,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Returns the storage names of ALL attachment metadata rows
+    /// currently committed in the database (M6 review finding 2).
+    /// Used by the STARTUP-ONLY orphan reconciliation to distinguish
+    /// promoted files that are referenced by committed metadata
+    /// (must be PRESERVED) from promoted files without metadata
+    /// (compensation failures / crash windows — safe to delete after
+    /// a conservative age threshold). The set can be large; callers
+    /// should treat it as read-once.
+    /// Throws when the database is unavailable — the caller must FAIL
+    /// CLOSED (delete nothing).
+    /// </summary>
+    Task<IReadOnlyList<string>> GetReferencedAttachmentStorageNamesAsync(
+        CancellationToken cancellationToken = default);
 }
 
 /// <summary>Outcome of the atomic attachment message persist
