@@ -363,7 +363,8 @@ public class PrivateMessageHandler : MessageHandlerBase
                         sender.Id,
                         context.AuthenticatedUsername!,
                         saved.Text,
-                        saved.CreatedAt)));
+                        saved.CreatedAt,
+                        "TEXT")));
             }
         }
 
