@@ -196,4 +196,67 @@ internal sealed class FakeMessageRepository : IMessageRepository
         return Task.FromResult(new GroupSendAuthorization(
             GroupSendAuthorizationStatus.NotMember, null));
     }
+
+    // ------------------------------------------------------------------
+    // M6-T2d-2: atomic attachment message + metadata persistence
+    // ------------------------------------------------------------------
+
+    /// <summary>Result returned by the next SaveAttachmentMessageAsync
+    /// call. When null, a default Saved outcome is built from
+    /// SavedPrivateResult (or a NotMember outcome when that is also
+    /// null) so existing tests keep their meaning.</summary>
+    public AttachmentSendAuthorization? SavedAttachmentResult { get; set; }
+
+    /// <summary>When true, SaveAttachmentMessageAsync throws (storage
+    /// failure).</summary>
+    public bool ThrowOnSaveAttachment { get; set; }
+
+    public List<(long ConversationId, long SenderAccountId, Guid OperationId,
+        bool IsGroup, string OriginalFileName, string StorageName)>
+        SavedAttachmentCalls { get; } = new();
+
+    public Task<AttachmentSendAuthorization> SaveAttachmentMessageAsync(
+        long conversationId,
+        long senderAccountId,
+        Guid operationId,
+        bool isGroupConversation,
+        string originalFileName,
+        string storageName,
+        string contentType,
+        long sizeBytes,
+        string? sha256,
+        CancellationToken cancellationToken = default)
+    {
+        if (ThrowOnSaveAttachment)
+            throw new Npgsql.NpgsqlException();
+
+        SavedAttachmentCalls.Add((conversationId, senderAccountId,
+            operationId, isGroupConversation, originalFileName, storageName));
+
+        if (SavedAttachmentResult is not null)
+            return Task.FromResult(SavedAttachmentResult);
+
+        if (SavedPrivateResult is not null)
+        {
+            var m = SavedPrivateResult;
+            var status = m.IsConflict
+                ? AttachmentSendAuthorizationStatus.OperationConflict
+                : m.WasDuplicate
+                    ? AttachmentSendAuthorizationStatus.Duplicate
+                    : AttachmentSendAuthorizationStatus.Saved;
+            return Task.FromResult(new AttachmentSendAuthorization(
+                status,
+                new SavedAttachmentMessage(
+                    m.Id,
+                    m.ConversationId,
+                    m.SenderAccountId,
+                    originalFileName,
+                    m.CreatedAt,
+                    m.WasDuplicate,
+                    m.IsConflict)));
+        }
+
+        return Task.FromResult(new AttachmentSendAuthorization(
+            AttachmentSendAuthorizationStatus.NotMember, null));
+    }
 }
