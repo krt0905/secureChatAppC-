@@ -55,10 +55,13 @@ public sealed class FileTransferServer
     /// <summary>
     /// Handles one authenticated file-transfer connection end to end.
     /// The TLS handshake must already be complete; the stream is owned
-    /// by the caller (server.cs), which disposes it.
+    /// by the caller (server.cs), which disposes it. M6-T2d-2: the
+    /// parameter is widened from SslStream to Stream so the kind-routing
+    /// listener can replay the peeked token/kind frames through a
+    /// prefix stream.
     /// </summary>
     public async Task HandleConnectionAsync(
-        SslStream stream,
+        Stream stream,
         CancellationToken cancellationToken)
     {
         // 1. Read the transfer token (length-prefixed, small cap).
@@ -116,7 +119,7 @@ public sealed class FileTransferServer
     }
 
     private async Task HandleUploadAsync(
-        SslStream stream,
+        Stream stream,
         FileTransferTicket ticket,
         CancellationToken cancellationToken)
     {
@@ -211,7 +214,7 @@ public sealed class FileTransferServer
     }
 
     private async Task HandleDownloadAsync(
-        SslStream stream,
+        Stream stream,
         FileTransferTicket ticket,
         CancellationToken cancellationToken)
     {
@@ -317,6 +320,227 @@ public static class FileTransferListener
         listener.Stop();
     }
 
+    /// <summary>
+    /// M6-T2d-2: dual-server accept loop. The SAME port serves avatar
+    /// transfers (kinds "upload"/"download") and streaming attachment
+    /// transfers (kinds "attachment_upload"/"attachment_download").
+    /// Routing happens AFTER the TLS handshake by peeking the kind
+    /// frame — the token frame is read first and forwarded untouched,
+    /// so neither server's framing contract changes.
+    ///
+    /// TIMEOUT POLICY (D4): the 30-second whole-connection cap of the
+    /// avatar path applies ONLY to avatar connections. An attachment
+    /// connection gets a 30-second TLS-handshake budget and then hands
+    /// the stream to <see cref="AttachmentTransferServer"/>, which
+    /// manages its own control/idle/total budgets — a 100 MiB upload
+    /// must not be killed by the avatar connection cap.
+    /// </summary>
+    public static async Task RunAsync(
+        TcpListener listener,
+        X509Certificate2 certificate,
+        FileTransferServer transferServer,
+        AttachmentTransferServer attachmentServer,
+        CancellationToken cancellationToken)
+    {
+        listener.Start();
+
+        while (!cancellationToken.IsCancellationRequested)
+        {
+            TcpClient client;
+
+            try
+            {
+                client = await listener.AcceptTcpClientAsync(cancellationToken);
+            }
+            catch (OperationCanceledException)
+            {
+                break;
+            }
+            catch (SocketException) when (cancellationToken.IsCancellationRequested)
+            {
+                break;
+            }
+
+            _ = HandleRoutedClientAsync(
+                client, certificate, transferServer, attachmentServer,
+                cancellationToken);
+        }
+
+        listener.Stop();
+    }
+
+    /// <summary>
+    /// TLS handshake + kind-frame routing for the dual-server port.
+    /// The token frame is read here (bounded, 256 bytes) and the kind
+    /// frame (bounded, 32 bytes) decides which server continues the
+    /// connection. The token bytes are passed through verbatim.
+    /// </summary>
+    private static async Task HandleRoutedClientAsync(
+        TcpClient client,
+        X509Certificate2 certificate,
+        FileTransferServer transferServer,
+        AttachmentTransferServer attachmentServer,
+        CancellationToken serverToken)
+    {
+        using TcpClient ownedClient = client;
+
+        SslStream? stream = null;
+
+        try
+        {
+            stream = new SslStream(
+                client.GetStream(),
+                leaveInnerStreamOpen: false);
+
+            // TLS handshake budget: 30 s (same as the avatar path).
+            using var handshakeCts =
+                CancellationTokenSource.CreateLinkedTokenSource(serverToken);
+            handshakeCts.CancelAfter(TimeSpan.FromSeconds(30));
+
+            await stream.AuthenticateAsServerAsync(
+                new SslServerAuthenticationOptions
+                {
+                    ServerCertificate = certificate,
+                    EnabledSslProtocols =
+                        SslProtocols.Tls12 | SslProtocols.Tls13,
+                    ClientCertificateRequired = false
+                },
+                handshakeCts.Token);
+
+            // Peek the token frame (length-prefixed, ≤256 bytes) and
+            // the kind frame (≤32 bytes) WITHOUT consuming semantics
+            // changing for either server: both expect exactly these
+            // two frames at the start of HandleConnectionAsync. The
+            // frames are read here and replayed through a simple
+            // in-memory prefix stream so each server's framing code
+            // stays untouched.
+            byte[] tokenFrame = await ReadFrameAsync(
+                stream, maxPayloadBytes: 256, handshakeCts.Token);
+            byte[] kindFrame = await ReadFrameAsync(
+                stream, maxPayloadBytes: 32, handshakeCts.Token);
+
+            string kind = System.Text.Encoding.UTF8.GetString(kindFrame);
+
+            bool isAttachment =
+                kind == AttachmentTransferServer.KindAttachmentUpload ||
+                kind == AttachmentTransferServer.KindAttachmentDownload;
+
+            // The prefix stream replays the two frames followed by the
+            // live TLS stream. Disposal: the prefix stream wraps the
+            // SslStream with leaveOpen: true; the SslStream is disposed
+            // below (the avatar path's HandleClientAsync owns its own
+            // stream, so only the attachment path shares this one).
+            await using var replay = new PrefixStream(
+                [tokenFrame, kindFrame], stream, leaveOpen: true);
+
+            if (isAttachment)
+            {
+                // NO whole-connection cap: the attachment server
+                // enforces its own control (30 s), idle (60 s) and
+                // total (75 min) budgets (D4).
+                await attachmentServer.HandleConnectionAsync(
+                    replay, serverToken);
+            }
+            else
+            {
+                // Avatar path keeps its 30-second whole-connection cap.
+                using var timeoutCts =
+                    CancellationTokenSource.CreateLinkedTokenSource(serverToken);
+                timeoutCts.CancelAfter(TimeSpan.FromSeconds(30));
+
+                await transferServer.HandleConnectionAsync(
+                    replay, timeoutCts.Token);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (AuthenticationException)
+        {
+            // TLS handshake failure: connection discarded.
+        }
+        catch (IOException)
+        {
+            // Peer disconnected mid-transfer.
+        }
+        catch (SocketException)
+        {
+        }
+        catch (InvalidDataException)
+        {
+            // Malformed transfer framing.
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+        finally
+        {
+            // The replay stream is left open (leaveOpen: true) so the
+            // server handlers never race a dispose mid-read; the
+            // SslStream (and the inner network stream) is disposed
+            // exactly once here, after the handler returns.
+            await stream.DisposeAsync();
+        }
+    }
+
+    /// <summary>
+    /// Reads one length-prefixed frame (4-byte big-endian payload
+    /// length + payload) with the given payload cap. Throws
+    /// <see cref="InvalidDataException"/> on an oversized or malformed
+    /// header; returns an empty array on clean EOF.
+    /// </summary>
+    private static async Task<byte[]> ReadFrameAsync(
+        Stream stream,
+        int maxPayloadBytes,
+        CancellationToken cancellationToken)
+    {
+        byte[] header = new byte[4];
+
+        int read = 0;
+
+        while (read < 4)
+        {
+            int chunk = await stream.ReadAsync(
+                header.AsMemory(read, 4 - read), cancellationToken);
+
+            if (chunk == 0)
+            {
+                // Clean EOF before a complete header.
+                return [];
+            }
+
+            read += chunk;
+        }
+
+        int length = (header[0] << 24) | (header[1] << 16) |
+                     (header[2] << 8) | header[3];
+
+        if (length < 0 || length > maxPayloadBytes)
+        {
+            throw new InvalidDataException(
+                "Transfer frame exceeds the allowed size.");
+        }
+
+        byte[] payload = new byte[length];
+        read = 0;
+
+        while (read < length)
+        {
+            int chunk = await stream.ReadAsync(
+                payload.AsMemory(read, length - read), cancellationToken);
+
+            if (chunk == 0)
+            {
+                throw new EndOfStreamException(
+                    "Peer disconnected inside a transfer frame.");
+            }
+
+            read += chunk;
+        }
+
+        return payload;
+    }
+
     private static async Task HandleClientAsync(
         TcpClient client,
         X509Certificate2 certificate,
@@ -369,5 +593,135 @@ public static class FileTransferListener
         catch (ObjectDisposedException)
         {
         }
+    }
+}
+
+/// <summary>
+/// Read/write stream that first replays a fixed set of buffered
+/// frames and then delegates to the live inner stream (M6-T2d-2
+/// kind-routing). Reads never buffer beyond the replayed prefix;
+/// writes always go straight to the inner stream. Used so the avatar
+/// and attachment servers keep their existing framing code unchanged
+/// while the listener peeks the kind frame.
+/// </summary>
+internal sealed class PrefixStream : Stream
+{
+    private readonly byte[][] _frames;
+    private readonly Stream _inner;
+    private readonly bool _leaveOpen;
+
+    private int _frameIndex;
+    private int _offsetInFrame;
+
+    public PrefixStream(
+        byte[][] frames,
+        Stream inner,
+        bool leaveOpen)
+    {
+        _frames = frames;
+        _inner = inner;
+        _leaveOpen = leaveOpen;
+    }
+
+    public override bool CanRead => true;
+    public override bool CanSeek => false;
+    public override bool CanWrite => _inner.CanWrite;
+    public override long Length => throw new NotSupportedException();
+    public override long Position
+    {
+        get => throw new NotSupportedException();
+        set => throw new NotSupportedException();
+    }
+
+    public override int Read(byte[] buffer, int offset, int count)
+        => ReadCore(buffer.AsMemory(offset, count));
+
+    public override async ValueTask<int> ReadAsync(
+        Memory<byte> buffer, CancellationToken cancellationToken = default)
+        => await ReadCoreAsync(buffer, cancellationToken);
+
+    private int ReadCore(Memory<byte> buffer)
+        => ReadCoreAsync(buffer, CancellationToken.None)
+            .AsTask().GetAwaiter().GetResult();
+
+    private async ValueTask<int> ReadCoreAsync(
+        Memory<byte> buffer,
+        CancellationToken cancellationToken)
+    {
+        // Replay the buffered frames first.
+        while (_frameIndex < _frames.Length)
+        {
+            byte[] frame = _frames[_frameIndex];
+
+            if (_offsetInFrame < frame.Length)
+            {
+                int count = Math.Min(buffer.Length, frame.Length - _offsetInFrame);
+
+                if (count == 0)
+                    return 0;
+
+                frame.AsMemory(_offsetInFrame, count)
+                    .CopyTo(buffer[..count]);
+
+                _offsetInFrame += count;
+
+                if (_offsetInFrame == frame.Length)
+                {
+                    _frameIndex++;
+                    _offsetInFrame = 0;
+                }
+
+                return count;
+            }
+
+            _frameIndex++;
+        }
+
+        // Prefix exhausted — delegate to the live stream.
+        return await _inner.ReadAsync(buffer, cancellationToken);
+    }
+
+    public override void Write(byte[] buffer, int offset, int count)
+        => _inner.Write(buffer, offset, count);
+
+    public override async Task WriteAsync(
+        byte[] buffer, int offset, int count,
+        CancellationToken cancellationToken = default)
+        => await _inner.WriteAsync(buffer, offset, count, cancellationToken);
+
+    public override async ValueTask WriteAsync(
+        ReadOnlyMemory<byte> buffer,
+        CancellationToken cancellationToken = default)
+        => await _inner.WriteAsync(buffer, cancellationToken);
+
+    public override void Flush() => _inner.Flush();
+
+    public override async Task FlushAsync(CancellationToken cancellationToken)
+        => await _inner.FlushAsync(cancellationToken);
+
+    public override long Seek(long offset, SeekOrigin origin)
+        => throw new NotSupportedException();
+
+    public override void SetLength(long value)
+        => throw new NotSupportedException();
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing && !_leaveOpen)
+        {
+            _inner.Dispose();
+        }
+
+        base.Dispose(disposing);
+    }
+
+    public override async ValueTask DisposeAsync()
+    {
+        if (!_leaveOpen)
+        {
+            await _inner.DisposeAsync();
+        }
+
+        await base.DisposeAsync();
     }
 }
