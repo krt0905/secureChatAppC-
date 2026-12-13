@@ -188,6 +188,42 @@ public partial class ChatWindow : Window
                         break;
                     }
 
+                case "groups.event":
+                    {
+                        // M6-T3 (O3): a post-commit group-management
+                        // push event (member added/removed/left, role
+                        // changed, group deleted). Shown as a system
+                        // notification line so membership changes are
+                        // never silent.
+                        string eventType =
+                            ReadString(message.Payload, "eventType") ?? "";
+                        string groupName =
+                            ReadString(message.Payload, "groupName") ?? "";
+                        string actor =
+                            ReadString(message.Payload, "actorUsername") ?? "?";
+                        string target =
+                            ReadString(message.Payload, "targetUsername") ?? "";
+
+                        string text = eventType switch
+                        {
+                            "member_added" =>
+                                $"{actor} đã thêm {target} vào nhóm \"{groupName}\".",
+                            "member_removed" =>
+                                $"{actor} đã xóa {target} khỏi nhóm \"{groupName}\".",
+                            "member_left" =>
+                                $"{actor} đã rời khỏi nhóm \"{groupName}\".",
+                            "role_changed" =>
+                                $"{actor} đã đổi vai trò của {target} trong nhóm \"{groupName}\".",
+                            "group_deleted" =>
+                                $"Nhóm \"{groupName}\" đã bị giải thể bởi {actor}.",
+                            _ =>
+                                $"[NHÓM {groupName}] Sự kiện: {eventType} (bởi {actor})."
+                        };
+
+                        AddLiveMessage(null, $"[NHÓM] {text}");
+                        break;
+                    }
+
                 case "error":
                     {
                         string text =
