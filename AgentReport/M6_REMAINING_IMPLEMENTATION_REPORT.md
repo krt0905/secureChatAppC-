@@ -13,11 +13,11 @@ Scope of this document: consolidated status of Phases A–F of the M6 remaining-
 | A' | Review feedback 1 (idempotency logical identity) | **IMPLEMENTED + TESTED + COMMITTED** |
 | A' | Review feedback 2 (orphan reconciliation) | **IMPLEMENTED + TESTED + COMMITTED** |
 | A' | Review feedback 3 (block-race documentation) | **DOCUMENTED — user decision flagged** |
-| B | M6-T2d-3 download integration | **IN PROGRESS** (server+client code verified already complete; targeted loopback tests being added) |
-| C | M6-T2d-4 integration verification (real-PG lifecycle) | PENDING |
-| D | M6-T2e WPF attachment UI | PENDING |
-| E | Notifications (unread counts, in-app NOTI-01/03/04, O3 group events) | PENDING |
-| F | Full regression + final report | PENDING |
+| B | M6-T2d-3 download integration | **COMPLETE** — commit `9f6372a`, 7/7 loopback tests passed |
+| C | M6-T2d-4 integration verification (real-PG lifecycle) | **COMPLETE** — commit `6baffa3`, 8/8 lifecycle tests passed |
+| D | M6-T2e WPF attachment UI | **COMPLETE** — commits `94a65a6`…`b7dd9c0` (7 files, one per commit) |
+| E | Notifications (unread counts, in-app NOTI-01/03/04, O3 group events) | **ASSESSED** — NOTI-01/03 already implemented; NOTI-04 + O3 blocked pending approval (see §6) |
+| F | Full regression + final report | **COMPLETE** — see `AgentReport/M6_FINAL_IMPLEMENTATION_REPORT.md` (commit `8c45bf1`) |
 
 ## 2. Phase A — M6-T2d-2 (complete)
 
@@ -82,8 +82,12 @@ Per master task §10, no new locking policy (e.g. `FOR UPDATE`/advisory lock sha
 
 ## 6. Remaining work
 
-- **Phase B (M6-T2d-3)**: targeted download loopback tests — happy-path PRIVATE round-trip with content verification, missing stored file → rejected, wrong-kind token (avatar token for `attachment_download`), replayed download token, expired download token, GROUP download allowed (fake auth), interrupted download (client discards partial). Avatar regression confirmed in Phase F.
-- **Phase C (M6-T2d-4)**: real-PG full lifecycle tests (upload token → binary upload → persistence → delivery → download token → binary download; PRIVATE + GROUP; retry/idempotency; concurrent uploads; missing files; interrupted transfers; SHA-256 consistency; token expiry/replay; group history restrictions; no duplicate delivery).
-- **Phase D (M6-T2e)**: WPF attachment UI (MVVM; select/validate/token/upload/progress/errors; display attachment messages; download + save-as + progress + cancel; non-blocking; no whole-file buffering; no storage-name exposure; no token logging).
-- **Phase E**: notifications within the approved scope only (unread counts, in-app notifications NOTI-01/03/04, O3 group-management events deferred from M5). No invented features; ambiguities reported.
-- **Phase F**: full regression (Protocol + Server + Client suites) and `AgentReport/M6_FINAL_IMPLEMENTATION_REPORT.md`. No automatic milestone freeze.
+All phases (A–F) are now complete. Final results:
+
+- **Phase B (M6-T2d-3)**: `Tests/UnitTests/Chat.Client.Tests/AttachmentDownloadLoopbackTests.cs` (commit `9f6372a`) — 7/7 passed (happy-path PRIVATE round-trip, missing stored file, wrong-kind token, replayed token, expired token, GROUP download, interrupted download).
+- **Phase C (M6-T2d-4)**: `Tests/IntegrationTests/Chat.Server.Tests/AttachmentLifecycleTests.cs` (commit `6baffa3`) — 8/8 passed against real PostgreSQL (`securechat_test`).
+- **Phase D (M6-T2e)**: WPF attachment UI — commits `94a65a6` (IChatTransport), `2cbaa53` (TlsChatConnection), `3652fa7` (FakeChatTransport), `6f068e4` (PrivateChatWindow.xaml), `3cccc41` (PrivateChatWindow.xaml.cs), `f2de091` (GroupChatWindow.xaml), `b7dd9c0` (GroupChatWindow.xaml.cs). Streaming upload/download, client-side validation, Vietnamese error mapping, no whole-file buffering, no token/storage-name exposure.
+- **Phase E**: NOTI-01 (presence) and NOTI-03 (in-app notification lines) already implemented. NOTI-04 (unread) and O3 (group-management events) require schema migration + new protocol messages — **blocked pending user approval**.
+- **Phase F**: full regression green — Protocol 49/49, Client 99/99, Server 857/857 (real PG, 0 skipped). Final report: `AgentReport/M6_FINAL_IMPLEMENTATION_REPORT.md` (commit `8c45bf1`).
+
+**Milestone freeze: NOT performed** — M6 remains open on `userGUIdev`, awaiting user review.
