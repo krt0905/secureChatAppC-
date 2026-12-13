@@ -663,6 +663,61 @@ internal sealed class FakeChatTransport : IChatTransport
     }
 
     // ------------------------------------------------------------------
+    // M6-T3 (NOTI-04): read cursors & unread counts simulation
+    // ------------------------------------------------------------------
+
+    /// <summary>When non-empty, mark-read/unread requests fail with
+    /// this error code.</summary>
+    public string? UnreadErrorCode { get; set; }
+
+    /// <summary>Unread counts the fake "server" reports, keyed by
+    /// conversation id.</summary>
+    public ConcurrentDictionary<long, long> UnreadCounts { get; } = new();
+
+    /// <summary>Read cursors the fake "server" tracks, keyed by
+    /// conversation id (monotonic, like the real server).</summary>
+    public ConcurrentDictionary<long, long> ReadCursors { get; } = new();
+
+    public Task<Contracts.UnreadCountResult> MarkConversationReadAsync(
+        long conversationId,
+        long messageId,
+        CancellationToken cancellationToken = default)
+    {
+        if (UnreadErrorCode is not null)
+        {
+            return Task.FromResult(new Contracts.UnreadCountResult(
+                false, UnreadErrorCode, "Mark-read not allowed.", null));
+        }
+
+        // Monotonic advance, mirroring the server rule.
+        ReadCursors.AddOrUpdate(
+            conversationId,
+            messageId,
+            (_, existing) => Math.Max(existing, messageId));
+
+        return Task.FromResult(new Contracts.UnreadCountResult(
+            true, "ok", "Read cursor updated.", null));
+    }
+
+    public Task<Contracts.UnreadCountResult> GetUnreadCountAsync(
+        long conversationId,
+        CancellationToken cancellationToken = default)
+    {
+        if (UnreadErrorCode is not null)
+        {
+            return Task.FromResult(new Contracts.UnreadCountResult(
+                false, UnreadErrorCode, "Unread count not allowed.", null));
+        }
+
+        long count = UnreadCounts.TryGetValue(conversationId, out long value)
+            ? value
+            : 0;
+
+        return Task.FromResult(new Contracts.UnreadCountResult(
+            true, "ok", "Unread count loaded.", count));
+    }
+
+    // ------------------------------------------------------------------
     // M4-T5: private messaging simulation
     // ------------------------------------------------------------------
 
