@@ -353,7 +353,8 @@ public static class Contracts
         long SenderAccountId,
         string SenderUsername,
         string Text,
-        DateTimeOffset CreatedAtUtc);
+        DateTimeOffset CreatedAtUtc,
+        string MessageType = "TEXT");
 
     /// <summary>Payload for "private.history_get". Keyset pagination:
     /// beforeMessageId=null returns the NEWEST page; otherwise messages
@@ -371,7 +372,8 @@ public static class Contracts
         long SenderAccountId,
         string SenderUsername,
         string Text,
-        DateTimeOffset CreatedAtUtc);
+        DateTimeOffset CreatedAtUtc,
+        string MessageType = "TEXT");
 
     /// <summary>Payload for "private.history_result". Messages are
     /// ordered oldest → newest within the page (same convention as
@@ -729,7 +731,8 @@ public static class Contracts
         long SenderAccountId,
         string SenderUsername,
         string Text,
-        DateTimeOffset CreatedAtUtc);
+        DateTimeOffset CreatedAtUtc,
+        string MessageType = "TEXT");
 
     /// <summary>Outcome codes for group messaging (M5-T4).</summary>
     public static class GroupMessageStatus
@@ -789,7 +792,8 @@ public static class Contracts
         long SenderAccountId,
         string SenderUsername,
         string Text,
-        DateTimeOffset CreatedAtUtc);
+        DateTimeOffset CreatedAtUtc,
+        string MessageType = "TEXT");
 
     /// <summary>Payload for "groups.history_result". Messages are
     /// ordered oldest → newest within the page (same convention as
