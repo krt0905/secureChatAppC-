@@ -135,7 +135,6 @@ public static class ServerServiceConfig
         // transport). Singleton so staged/promoted files outlive
         // individual connections.
         services.AddSingleton<IAttachmentStorage, FileSystemAttachmentStorage>();
-        services.AddSingleton<AttachmentTransferServer>();
 
         // M6-T2d-1: attachment authorization (conversation-level rules
         // for PRIVATE and GROUP transfers). Singleton — stateless over
@@ -144,6 +143,12 @@ public static class ServerServiceConfig
         // recheck) without caching.
         services.AddSingleton<IAttachmentAuthorizationService,
             AttachmentAuthorizationService>();
+
+        // M6-T2d-2: the attachment transfer server now persists the
+        // message + attachment metadata atomically after promotion and
+        // delivers the push events. All persistence/delivery
+        // dependencies resolve from the same container.
+        services.AddSingleton<AttachmentTransferServer>();
 
         services.AddSingleton<AvatarUploadTokenMessageHandler>();
         services.AddSingleton<AvatarDownloadTokenMessageHandler>();
