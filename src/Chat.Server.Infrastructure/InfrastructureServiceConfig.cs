@@ -33,6 +33,17 @@ public static class InfrastructureServiceConfig
         services.AddSingleton<IMessageRepository, EfMessageRepository>();
         services.AddSingleton<IUserProfileRepository, EfUserProfileRepository>();
 
+        // M6-T3 Phase C: the message repository re-checks the
+        // bidirectional block state INSIDE the PRIVATE persist
+        // transaction (block-vs-commit race closure). The friend
+        // repository is shared — same aggregate (blocked_users).
+        services.AddSingleton<EfMessageRepository.BlockChecker>(sp =>
+        {
+            Core.Friends.IFriendRepository friends =
+                sp.GetRequiredService<Core.Friends.IFriendRepository>();
+            return friends.IsBlockedAsync;
+        });
+
         // M4-T2: friend-request persistence (friend_requests /
         // friendships tables from the M2-T3 schema).
         services.AddSingleton<IFriendRepository, EfFriendRepository>();
