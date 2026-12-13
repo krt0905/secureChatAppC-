@@ -958,6 +958,65 @@ public static class Contracts
         long? ConversationId,
         Guid OperationId);
 
+    // ------------------------------------------------------------------
+    // Read cursors & unread counts (M6-T3, NOTI-04, SDD-017)
+    // ------------------------------------------------------------------
+
+    /// <summary>Payload for "private.mark_read" — advance the caller's
+    /// read cursor for one conversation (PRIVATE or GROUP) to
+    /// MessageId. The server resolves the caller from the authenticated
+    /// identity; the cursor advances monotonically (never regresses)
+    /// and only for ACTIVE members.</summary>
+    public sealed record MarkReadRequest(
+        long ConversationId,
+        long MessageId);
+
+    /// <summary>Payload for "private.unread_count_get" — request the
+    /// caller's unread count for one conversation (PRIVATE or GROUP).
+    /// The server resolves the caller from the authenticated
+    /// identity.</summary>
+    public sealed record UnreadCountRequest(
+        long ConversationId);
+
+    /// <summary>Payload for "private.unread_count_result" — the single
+    /// response type for both private.mark_read (UnreadCount is null)
+    /// and private.unread_count_get. On success for a count request,
+    /// UnreadCount carries the number of authorized messages after the
+    /// caller's read cursor, excluding the caller's own messages and
+    /// soft-deleted rows (SDD-017).</summary>
+    public sealed record UnreadCountResult(
+        bool Success,
+        string ErrorCode,
+        string Message,
+        long? UnreadCount);
+
+    /// <summary>Outcome codes for read cursors / unread counts
+    /// (M6-T3).</summary>
+    public static class UnreadStatus
+    {
+        /// <summary>The operation succeeded.</summary>
+        public const string Ok = "ok";
+
+        /// <summary>Authentication required.</summary>
+        public const string Unauthorized = "unauthorized";
+
+        /// <summary>Malformed request payload.</summary>
+        public const string InvalidRequest = "invalid_request";
+
+        /// <summary>The conversation does not exist, is of the wrong
+        /// type, or is soft-deleted (one generic code — no
+        /// enumeration).</summary>
+        public const string ConversationNotFound = "conversation_not_found";
+
+        /// <summary>The caller has no ACTIVE membership (non-member or
+        /// former member — one generic code, no enumeration).</summary>
+        public const string NotMember = "not_member";
+
+        /// <summary>Transient storage failure — the caller may
+        /// retry.</summary>
+        public const string Unavailable = "unavailable";
+    }
+
     /// <summary>Outcome codes for attachment token issuance (M6-T2d-1).
     /// The codes deliberately mirror the authorization statuses without
     /// exposing which check failed internally.</summary>
