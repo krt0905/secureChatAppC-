@@ -819,6 +819,44 @@ public sealed class TlsChatConnection : IChatTransport
     }
 
     /// <summary>
+    /// Advances the caller's read cursor for one conversation
+    /// (M6-T3, NOTI-04). The token response is correlated by
+    /// RequestId like the profile flow.
+    /// </summary>
+    public async Task<Contracts.UnreadCountResult> MarkConversationReadAsync(
+        long conversationId,
+        long messageId,
+        CancellationToken cancellationToken = default)
+    {
+        ChatMessage response = await SendProfileRequestAsync(
+            MessageTypes.PrivateMarkRead,
+            new Contracts.MarkReadRequest(conversationId, messageId),
+            cancellationToken);
+
+        return response.GetPayload<Contracts.UnreadCountResult>()
+            ?? new Contracts.UnreadCountResult(
+                false, "unavailable", "Empty response from server.", null);
+    }
+
+    /// <summary>
+    /// Requests the caller's unread count for one conversation
+    /// (M6-T3, NOTI-04).
+    /// </summary>
+    public async Task<Contracts.UnreadCountResult> GetUnreadCountAsync(
+        long conversationId,
+        CancellationToken cancellationToken = default)
+    {
+        ChatMessage response = await SendProfileRequestAsync(
+            MessageTypes.PrivateUnreadCountGet,
+            new Contracts.UnreadCountRequest(conversationId),
+            cancellationToken);
+
+        return response.GetPayload<Contracts.UnreadCountResult>()
+            ?? new Contracts.UnreadCountResult(
+                false, "unavailable", "Empty response from server.", null);
+    }
+
+    /// <summary>
     /// M3-T4.1: the advertised host wins when present; otherwise the
     /// host of the authenticated chat connection is reused. Throws
     /// when neither is available (never falls back to a hardcoded
