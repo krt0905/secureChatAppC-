@@ -130,7 +130,106 @@ public interface IMessageRepository
         Guid operationId,
         string text,
         CancellationToken cancellationToken = default);
+
+    // ------------------------------------------------------------------
+    // M6-T2d-2: atomic attachment message + metadata persistence
+    // ------------------------------------------------------------------
+
+    /// <summary>
+    /// Persists an ATTACHMENT message together with its attachment
+    /// metadata row in ONE transaction (M6-T2d-2). The file content has
+    /// already been streamed to storage and promoted by the caller —
+    /// this method only commits the metadata.
+    ///
+    /// Authorization semantics mirror the S4 group send (approved
+    /// decision): for GROUP conversations the FOR SHARE lock on the
+    /// conversation row, the ACTIVE-membership validation and the
+    /// idempotent persist run in ONE transaction and COMMIT is the
+    /// linearization point. For PRIVATE conversations the same
+    /// transaction shape verifies the conversation is a live PRIVATE
+    /// row and the sender is an active participant (the bidirectional
+    /// block check remains the transfer server's final-authorization
+    /// responsibility immediately before this call).
+    ///
+    /// Idempotency on (senderAccountId, operationId) is preserved: a
+    /// retry returns the ORIGINAL row with WasDuplicate = true and
+    /// skips the membership check. Reusing the operationId for a
+    /// DIFFERENT message (different conversation, filename or stored
+    /// attachment identity) yields IsConflict = true.
+    /// </summary>
+    Task<AttachmentSendAuthorization> SaveAttachmentMessageAsync(
+        long conversationId,
+        long senderAccountId,
+        Guid operationId,
+        bool isGroupConversation,
+        string originalFileName,
+        string storageName,
+        string contentType,
+        long sizeBytes,
+        string? sha256,
+        CancellationToken cancellationToken = default);
 }
+
+/// <summary>Outcome of the atomic attachment message persist
+/// (M6-T2d-2). The <see cref="SavedAttachmentMessage"/> payload is
+/// null unless <see cref="Status"/> is <see cref="AttachmentSendAuthorizationStatus.Saved"/>
+/// or <see cref="AttachmentSendAuthorizationStatus.Duplicate"/>.</summary>
+public sealed record AttachmentSendAuthorization(
+    AttachmentSendAuthorizationStatus Status,
+    SavedAttachmentMessage? Message)
+{
+    /// <summary>Convenience deconstruction for the success paths.</summary>
+    public bool IsOk =>
+        Status is AttachmentSendAuthorizationStatus.Saved
+            or AttachmentSendAuthorizationStatus.Duplicate;
+}
+
+/// <summary>Outcome codes for the attachment message persist
+/// (M6-T2d-2). Semantics mirror <see cref="GroupSendAuthorizationStatus"/>.</summary>
+public enum AttachmentSendAuthorizationStatus
+{
+    /// <summary>The message and its attachment metadata were persisted
+    /// and committed.</summary>
+    Saved,
+
+    /// <summary>Idempotent retry: the original row was returned, the
+    /// membership check was skipped. Nothing was written.</summary>
+    Duplicate,
+
+    /// <summary>The operationId was reused for a DIFFERENT message.
+    /// Nothing was written.</summary>
+    OperationConflict,
+
+    /// <summary>The conversation does not exist, is of the wrong type,
+    /// or is soft-deleted. Nothing was written.</summary>
+    ConversationNotFound,
+
+    /// <summary>The sender has no ACTIVE membership. Nothing was
+    /// written.</summary>
+    NotMember,
+
+    /// <summary>The sender account does not exist. Nothing was
+    /// written.</summary>
+    SenderNotFound,
+
+    /// <summary>The transaction failed and was rolled back — no
+    /// partial state exists. The caller may retry.</summary>
+    Failed
+}
+
+/// <summary>
+/// A persisted ATTACHMENT message (M6-T2d-2). Shape mirrors
+/// <see cref="SavedPrivateMessage"/>; the content of an attachment
+/// message is its original filename.
+/// </summary>
+public sealed record SavedAttachmentMessage(
+    long Id,
+    long ConversationId,
+    long SenderAccountId,
+    string FileName,
+    DateTimeOffset CreatedAt,
+    bool WasDuplicate,
+    bool IsConflict = false);
 
 /// <summary>Outcome of the S4-authorized group send (M5-T6). The
 /// <see cref="SavedMessage"/> payload is null unless
