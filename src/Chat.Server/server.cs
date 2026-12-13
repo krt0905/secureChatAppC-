@@ -9,6 +9,7 @@ using Chat.Protocol;
 using Chat.Server;
 using Chat.Server.Core;
 using Chat.Server.Core.Auth;
+using Chat.Server.Core.Files;
 using Chat.Server.FileTransfer;
 using Chat.Server.Handlers;
 using Chat.Server.Handlers;
@@ -57,6 +58,8 @@ var hub = serviceProvider.GetRequiredService<ChatHub>();
 var dispatcher = serviceProvider.GetRequiredService<MessageDispatcher>();
 var sessions = serviceProvider.GetRequiredService<SessionManager>();
 var transferServer = serviceProvider.GetRequiredService<FileTransferServer>();
+var attachmentServer = serviceProvider.GetRequiredService<AttachmentTransferServer>();
+var attachmentStorage = serviceProvider.GetRequiredService<IAttachmentStorage>();
 
 using var shutdown = new CancellationTokenSource();
 using var listener = new TcpListener(IPAddress.Any, port);
@@ -73,11 +76,38 @@ Console.CancelKeyPress += (_, e) =>
 listener.Start();
 Console.WriteLine($"[SERVER] Listening on port {port} (TLS required)");
 
+// M6-T2d-2 startup reconciliation (D8): sweep stale staging files
+// and promoted files without metadata rows BEFORE accepting
+// connections. Fail-closed is not required here — cleanup failures
+// are logged and never prevent startup.
+try
+{
+    int stagingRemoved = await attachmentStorage.CleanupStaleStagingAsync(
+        TimeSpan.FromHours(24),
+        (path, ex) => Console.WriteLine($"[CLEANUP] {path}: {ex.Message}"),
+        shutdown.Token);
+
+    if (stagingRemoved > 0)
+    {
+        Console.WriteLine($"[CLEANUP] Removed {stagingRemoved} stale staging file(s).");
+    }
+}
+catch (Exception ex)
+{
+    Console.WriteLine($"[CLEANUP] Staging sweep failed: {ex.Message}");
+}
+
 // M3-T4: dedicated TLS endpoint for binary file transfers (avatars).
 // Binary image data never travels through the JSON chat channel.
+// M6-T2d-2: the SAME port now also serves streaming attachment
+// transfers — the listener routes by the kind frame after the TLS
+// handshake (avatar kinds keep the 30 s whole-connection cap;
+// attachment kinds get the attachment server's own control/idle/total
+// budgets).
 _ = FileTransferListener.RunAsync(
-    fileListener, certificate, transferServer, shutdown.Token);
-Console.WriteLine($"[SERVER] File transfer listening on port {fileTransferPort} (TLS required)");
+    fileListener, certificate, transferServer, attachmentServer,
+    shutdown.Token);
+Console.WriteLine($"[SERVER] File transfer listening on port {fileTransferPort} (TLS required; avatars + attachments)");
 
 try
 {
