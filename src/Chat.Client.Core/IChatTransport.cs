@@ -440,6 +440,26 @@ public interface IChatTransport : IAsyncDisposable
         Stream target,
         CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Advances the caller's read cursor for one conversation
+    /// (private.mark_read → private.unread_count_result, 15 s
+    /// timeout). M6-T3 (NOTI-04). The cursor advances monotonically;
+    /// only ACTIVE members are authorized.
+    /// </summary>
+    Task<Contracts.UnreadCountResult> MarkConversationReadAsync(
+        long conversationId,
+        long messageId,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Requests the caller's unread count for one conversation
+    /// (private.unread_count_get → private.unread_count_result, 15 s
+    /// timeout). M6-T3 (NOTI-04).
+    /// </summary>
+    Task<Contracts.UnreadCountResult> GetUnreadCountAsync(
+        long conversationId,
+        CancellationToken cancellationToken = default);
+
     /// <summary>Sends a framed message to the server.</summary>
     Task SendAsync(
         ChatMessage message,
