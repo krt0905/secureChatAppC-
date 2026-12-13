@@ -229,4 +229,25 @@ public interface IGroupInvitationRepository
         bool approve,
         bool shareAllHistory,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Returns the public data of one group-join request by id
+    /// (M6-T3, O3): conversation id, group name and target username.
+    /// Used by the review handler to address the post-commit
+    /// member_added push event. Returns null when the invitation
+    /// does not exist. Read-only, no authorization of its own — the
+    /// caller (review handler) has already authorized the operation.
+    /// </summary>
+    Task<GroupInvitationDetail?> FindInvitationDetailAsync(
+        long invitationId,
+        CancellationToken cancellationToken = default);
 }
+
+/// <summary>Public data of one group-join request (M6-T3, O3) —
+/// the minimum needed to address a member_added push event after
+/// an approved invitation. No reviewer metadata.</summary>
+public sealed record GroupInvitationDetail(
+    long InvitationId,
+    long ConversationId,
+    string GroupName,
+    string TargetUsername);
