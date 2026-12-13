@@ -394,13 +394,16 @@ public sealed record SavedPrivateMessage(
 /// <summary>
 /// One history row of a conversation-scoped message (M4-T5).
 /// SenderUsername is resolved server-side; public data only.
+/// MessageType (M6-T3 Phase D): "TEXT" or "ATTACHMENT" — for
+/// ATTACHMENT rows Text is the original filename.
 /// </summary>
 public sealed record PrivateMessageRow(
     long Id,
     long SenderAccountId,
     string SenderUsername,
     string Text,
-    DateTimeOffset CreatedAt);
+    DateTimeOffset CreatedAt,
+    string MessageType = "TEXT");
 
 /// <summary>
 /// One page of GROUP history plus an accurate has-more indicator
