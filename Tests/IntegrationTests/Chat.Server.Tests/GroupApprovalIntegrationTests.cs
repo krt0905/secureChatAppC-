@@ -1080,7 +1080,10 @@ public sealed class GroupApprovalIntegrationTests : IAsyncLifetime
 
         // Membership IFF APPROVED — never for REJECTED/WAITING.
         Assert.Equal(row.Status == "APPROVED", membershipExists);
-        Assert.Equal(row.Status == "APPROVED", row.ReviewedBy != null);
+        // ReviewedBy is set by BOTH terminal review outcomes (approve
+        // and reject); only WAITING_APPROVAL (respond won, both
+        // reviews lost) leaves it NULL.
+        Assert.Equal(row.Status != "WAITING_APPROVAL", row.ReviewedBy != null);
     }
 
     [Fact]
