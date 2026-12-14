@@ -111,6 +111,54 @@ internal sealed class FakeMessageRepository : IMessageRepository
         return Task.FromResult(SavedPrivateResult);
     }
 
+    // ------------------------------------------------------------------
+    // M6 final security correction: block-consistent PRIVATE TEXT persist
+    // ------------------------------------------------------------------
+
+    /// <summary>Outcome returned by the next SavePrivateTextAsync
+    /// call. When null, a default outcome is derived from
+    /// SavedPrivateResult (or a ConversationNotFound outcome when that
+    /// is also null) so existing M4-T5 handler tests keep their
+    /// meaning.</summary>
+    public PrivateSendAuthorization? SavedPrivateTextResult { get; set; }
+
+    /// <summary>When true, SavePrivateTextAsync throws (storage
+    /// failure).</summary>
+    public bool ThrowOnSavePrivateText { get; set; }
+
+    public List<(long ConversationId, long SenderAccountId, Guid OperationId, string Text)>
+        SavedPrivateTextCalls { get; } = new();
+
+    public Task<PrivateSendAuthorization> SavePrivateTextAsync(
+        long conversationId,
+        long senderAccountId,
+        Guid operationId,
+        string text,
+        CancellationToken cancellationToken = default)
+    {
+        if (ThrowOnSavePrivateText)
+            throw new Npgsql.NpgsqlException();
+
+        SavedPrivateTextCalls.Add((conversationId, senderAccountId, operationId, text));
+
+        if (SavedPrivateTextResult is not null)
+            return Task.FromResult(SavedPrivateTextResult);
+
+        if (SavedPrivateResult is not null)
+        {
+            var m = SavedPrivateResult;
+            var status = m.IsConflict
+                ? PrivateSendAuthorizationStatus.OperationConflict
+                : m.WasDuplicate
+                    ? PrivateSendAuthorizationStatus.Duplicate
+                    : PrivateSendAuthorizationStatus.Saved;
+            return Task.FromResult(new PrivateSendAuthorization(status, m));
+        }
+
+        return Task.FromResult(new PrivateSendAuthorization(
+            PrivateSendAuthorizationStatus.ConversationNotFound, null));
+    }
+
     public Task<PrivateHistoryPage> GetPrivateHistoryAsync(
         long conversationId, long? beforeId, int limit,
         CancellationToken cancellationToken = default)
