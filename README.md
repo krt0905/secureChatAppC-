@@ -234,7 +234,7 @@ sequenceDiagram
 
     U->>C: types "hi" to bob
     C->>S: private.send { to, text, operationId }
-    S->>DB: BEGIN; FOR SHARE conversation row;<br/>re-check block; INSERT message; COMMIT
+    S->>DB: BEGIN; FOR SHARE conversation row; re-check block; INSERT message; COMMIT
     alt saved
         S->>DB: message persisted
         S->>O: private.receive { push }
