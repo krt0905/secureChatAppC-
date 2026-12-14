@@ -55,6 +55,34 @@ public interface IMessageRepository
         CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Persists a PRIVATE TEXT message with block/commit authorization
+    /// consistency (M6 final security correction): the FOR SHARE lock
+    /// on the live PRIVATE conversation row, the idempotency probe and
+    /// the bidirectional block re-check happen in ONE transaction.
+    /// COMMIT is the authorization linearization point — a concurrent
+    /// block (FOR UPDATE on the same row in
+    /// <c>EfFriendRepository.BlockUserAsync</c>) blocks until the send
+    /// commits, and a block that committed first makes the in-transaction
+    /// block re-check fail.
+    ///
+    /// Idempotency is preserved: a retry with the same
+    /// (<paramref name="senderAccountId"/>, <paramref name="operationId"/>)
+    /// returns the ORIGINAL row with
+    /// <see cref="SavedPrivateMessage.WasDuplicate"/> = true and the
+    /// block re-check is SKIPPED on that path — a pre-block authorized
+    /// message stays ACKable after a block (idempotency of the original
+    /// authorization wins). Reusing the operationId for a DIFFERENT
+    /// message still yields
+    /// <see cref="SavedPrivateMessage.IsConflict"/> = true.
+    /// </summary>
+    Task<PrivateSendAuthorization> SavePrivateTextAsync(
+        long conversationId,
+        long senderAccountId,
+        Guid operationId,
+        string text,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Returns one page of a conversation's message history using
     /// keyset pagination (id &lt; <paramref name="beforeId"/>, newest
     /// first, limit clamped to 1..50), ordered oldest → newest within
@@ -240,6 +268,59 @@ public enum MarkReadStatus
 
     /// <summary>The transaction failed and was rolled back. The
     /// caller may retry.</summary>
+    Failed
+}
+
+/// <summary>Outcome of the block-consistent PRIVATE TEXT persist
+/// (M6 final security correction). The <see cref="SavedPrivateMessage"/>
+/// payload is null unless <see cref="Status"/> is
+/// <see cref="PrivateSendAuthorizationStatus.Saved"/> or
+/// <see cref="PrivateSendAuthorizationStatus.Duplicate"/>.</summary>
+public sealed record PrivateSendAuthorization(
+    PrivateSendAuthorizationStatus Status,
+    SavedPrivateMessage? Message)
+{
+    /// <summary>Convenience deconstruction for the success paths.</summary>
+    public bool IsOk =>
+        Status is PrivateSendAuthorizationStatus.Saved
+            or PrivateSendAuthorizationStatus.Duplicate;
+}
+
+/// <summary>Outcome codes for the block-consistent PRIVATE TEXT
+/// persist (M6 final security correction). Semantics mirror
+/// <see cref="AttachmentSendAuthorizationStatus"/>.</summary>
+public enum PrivateSendAuthorizationStatus
+{
+    /// <summary>The message was persisted and committed under the
+    /// FOR SHARE authorization lock.</summary>
+    Saved,
+
+    /// <summary>Idempotent retry: the original row was returned, the
+    /// block re-check was skipped (pre-block authorization wins).
+    /// Nothing was written.</summary>
+    Duplicate,
+
+    /// <summary>The operationId was reused for a DIFFERENT message.
+    /// Nothing was written.</summary>
+    OperationConflict,
+
+    /// <summary>The conversation does not exist, is not PRIVATE, or
+    /// is soft-deleted. Nothing was written.</summary>
+    ConversationNotFound,
+
+    /// <summary>A bidirectional block exists between the sender and
+    /// the other PRIVATE participant, re-checked INSIDE the persist
+    /// transaction after the FOR SHARE lock. Nothing was written — a
+    /// block that committed before the persist transaction's
+    /// linearization point stops the commit.</summary>
+    Blocked,
+
+    /// <summary>The sender account does not exist. Nothing was
+    /// written.</summary>
+    SenderNotFound,
+
+    /// <summary>The transaction failed and was rolled back — no
+    /// partial state exists. The caller may retry.</summary>
     Failed
 }
 
