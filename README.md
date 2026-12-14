@@ -2,21 +2,142 @@
 
 A secure real-time chat application in **C# / .NET 8**: a console server and a WPF desktop client communicating over **TLS-encrypted TCP** with a custom length-prefixed JSON protocol, backed by **PostgreSQL**.
 
+**Features:** account registration/login (PBKDF2-SHA256, 600k iterations) · global chat · private 1-1 chat with bidirectional blocking · group chat (invitations, admin approval, roles, max 3 admins / 50 members) · file & avatar attachments (SHA-256 integrity, chunked TLS transfer) · unread counters · conversation list · keyset-paginated history · TLS 1.2/1.3 with optional dev certificate pinning.
+
+---
+
+## 0. Quick Start (one script)
+
+Everything below — build, database, migrations, TLS certificate, server, two clients — is automated in **`run-dev.ps1`**:
+
+```powershell
+.\run-dev.ps1
+```
+
+The script opens **3 windows**: 1 server (ports 5000 chat + 5001 file transfer) and 2 WPF clients. Register two accounts and start chatting.
+
+| Option | Effect |
+|---|---|
+| `-SkipBuild` | Skip the solution build |
+| `-SkipDb` | Skip the PostgreSQL check + EF migrations |
+| `-SkipServer` | Only build/DB/cert — start nothing |
+| `-NewCert` | Regenerate the TLS certificate (when the PFX password is lost) |
+
+The script reads its PostgreSQL settings from the configuration block at the top of the file (`$DbPassword` etc. — adjust to your environment). The generated PFX password is saved to `certs/pfx-password.txt` (git-ignored) and reloaded automatically on later runs.
+
+To open **more clients** (for group-chat testing), run in a new terminal:
+
+```powershell
+$env:CHATAPP_TLS_PIN_SHA256 = (Get-Content "$PWD\certs\server.cer" -Raw | Out-Null; $c = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2("$PWD\certs\server.cer"); $s = [System.Security.Cryptography.SHA256]::Create(); try { ($s.ComputeHash($c.RawData) | ForEach-Object { $_.ToString('x2') }) -join '' } finally { $s.Dispose(); $c.Dispose() })
+dotnet run --project src/Chat.Client.Wpf
+```
+
+---
+
+## 0.1 Manual Setup (step by step)
+
+If you prefer to run each step yourself:
+
+**1. Build**
+
+```powershell
+dotnet build ChatApp.sln -p:EnableWindowsTargeting=true --nologo -v q
+```
+
+**2. PostgreSQL + schema**
+
+Start PostgreSQL (Docker: `docker compose up -d`, or a local install), then apply the EF migrations:
+
+```powershell
+$env:CHATAPP_DB = 'Host=localhost;Port=5432;Database=securechat_dev;Username=postgres;Password=<your-password>'
+dotnet tool install --global dotnet-ef   # first time only
+dotnet ef database update --project src/Chat.Server.Infrastructure --startup-project src/Chat.Server.Infrastructure
+```
+
+**3. TLS dev certificate** (skip if `certs/server.pfx` already exists)
+
+```powershell
+dotnet run --project src/PfxDiagnostic
+# prints: PFX password: <random>  — save it
+```
+
+**4. TLS pin** (SHA-256 of the certificate, used by clients)
+
+```powershell
+$cert = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2("$PWD\certs\server.cer")
+$sha = [System.Security.Cryptography.SHA256]::Create()
+($sha.ComputeHash($cert.RawData) | ForEach-Object { $_.ToString('x2') }) -join ''
+$sha.Dispose(); $cert.Dispose()
+```
+
+**5. Server** (ports 5000 chat TLS + 5001 file-transfer TLS)
+
+```powershell
+$env:CHATAPP_DB            = 'Host=localhost;Port=5432;Database=securechat_dev;Username=postgres;Password=<your-password>'
+$env:CHATAPP_PFX_PATH      = "$PWD\certs\server.pfx"
+$env:CHATAPP_PFX_PASSWORD  = '<pfx-password-from-step-3>'
+$env:CHATAPP_AVATAR_DIR    = "$PWD\server-storage\avatars"
+$env:CHATAPP_ATTACHMENT_DIR = "$PWD\server-storage\attachments"
+dotnet run --project src/Chat.Server
+# wait for: [SERVER] Listening on port 5000 (TLS required)
+```
+
+**6. Client(s)** — one terminal per client window
+
+```powershell
+$env:CHATAPP_TLS_PIN_SHA256 = '<pin-from-step-4>'
+dotnet run --project src/Chat.Client.Wpf
+```
+
+> The client connects to `127.0.0.1:5000` (hardcoded in `MainWindow.xaml.cs`). Without `CHATAPP_TLS_PIN_SHA256` the client falls back to OS certificate validation, which rejects the self-signed dev certificate — always set the pin in development.
+
+### Server environment variables
+
+| Variable | Required | Purpose |
+|---|---|---|
+| `CHATAPP_DB` | yes | PostgreSQL connection string |
+| `CHATAPP_PFX_PATH` | yes | Path to the TLS certificate (PFX) |
+| `CHATAPP_PFX_PASSWORD` | yes | PFX password |
+| `CHATAPP_TRANSFER_PORT` | no | File-transfer port (default 5001) |
+| `CHATAPP_AVATAR_DIR` | no | Avatar storage root (default `%ProgramData%\SecureChatApp\avatars`) |
+| `CHATAPP_ATTACHMENT_DIR` | no | Attachment storage root (default `%ProgramData%\SecureChatApp\attachments`) |
+
+### Client environment variables
+
+| Variable | Required | Purpose |
+|---|---|---|
+| `CHATAPP_TLS_PIN_SHA256` | dev only | SHA-256 fingerprint the server certificate must match (dev-only pinning; production uses OS validation) |
+
+### Running the tests
+
+```powershell
+# Unit tests (no database needed)
+dotnet test Tests/UnitTests/Chat.Protocol.Tests/Chat.Protocol.Test.csproj --no-build --nologo
+dotnet test Tests/UnitTests/Chat.Client.Tests/Chat.Client.Tests.csproj --no-build --nologo
+
+# Integration tests (require a real PostgreSQL test database)
+$env:CHATAPP_TEST_DB = 'Host=localhost;Port=5432;Database=securechat_test;Username=postgres;Password=<your-password>'
+dotnet test Tests/IntegrationTests/Chat.Server.Tests/Chat.Server.Tests.csproj --no-build --nologo
+```
+
+> **Note:** stop all running `Chat.Server` / `Chat.Client.Wpf` processes before rebuilding — they lock the output DLLs (MSB3027).
+
 ---
 
 ## 1. Top-Level Design
 
 ```
-+----------------+   TLS / TCP (port 5000)   +----------------+        SQL        +--------------+
-|  Chat Client   | <-----------------------> |  Chat Server   | <---------------> |  PostgreSQL  |
-|  (WPF, .NET 8) |    encrypted JSON frames  |  (console app) |   Npgsql          |  accounts,   |
-|                |                           |                |                   |  messages    |
-+----------------+                           +----------------+                   +--------------+
++----------------+  TLS :5000 (chat)  +----------------+  EF Core  +--------------+
+|  Chat Client   | <----------------> |  Chat Server   | <-------> |  PostgreSQL  |
+|  (WPF, .NET 8) |  TLS :5001 (files) |  (console app) |           |  accounts,   |
+|                | <----------------> |                |           |  messages,   |
++----------------+  chunked binary   +----------------+           |  groups, ... |
+                                                                     +--------------+
 ```
 
-- **Chat Client** — WPF desktop app. Connects over TLS, handles login/register UI, displays messages, presence, and history.
-- **Chat Server** — console app. Terminates TLS, authenticates users, persists messages, and broadcasts them to all online clients.
-- **PostgreSQL** — single source of truth for accounts (hashed passwords) and messages. The server only broadcasts a message **after** it is saved.
+- **Chat Client** — WPF desktop app. Connects over TLS, handles login/register UI, and renders global chat, private chats, groups, friends/blocking, attachments, avatars, and unread badges.
+- **Chat Server** — console app. Terminates TLS on two ports (5000 chat, 5001 file transfer), authenticates users, authorizes and persists every message, then delivers it point-to-point.
+- **PostgreSQL** — single source of truth for accounts, conversations, memberships, messages, attachments, friendships/blocking, and profiles. The server only delivers a message **after** it is durably saved.
 
 ---
 
@@ -26,10 +147,15 @@ A secure real-time chat application in **C# / .NET 8**: a console server and a W
 flowchart TB
     subgraph Client["Chat.Client.Wpf"]
         MW["MainWindow<br/>(login)"]
-        CW["ChatWindow<br/>(chat)"]
-        CC["ChatConnection<br/>(TLS + framing + request correlation)"]
+        CW["ChatWindow<br/>(global chat hub)"]
+        PW["PrivateChatWindow /<br/>GroupChatWindow /<br/>FriendListWindow /<br/>ConversationListWindow"]
+        CC["TlsChatConnection<br/>(TLS + framing + request correlation)"]
+        FT["FileTransferClient<br/>(chunked upload/download)"]
         MW -->|"transfers live connection"| CW
+        CW --> PW
         CW --> CC
+        PW --> CC
+        PW --> FT
     end
 
     subgraph Protocol["Chat.Protocol (shared library)"]
@@ -40,46 +166,54 @@ flowchart TB
     subgraph Server["Chat.Server"]
         L["TcpListener :5000"]
         TLS["SslStream — TLS 1.2/1.3"]
-        H["HandleClientAsync<br/>(per-connection read loop)"]
+        MD["MessageDispatcher<br/>(one handler per message type)"]
         CS["ClientSession<br/>(bounded write queue + send loop)"]
-        HUB["ChatHub<br/>(online users, broadcast)"]
+        HUB["ChatHub / SessionManager<br/>(online users, delivery, presence)"]
         AUTH["AuthenticationService<br/>+ PasswordHasher + AuthValidation"]
-        AR["AccountRepository"]
-        MR["MessageRepository"]
-        L --> TLS --> H
-        H <--> CS
-        H --> AUTH --> AR
-        H --> MR
-        H <--> HUB
+        GDC["GroupDeliveryCoordinator<br/>+ GroupEventPublisher"]
+        ATS["AttachmentTransferServer :5001"]
+        L --> TLS --> MD
+        MD <--> CS
+        MD --> AUTH
+        MD <--> HUB
+        MD --> GDC
+        MD <--> REPO["Repositories<br/>(src/Chat.Server.Core contracts)"]
         HUB --> CS
+        ATS --> REPO
     end
 
-    DB[("PostgreSQL<br/>accounts · messages")]
+    INFRA["Chat.Server.Infrastructure<br/>(EF Core implementations)"]
+    DB[("PostgreSQL<br/>accounts · conversations · messages<br/>attachments · friendships · groups")]
+    DISK[("Disk storage<br/>attachments · avatars")]
 
-    CC <-->|"TLS + framed JSON"| TLS
+    CC <-->|"TLS + framed JSON :5000"| TLS
+    FT <-->|"TLS chunked binary :5001"| ATS
     CC -.-> MF
     MF --- CM
-    AR --> DB
-    MR --> DB
+    REPO --> INFRA
+    INFRA --> DB
+    INFRA --> DISK
 ```
 
 ### Component explanation
 
 | Component | Role |
 |---|---|
-| **MainWindow / ChatWindow** | WPF UI. `MainWindow` collects credentials; after a successful login it *transfers the live connection* to `ChatWindow` (no reconnect), which renders messages, online users, and history. |
-| **ChatConnection** | Client-side network core: TLS handshake, one receive-loop task, a write lock, and a `requestId → TaskCompletionSource` map that turns async socket replies into `await`-able calls. |
-| **Chat.Protocol** | The only code shared by client and server — the message envelope and the framing rules. Sharing it guarantees both sides agree on the wire format. |
+| **MainWindow / ChatWindow** | WPF UI. `MainWindow` collects credentials; after a successful login it *transfers the live connection* to `ChatWindow` (no reconnect), which is the hub for opening private chats, groups, friends, and the conversation list. |
+| **TlsChatConnection** | Client-side network core: TLS handshake (with optional dev certificate pinning), one receive-loop task, a write lock, and a `requestId → TaskCompletionSource` map that turns async socket replies into `await`-able calls. |
+| **Chat.Protocol** | The only code shared by client and server — the message envelope, framing rules, and typed contracts. Sharing it guarantees both sides agree on the wire format. |
 | **TcpListener + SslStream** | Entry point. Accepts TCP connections on port 5000 and upgrades each to TLS 1.2/1.3 using a PFX certificate before any data is exchanged. |
-| **HandleClientAsync** | Per-connection read loop and protocol state machine: routes `auth.*`, `chat.send`, `history.get`; enforces authentication requirements. |
+| **MessageDispatcher + IMessageHandler** | Routes each framed message to exactly one registered handler — one message type per handler (auth, global chat, private chat, groups, friends/blocking, files/avatars, unread counters, profiles). Handlers are DI-registered in `ServerServiceConfig.cs`. |
 | **ClientSession** | Represents one connected user: identity state (atomic, set-once) plus a bounded channel (100 messages) drained by a dedicated send-loop task. |
-| **ChatHub** | Registry of online users (`ConcurrentDictionary`, one connection per account). Broadcasts messages and presence changes; evicts clients whose queue is full. |
-| **AuthenticationService / AuthValidation / PasswordHasher** | Registration and login logic: input validation, PBKDF2-SHA256 hashing (600k iterations, per-user salt), constant-time verification. |
-| **AccountRepository / MessageRepository** | Data access over `NpgsqlDataSource` with parameterized SQL. Accounts (hash, salt, iterations) and messages (persist-before-broadcast, keyset-paginated history). |
+| **ChatHub / SessionManager** | Registry of online users (`ConcurrentDictionary`, one connection per account). Delivers point-to-point pushes and presence changes; evicts clients whose queue is full. |
+| **GroupDeliveryCoordinator / GroupEventPublisher** | Fan-out of group messages to members and pushes of group-management events (invitations, approvals, role changes, removals). |
+| **AttachmentTransferServer** | Second TLS listener on port 5001. Chunked attachment/avatar upload and download, authorized by one-time tokens issued over the chat channel; SHA-256 integrity verification; staging → promotion with compensation on failure. |
+| **AuthenticationService / AuthValidation / PasswordHasher** | Registration and login logic: input validation, PBKDF2-SHA256 hashing (600k iterations, per-user salt), constant-time verification, per-account login rate limiting. |
+| **Repositories (EF Core)** | `src/Chat.Server.Infrastructure` implements the `src/Chat.Server.Core` contracts over PostgreSQL. Authorization-sensitive writes (private text, group sends, attachment persists) run in ONE transaction with a `FOR SHARE` lock on the conversation row — COMMIT is the authorization linearization point; blocking operations take `FOR UPDATE` on the same row. Private sends are idempotent via `operationId`. |
 
 ---
 
-## 3. Sequence Diagram — Login and First Message
+## 3. Sequence Diagram — Login and First Private Message
 
 ```mermaid
 sequenceDiagram
@@ -88,7 +222,7 @@ sequenceDiagram
     participant S as Server
     participant H as ChatHub
     participant DB as PostgreSQL
-    participant O as Other Clients
+    participant O as Other Client
 
     U->>C: username + password
     C->>S: auth.login { requestId }
@@ -98,14 +232,19 @@ sequenceDiagram
     S-->>C: presence.list { online users }
     S->>O: presence.changed { alice, online }
 
-    U->>C: types "hi"
-    C->>S: chat.send { text }
-    S->>DB: INSERT INTO messages
-    S->>O: chat.receive { sender, text }
-    S-->>C: chat.receive (echo to sender)
+    U->>C: types "hi" to bob
+    C->>S: private.send { to, text, operationId }
+    S->>DB: BEGIN; FOR SHARE conversation row;<br/>re-check block; INSERT message; COMMIT
+    alt saved
+        S->>DB: message persisted
+        S->>O: private.receive { push }
+        S-->>C: private.result { ok }
+    else bob blocked alice
+        S-->>C: private.result { blocked } (nothing persisted)
+    end
 ```
 
-**What's happening:** the client sends credentials inside an already-established TLS session; the server verifies them against PostgreSQL and joins the session to the hub. A chat message is **persisted first**, then broadcast to every online session — so nothing appears in chat that isn't durable. The `requestId` lets the client match each reply to its pending request.
+**What's happening:** the client sends credentials inside an already-established TLS session; the server verifies them against PostgreSQL and joins the session to the hub. A private message is **persisted first** — inside the same transaction that re-checks the block policy — then delivered point-to-point. The `operationId` makes retries idempotent (a duplicate returns the original result instead of creating a second row). Global chat (`chat.send`) works the same way but broadcasts to every online session; group messages fan out via `GroupDeliveryCoordinator` after the same authorize-and-persist transaction.
 
 ---
 
@@ -155,10 +294,10 @@ flowchart TB
 
 | Layer | Question it answers | Implementation |
 |---|---|---|
-| **5 · Application** | What should we do with this message? | `server.cs` read loop, `ChatHub` — auth state machine, chat routing, history |
+| **5 · Application** | What should we do with this message? | `MessageDispatcher` + handlers, `ChatHub` — auth, chat routing, groups, files, unread, history |
 | **4 · Envelope** | What kind of message is this? | `ChatMessage` — `type` routes the message, `requestId` correlates replies |
 | **3 · Framing** | Where does one message end? | `MessageFraming` — TCP is a byte stream, so a length prefix slices it into messages |
-| **2 · TLS** | Can anyone on the wire read this? | `SslStream` — encryption, integrity, server authentication |
+| **2 · TLS** | Can anyone on the wire read this? | `SslStream` — encryption, integrity, server authentication (ports 5000 and 5001) |
 | **1 · TCP** | Will the bytes actually arrive? | `TcpListener`/`TcpClient` — ordered, loss-free delivery |
 
 ### Message frame
@@ -183,26 +322,37 @@ flowchart TB
 |---|---|
 | `src/Chat.Protocol/chatMessage.cs` | Message envelope: `Type`, `RequestId`, `Payload` (raw JSON). |
 | `src/Chat.Protocol/MessageFraming.cs` | Reads/writes length-prefixed frames; size validation, partial-read handling. |
-| `src/Chat.Server/server.cs` | Entry point: config from env vars, TLS setup, accept loop, per-connection protocol state machine. |
+| `src/Chat.Protocol/Contracts.cs` | Typed request/response records for every message family (auth, chat, private, groups, friends, files, unread). |
+| `src/Chat.Server/server.cs` | Entry point: config from env vars, TLS setup, accept loop, DI container wiring. |
+| `src/Chat.Server/ServerServiceConfig.cs` | DI registration: repositories, services, and one handler per message type. |
+| `src/Chat.Server/Handlers/MessageDispatcher.cs` | Routes each framed message to its registered `IMessageHandler`; enforces authentication requirements. |
+| `src/Chat.Server/Handlers/` | One handler per message type: auth (`AuthMessageHandler`, `RegisterMessageHandler`), global chat (`ChatMessageHandler`, `HistoryMessageHandler`), private chat (`PrivateMessageHandler`, `PrivateHistoryHandler`), groups (`GroupsCreateHandler`, `GroupInviteHandler`, `GroupSendMessageHandler`, `GroupHistoryHandler`, …), friends/blocking (`FriendRequestMessageHandler`, `BlockUserMessageHandler`, …), files/avatars (`FileUploadTokenMessageHandler`, `AvatarUploadTokenMessageHandler`, …), unread (`UnreadCountHandler`, `MarkReadHandler`, `ConversationsListHandler`), profiles (`UserProfileMessageHandler`, `UserSearchMessageHandler`). |
 | `src/Chat.Server/ClientSession.cs` | One connected client: set-once identity, bounded send queue, send-loop task, disposal. |
-| `src/Chat.Server/ChatHub.cs` | Online-user registry; join/leave, broadcast, presence list, slow-client eviction. |
-| `src/Chat.Server/MessageRepository.cs` | Message persistence and keyset-paginated history queries (Npgsql). |
-| `src/Chat.Server.Core/Auth/AuthenticationService.cs` | Register/login orchestration: validation, hashing, uniform error codes. |
-| `src/Chat.Server.Core/Auth/AccountRepository.cs` | Account CRUD: insert with unique-username handling, lookup by normalized username. |
-| `src/Chat.Server.Core/Auth/PasswordHasher.cs` | PBKDF2-SHA256 hashing/verification (600k iterations, salted, constant-time compare). |
-| `src/Chat.Server.Core/Auth/AuthValidation.cs` | Username (3–32 ASCII `[_-]`) and password (12–128) policy checks. |
-| `src/Chat.Server.Core/Auth/AuthMessages.cs` | Auth request/result record types (`RegisterRequest`, `LoginRequest`, `AuthResult`). |
-| `src/Chat.Server/Handlers/AuthMessageHandler.cs` | Auth message dispatch (currently unused — logic inlined in `server.cs`). |
-| `src/Chat.Client.Wpf/App.xaml.cs` | WPF application entry point. |
-| `src/Chat.Client.Wpf/AssemblyInfo.cs` | Theme/resource assembly metadata. |
-| `src/Chat.Client.Wpf/MainWindow.xaml.cs` | Login window: TLS connect, register/login, transfers connection to chat window. |
-| `src/Chat.Client.Wpf/ChatConnection.cs` | Client network core: TLS, receive loop, write lock, request/response correlation. |
-| `src/Chat.Client.Wpf/ChatWindow.xaml.cs` | Chat UI: live messages, history paging, online-user list, disconnect handling. |
-| `src/Chat.Client.Core/ChatClient.cs` | Headless client library (legacy — plain TCP `chat.join`, no TLS/auth). |
-| `src/Chat.Client/client.cs` | Console client (legacy — plain TCP `chat.join`, no TLS/auth). |
-| `src/PfxDiagnostic/Program.cs` | Utility to inspect/validate the TLS certificate (PFX). |
+| `src/Chat.Server/ChatHub.cs` / `SessionManager.cs` | Online-user registry; join/leave, point-to-point delivery, presence list, slow-client eviction. |
+| `src/Chat.Server/GroupDeliveryCoordinator.cs` / `GroupEventPublisher.cs` | Group message fan-out and group-management event pushes (invitations, approvals, role changes). |
+| `src/Chat.Server/LoginRateLimiter.cs` | Per-account login throttling. |
+| `src/Chat.Server/FileTransfer/AttachmentTransferServer.cs` | TLS listener on port 5001: chunked attachment upload/download with authorization, staging/promotion and compensation. |
+| `src/Chat.Server/FileTransfer/` (support) | `AttachmentAuthorizationService` (token validation), `FileTransferTokenService` (one-time tokens), `TransferAdmissionPolicy` / `TransferTimeoutPolicy` (limits), `AttachmentOrphanReconciler` (cleanup). |
+| `src/Chat.Server.Core/Auth/` | `AuthenticationService` (register/login orchestration), `PasswordHasher` (PBKDF2-SHA256, 600k iterations, constant-time compare), `AuthValidation` (username/password policy), `IAccountRepository` contract. |
+| `src/Chat.Server.Core/IMessageRepository.cs` | Persistence contracts: private/group/attachment saves with in-transaction authorization (FOR SHARE pattern), history pages, read cursors. |
+| `src/Chat.Server.Core/` (other contracts) | `IConversationRepository`, `IGroupRepository`, `IGroupInvitationRepository`, `IFriendRepository`, `IUserProfileRepository`, `IAttachmentStorage`, `IFileTransferTokenService`, … |
+| `src/Chat.Server.Infrastructure/ChatDbContext.cs` | EF Core model: accounts, conversations, memberships, messages, attachments, friendships/blocking, group join requests, user profiles. |
+| `src/Chat.Server.Infrastructure/Ef*.cs` | EF Core implementations of the Core contracts (`EfMessageRepository`, `EfAccountRepository`, `EfGroupRepository`, …) — authorization-sensitive writes run in ONE transaction with a `FOR SHARE` lock on the conversation row; COMMIT is the authorization linearization point; blocking takes `FOR UPDATE` on the same row. |
+| `src/Chat.Server.Infrastructure/FileSystem*Storage.cs` | Attachment/avatar storage on disk (content-addressed, SHA-256 verified). |
+| `src/Chat.Server.Infrastructure/Migrations/` | EF Core migrations (schema is created/updated by `dotnet ef database update`, never by hand-edited SQL). |
+| `src/Chat.Client.Wpf/MainWindow.xaml.cs` | Login window: TLS connect (with dev pinning), register/login, transfers connection to chat window. |
+| `src/Chat.Client.Wpf/ChatWindow.xaml.cs` | Main chat hub: global chat, online-user list, opens private/group/friend windows, notification lines. |
+| `src/Chat.Client.Wpf/ConversationListWindow.xaml.cs` | Conversation list with unread badges; opening a conversation marks it read. |
+| `src/Chat.Client.Wpf/PrivateChatWindow.xaml.cs` | Private 1-1 chat: live push, history, attachment lines (📎) with double-click download. |
+| `src/Chat.Client.Wpf/Group*.xaml.cs` | Group UI: creation, entry, chat (member list, roles, invite/approve/remove/promote), invitations, approvals. |
+| `src/Chat.Client.Wpf/Friend*.xaml.cs` / `BlockedListWindow.xaml.cs` | Friend requests/accept/remove; block list management (bidirectional policy for private chat). |
+| `src/Chat.Client.Infrastructure/TlsChatConnection.cs` | Client network core: TLS, receive loop, write lock, request/response correlation, optional dev certificate pinning. |
+| `src/Chat.Client.Infrastructure/FileTransferClient.cs` | Chunked attachment/avatar upload & download over the TLS transfer channel. |
+| `src/Chat.Client.Infrastructure/DevCertificatePinning.cs` | Dev-only certificate pinning via `CHATAPP_TLS_PIN_SHA256`. |
+| `src/PfxDiagnostic/Program.cs` | Generates the self-signed dev TLS certificate (`certs/server.pfx` + `.cer`) and prints the PFX password. |
+| `run-dev.ps1` | One-shot dev script: build → DB/migrations → certificate → pin → server → two clients. |
 
-*(Test projects excluded: `Chat.Protocol.Tests`, `Chat.Server.Tests`.)*
+*(Legacy projects excluded: `src/Chat.Client`, `src/Chat.Client.Core` — old plaintext-protocol clients, rejected by the server. Test projects excluded: `Chat.Protocol.Tests`, `Chat.Client.Tests`, `Chat.Server.Tests`.)*
 
 ---
 
@@ -210,15 +360,14 @@ flowchart TB
 
 | # | Weakness | Future work |
 |---|---|---|
-| 1 | **No media support** — only text up to 4000 chars; no images, files, or attachments. | Add binary transfer messages: chunked file upload with checksum, size limits, virus-scan hook, and media rendering in the client. Support `.zip` and other binaries via the same chunked path. |
-| 2 | **Global broadcast only** — every user receives every message; no private conversations. | Implement **private chat rooms**: room membership in PostgreSQL, per-room routing in `ChatHub`, invite/join protocol messages, and per-room history queries. |
-| 3 | **Certificate and key handling is basic** — PFX password in an environment variable, no cert rotation, no pinning; server sees all message content (transport encryption only). | Move secrets to a proper secret store (DPAPI / vault), automate certificate renewal, add client-side certificate pinning against a local CA, and evaluate **end-to-end encryption** for private rooms. |
-| 4 | **No liveness detection or resume** — a silently dead client (power loss, NAT timeout) holds its hub slot until a write fails; a reconnecting client must re-login and re-fetch everything. | Add a `ping`/`pong` heartbeat with idle timeouts, TCP keep-alive, and a reconnect/resume flow based on "last seen message id". |
-| 5 | **Testing is minimal** — only unit tests for framing and the password hasher; no integration or system tests, no CI. | Establish a full test pyramid: **unit tests** (auth, hub, repositories with a test DB), **integration tests** (real server + client over loopback TLS), **system tests** (multi-client scenarios: login storms, evictions, history paging), plus CI on every push. |
+| 1 | **Server sees all message content** — encryption is transport-only (TLS); no end-to-end encryption. | Evaluate **end-to-end encryption** for private rooms. |
+| 2 | **No liveness detection or resume** — a silently dead client (power loss, NAT timeout) holds its hub slot until a write fails; a reconnecting client must re-login and re-fetch everything. | Add a `ping`/`pong` heartbeat with idle timeouts, TCP keep-alive, and a reconnect/resume flow based on "last seen message id". |
+| 3 | **Group events are push-only** — offline members do not receive group-management events on reconnect (no event replay/persistence); membership state is recoverable via the conversation list. | Persist group events and replay them on reconnect. |
+| 4 | **No rate limiting on registration or login** (online brute-force is possible in principle). | Add per-IP/account throttling and lockout. |
+| 5 | **No CI** — the test suites (49 protocol / 99 client / 895 server) run locally only. | Add CI on every push. |
 
 ### Additional known limitations
 
-- `AuthMessageHandler` is dead code — auth dispatch is inlined in `server.cs`.
 - Legacy clients (`Chat.Client`, `Chat.Client.Core`) speak the old plaintext `chat.join` protocol and are rejected by the server.
-- The `messages` table DDL is missing from `src/Chat.Server/Database/schema.sql` (only `accounts` is defined).
-- No rate limiting on registration or login attempts (online brute-force is possible in principle).
+- The attachment upload status byte cannot carry the message id or the Blocked/Duplicate distinction; clients learn details via history reads.
+- The open `GroupChatWindow` does not live-reload its member list on group events (events surface as notification lines in `ChatWindow`).
