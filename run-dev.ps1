@@ -23,7 +23,8 @@
 param(
     [switch]$SkipBuild,
     [switch]$SkipDb,
-    [switch]$SkipServer
+    [switch]$SkipServer,
+    [switch]$NewCert
 )
 
 $ErrorActionPreference = 'Stop'
@@ -123,10 +124,13 @@ else {
 # -----------------------------------------------------------------------------
 Write-Step 'Ensuring TLS dev certificate'
 
-if (Test-Path $PfxPath) {
+if ((Test-Path $PfxPath) -and -not $NewCert) {
     Write-Host "Certificate already exists: $PfxPath" -ForegroundColor Green
 }
 else {
+    if ($NewCert) {
+        Write-Host '-NewCert: regenerating the certificate (old password forgotten).'
+    }
     Write-Host 'Generating certificate via PfxDiagnostic...'
     # PfxDiagnostic prints the generated PFX password to stdout.
     dotnet run --project src/PfxDiagnostic --no-build | Tee-Object -Variable pfxOutput
