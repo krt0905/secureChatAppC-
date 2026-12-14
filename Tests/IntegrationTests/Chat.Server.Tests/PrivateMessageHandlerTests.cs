@@ -329,6 +329,49 @@ public class PrivateMessageHandlerTests : IDisposable
     }
 
     [Fact]
+    public async Task Send_InTransactionBlockDetected_RejectsWithoutForward()
+    {
+        // M6 final security correction: the block re-check INSIDE the
+        // persist transaction can reject a send that passed the
+        // pre-write checks (a block committed in between). The wire
+        // outcome is the same generic "blocked" code, nothing is
+        // forwarded, and the caller is not told who blocked them.
+        SeedSender();
+        _accounts.Accounts["bob"] = new AccountRecord(
+            2, "bob", "BOB", [], [], 600_000);
+        _conversations.FindOrCreateResult = (
+            PrivateConversationStatus.Found, new PrivateConversation(10, 1, 2));
+        _messages.SavedPrivateTextResult = new PrivateSendAuthorization(
+            PrivateSendAuthorizationStatus.Blocked, null);
+
+        var recipientSession = new FakeChatSession("bob-session");
+        recipientSession.TrySetAuthenticated("bob");
+        _sessions.TryAdd(recipientSession, "bob");
+
+        var context = new FakeMessageContext();
+        context.TrySetAuthenticated("alice");
+
+        bool handled = await Dispatcher.DispatchAsync(
+            context,
+            CreateEnvelope(MessageTypes.PrivateSend,
+                new Contracts.PrivateSendRequest(null, "bob", Guid.NewGuid(), "hi")));
+
+        Assert.True(handled);
+
+        var result = ReadSendResult(context);
+        Assert.NotNull(result);
+        Assert.False(result!.Success);
+        Assert.Equal(Contracts.PrivateStatus.Blocked, result.ErrorCode);
+
+        // The authorized persist path was used (the pre-write checks
+        // passed; the in-transaction re-check rejected).
+        Assert.Single(_messages.SavedPrivateTextCalls);
+
+        // Nothing was forwarded to the recipient.
+        Assert.Empty(recipientSession.Sent);
+    }
+
+    [Fact]
     public async Task Send_NoBlock_Succeeds()
     {
         SeedSender();
@@ -352,7 +395,7 @@ public class PrivateMessageHandlerTests : IDisposable
         var result = ReadSendResult(context);
         Assert.NotNull(result);
         Assert.True(result!.Success);
-        Assert.Single(_messages.SavedPrivateCalls);
+        Assert.Single(_messages.SavedPrivateTextCalls);
     }
 
     [Fact]
@@ -411,7 +454,7 @@ public class PrivateMessageHandlerTests : IDisposable
         var result = ReadSendResult(context);
         Assert.NotNull(result);
         Assert.True(result!.Success);
-        Assert.Single(_messages.SavedPrivateCalls);
+        Assert.Single(_messages.SavedPrivateTextCalls);
     }
 
     // ------------------------------------------------------------------
@@ -451,7 +494,7 @@ public class PrivateMessageHandlerTests : IDisposable
         Assert.Equal(operationId, result.OperationId);
 
         // Save happened BEFORE the ACK (save → ACK → forward).
-        var save = Assert.Single(_messages.SavedPrivateCalls);
+        var save = Assert.Single(_messages.SavedPrivateTextCalls);
         Assert.Equal(10, save.ConversationId);
         Assert.Equal(1, save.SenderAccountId);
         Assert.Equal(operationId, save.OperationId);
