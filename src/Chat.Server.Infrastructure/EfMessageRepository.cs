@@ -240,6 +240,213 @@ public sealed class EfMessageRepository : IMessageRepository
             WasDuplicate: false);
     }
 
+    // ------------------------------------------------------------------
+    // M6 final security correction: block-consistent PRIVATE TEXT persist
+    // ------------------------------------------------------------------
+
+    /// <summary>
+    /// Persists a PRIVATE TEXT message with the same authorization
+    /// consistency semantics as the PRIVATE attachment path (M6-T3
+    /// Phase C): the FOR SHARE lock on the live PRIVATE conversation
+    /// row, the idempotency probe and the bidirectional block re-check
+    /// run in ONE transaction; COMMIT is the authorization
+    /// linearization point.
+    ///
+    /// Lock pairing: <see cref="EfFriendRepository.BlockUserAsync"/>
+    /// takes FOR UPDATE on the pair's PRIVATE conversation row — the
+    /// same approved S4 lock pattern as the group revocation gate.
+    /// Whichever transaction commits first wins: a block that commits
+    /// first makes this transaction's block re-check fail; a persist
+    /// that commits first was authorized at its linearization point.
+    /// No deadlock is possible (single lock, consistent order).
+    /// </summary>
+    public async Task<PrivateSendAuthorization> SavePrivateTextAsync(
+        long conversationId,
+        long senderAccountId,
+        Guid operationId,
+        string text,
+        CancellationToken cancellationToken = default)
+    {
+        await using var context =
+            await _contextFactory.CreateDbContextAsync(cancellationToken);
+
+        await using IDbContextTransaction transaction =
+            await context.Database.BeginTransactionAsync(cancellationToken);
+
+        try
+        {
+            // FOR SHARE on the live PRIVATE conversation row — the
+            // serialization boundary shared with BlockUserAsync's
+            // FOR UPDATE. Compatible with concurrent sends (both hold
+            // FOR SHARE), conflicts with a committing block.
+            var lockedIds = await context.Database
+                .SqlQuery<long>($@"
+                    SELECT ""Id"" AS ""Value""
+                    FROM conversations
+                    WHERE ""Id"" = {conversationId}
+                      AND ""type"" = 'PRIVATE'
+                      AND ""deleted_at"" IS NULL
+                    FOR SHARE")
+                .ToListAsync(cancellationToken);
+
+            if (lockedIds.Count == 0)
+            {
+                await transaction.RollbackAsync(CancellationToken.None);
+                return new PrivateSendAuthorization(
+                    PrivateSendAuthorizationStatus.ConversationNotFound, null);
+            }
+
+            // Idempotency fast path FIRST (inside the transaction): a
+            // retry with the same (sender, operationId) returns the
+            // ORIGINAL row and SKIPS the block re-check — the original
+            // authorization wins (same rule as the attachment path).
+            var existing = await context.Messages
+                .AsNoTracking()
+                .Where(m =>
+                    m.SenderAccountId == senderAccountId &&
+                    m.OperationId == operationId)
+                .Select(m => new { m.Id, m.ConversationId, m.Content, m.CreatedAt })
+                .SingleOrDefaultAsync(cancellationToken);
+
+            if (existing is not null)
+            {
+                // An operationId identifies exactly ONE logical
+                // operation. A retry reusing it for a DIFFERENT message
+                // (different text or different conversation) is a
+                // conflict — never ACKed with the original row.
+                bool conflict =
+                    existing.Content != text ||
+                    (existing.ConversationId ?? conversationId) != conversationId;
+
+                await transaction.CommitAsync(cancellationToken);
+
+                return new PrivateSendAuthorization(
+                    conflict
+                        ? PrivateSendAuthorizationStatus.OperationConflict
+                        : PrivateSendAuthorizationStatus.Duplicate,
+                    new SavedPrivateMessage(
+                        existing.Id,
+                        existing.ConversationId ?? conversationId,
+                        senderAccountId,
+                        existing.Content,
+                        existing.CreatedAt,
+                        WasDuplicate: true,
+                        IsConflict: conflict));
+            }
+
+            // Bidirectional block re-check INSIDE the authorization
+            // transaction, AFTER the FOR SHARE lock. The handler's
+            // pre-write check ran BEFORE this transaction opened; a
+            // block that commits between that check and this
+            // transaction's linearization point is caught here.
+            // The canonical pair ids live on the conversations columns
+            // user_low_id/user_high_id (shadow properties — not mapped
+            // onto ConversationEntity).
+            long? otherId = await context.Database
+                .SqlQuery<long?>($@"
+                    SELECT CASE WHEN ""user_low_id"" = {senderAccountId}
+                                THEN ""user_high_id""
+                                ELSE ""user_low_id""
+                           END AS ""Value""
+                    FROM conversations
+                    WHERE ""Id"" = {conversationId}")
+                .SingleOrDefaultAsync(cancellationToken);
+
+            if (otherId is long other && _isBlocked is not null)
+            {
+                bool blocked =
+                    await _isBlocked(senderAccountId, other,
+                        cancellationToken) ||
+                    await _isBlocked(other, senderAccountId,
+                        cancellationToken);
+
+                if (blocked)
+                {
+                    await transaction.RollbackAsync(CancellationToken.None);
+                    return new PrivateSendAuthorization(
+                        PrivateSendAuthorizationStatus.Blocked, null);
+                }
+            }
+
+            var message = new MessageEntity
+            {
+                SenderAccountId = senderAccountId,
+                Content = text,
+                CreatedAt = DateTimeOffset.UtcNow,
+                ConversationId = conversationId,
+                OperationId = operationId,
+                MessageType = "TEXT"
+            };
+
+            context.Messages.Add(message);
+
+            try
+            {
+                await context.SaveChangesAsync(cancellationToken);
+            }
+            catch (DbUpdateException ex) when (IsUniqueViolation(ex))
+            {
+                // Lost a race against a concurrent retry with the same
+                // operationId (UX_messages_sender_operation). Re-read
+                // the winner's row — the caller gets the original
+                // message, never a duplicate. Same conflict rule as the
+                // fast path above.
+                var winner = await context.Messages
+                    .AsNoTracking()
+                    .Where(m =>
+                        m.SenderAccountId == senderAccountId &&
+                        m.OperationId == operationId)
+                    .Select(m => new { m.Id, m.ConversationId, m.Content, m.CreatedAt })
+                    .SingleOrDefaultAsync(cancellationToken);
+
+                if (winner is null)
+                    throw;
+
+                bool winnerConflict =
+                    winner.Content != text ||
+                    (winner.ConversationId ?? conversationId) != conversationId;
+
+                await transaction.CommitAsync(cancellationToken);
+
+                return new PrivateSendAuthorization(
+                    winnerConflict
+                        ? PrivateSendAuthorizationStatus.OperationConflict
+                        : PrivateSendAuthorizationStatus.Duplicate,
+                    new SavedPrivateMessage(
+                        winner.Id,
+                        winner.ConversationId ?? conversationId,
+                        senderAccountId,
+                        winner.Content,
+                        winner.CreatedAt,
+                        WasDuplicate: true,
+                        IsConflict: winnerConflict));
+            }
+
+            // COMMIT — the authorization linearization point. The
+            // message becomes visible together with the released
+            // FOR SHARE lock.
+            await transaction.CommitAsync(cancellationToken);
+
+            return new PrivateSendAuthorization(
+                PrivateSendAuthorizationStatus.Saved,
+                new SavedPrivateMessage(
+                    message.Id,
+                    message.ConversationId!.Value,
+                    message.SenderAccountId,
+                    message.Content,
+                    message.CreatedAt,
+                    WasDuplicate: false));
+        }
+        catch
+        {
+            // Any failure before COMMIT leaves the messages table
+            // exactly as it was — no partial state.
+            await transaction.RollbackAsync(CancellationToken.None);
+            return new PrivateSendAuthorization(
+                PrivateSendAuthorizationStatus.Failed, null);
+        }
+    }
+
     public async Task<PrivateHistoryPage> GetPrivateHistoryAsync(
         long conversationId,
         long? beforeId,
