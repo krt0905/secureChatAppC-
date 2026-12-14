@@ -1,1 +1,0 @@
-SELECT CASE WHEN EXISTS (SELECT 1 FROM accounts WHERE username='m4final_b' AND password_hash = decode('189e6611ea89b0d126e65649eed031d7011e99811788c08ca01eaf45d23b0e01','hex')) THEN 'MATCH' ELSE 'no' END AS result;
