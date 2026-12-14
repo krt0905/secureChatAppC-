@@ -41,10 +41,11 @@ $DbPassword = 'nhom9@123_abc'   # <-- change if your postgres password differs
 $RepoRoot   = $PSScriptRoot
 $ConnString = "Host=$DbHost;Port=$DbPort;Database=$DbName;Username=$DbUser;Password=$DbPassword"
 
-$CertDir      = Join-Path $RepoRoot 'certs'
-$PfxPath      = Join-Path $CertDir 'server.pfx'
-$CerPath      = Join-Path $CertDir 'server.cer'
-$StorageRoot  = Join-Path $RepoRoot 'server-storage'
+$CertDir        = Join-Path $RepoRoot 'certs'
+$PfxPath        = Join-Path $CertDir 'server.pfx'
+$CerPath        = Join-Path $CertDir 'server.cer'
+$PfxPasswordFile = Join-Path $CertDir 'pfx-password.txt'
+$StorageRoot    = Join-Path $RepoRoot 'server-storage'
 
 Set-Location $RepoRoot
 
@@ -140,6 +141,11 @@ else {
     if ($pfxPasswordLine) {
         $script:GeneratedPfxPassword = $pfxPasswordLine.Matches[0].Groups[1].Value.Trim()
         Write-Host "Captured PFX password from generator output." -ForegroundColor Green
+
+        # Persist the password next to the certificate so later runs
+        # can load it automatically. certs/ is git-ignored.
+        Set-Content -Path $PfxPasswordFile -Value $script:GeneratedPfxPassword -NoNewline
+        Write-Host "PFX password saved to: $PfxPasswordFile" -ForegroundColor Green
     }
     else {
         throw 'Could not capture the PFX password from PfxDiagnostic output. Read it from the console above and set $env:CHATAPP_PFX_PASSWORD manually.'
@@ -167,18 +173,20 @@ Write-Host "TLS pin: $TlsPin" -ForegroundColor Green
 # -----------------------------------------------------------------------------
 # Resolve the PFX password (existing cert or freshly generated)
 # -----------------------------------------------------------------------------
+# Priority: freshly generated > CHATAPP_PFX_PASSWORD env > saved file > prompt.
 if ($script:GeneratedPfxPassword) {
     $PfxPassword = $script:GeneratedPfxPassword
 }
+elseif ($env:CHATAPP_PFX_PASSWORD) {
+    $PfxPassword = $env:CHATAPP_PFX_PASSWORD
+}
+elseif (Test-Path $PfxPasswordFile) {
+    $PfxPassword = (Get-Content $PfxPasswordFile -Raw).Trim()
+    Write-Host "PFX password loaded from: $PfxPasswordFile" -ForegroundColor Green
+}
 else {
-    # Cert existed before this run: ask for its password once.
-    if ($env:CHATAPP_PFX_PASSWORD) {
-        $PfxPassword = $env:CHATAPP_PFX_PASSWORD
-    }
-    else {
-        Write-Host ''
-        $PfxPassword = Read-Host "Enter the PFX password for $PfxPath"
-    }
+    Write-Host ''
+    $PfxPassword = Read-Host "Enter the PFX password for $PfxPath"
 }
 
 if ($SkipServer) {
