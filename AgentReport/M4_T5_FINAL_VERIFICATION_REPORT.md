@@ -11,7 +11,7 @@ Blocking now prevents private communication in **BOTH directions**:
 
 - A private message is rejected (`blocked`) when **either** user has blocked the other:
   `IsBlockedAsync(senderId, recipientId) OR IsBlockedAsync(recipientId, senderId)`.
-- The `blocked_users` table remains **directional** (schema unchanged).
+- The `blocked_users` table remains **dairectional** (schema unchanged).
 - No reverse block row is ever created automatically.
 - Unblock still removes only the blocker's own row; friendships are never restored.
 - Existing conversations and message history are untouched.

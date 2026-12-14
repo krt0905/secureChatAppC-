@@ -1,0 +1,1 @@
+SELECT blocker_id, blocked_id FROM blocked_users WHERE blocker_id IN (SELECT "Id" FROM accounts WHERE username LIKE 'm4final%') OR blocked_id IN (SELECT "Id" FROM accounts WHERE username LIKE 'm4final%');

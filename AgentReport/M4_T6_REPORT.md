@@ -13,7 +13,7 @@
 |---|---|---|
 | P0 MSG-03 | SRS — Conversation List | `conversations.list` / `conversations.list_result` message pair |
 | BR-1 (auth) | M4-T6 rule 1 | Handler rejects unauthenticated envelopes (`unauthorized`) |
-| BR-2 (own conversations only) | M4-T6 rule 2 | Repository filters by active membership (`LeftAt == null`) of the **server-resolved** caller id |
+| BR-2 (own conversations only) | M4-T6 rule 2 | Repository filters by âcccative membership (`LeftAt == null`) of the **server-resolved** caller id |
 | BR-3 (no cross-user exposure) | M4-T6 rule 3 | Caller identity from `context.AuthenticatedUsername` → `IAccountRepository`; no client-supplied userId |
 | BR-4 (row fields) | M4-T6 rule 4 | `ConversationListItem(ConversationId, OtherUsername, OtherDisplayName, AvatarPath, LastMessagePreview, LastMessageAtUtc)` |
 | BR-5 (ordering) | M4-T6 rule 5 | `LastMessageAtUtc DESC, ConversationId DESC` in `EfConversationRepository` |

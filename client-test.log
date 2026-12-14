@@ -1,0 +1,15 @@
+﻿C:\Users\aha7hc\MyFolder\UIT\laptrinhmang\secureChatAppC-\src\Chat.Server\Chat.Server.csproj : warning NU1900: Error occurred while getting package vulnerability data: Unable to load the service index for source https://api.nuget.org/v3/index.json. [C:\Users\aha7hc\MyFolder\UIT\laptrinhmang\secureChatAppC-\Tests\UnitTests\Chat.Client.Tests\Chat.Client.Tests.csproj]
+C:\Users\aha7hc\MyFolder\UIT\laptrinhmang\secureChatAppC-\src\Chat.Server.Infrastructure\Chat.Server.Infrastructure.csproj : warning NU1900: Error occurred while getting package vulnerability data: Unable to load the service index for source https://api.nuget.org/v3/index.json. [C:\Users\aha7hc\MyFolder\UIT\laptrinhmang\secureChatAppC-\Tests\UnitTests\Chat.Client.Tests\Chat.Client.Tests.csproj]
+C:\Users\aha7hc\MyFolder\UIT\laptrinhmang\secureChatAppC-\src\Chat.Server\Chat.Server.csproj : warning NU1900: Error occurred while getting package vulnerability data: Unable to load the service index for source https://api.nuget.org/v3/index.json.
+C:\Users\aha7hc\MyFolder\UIT\laptrinhmang\secureChatAppC-\src\Chat.Server.Infrastructure\Chat.Server.Infrastructure.csproj : warning NU1900: Error occurred while getting package vulnerability data: Unable to load the service index for source https://api.nuget.org/v3/index.json.
+Test run for C:\Users\aha7hc\MyFolder\UIT\laptrinhmang\secureChatAppC-\Tests\UnitTests\Chat.Client.Tests\bin\Debug\net8.0\Chat.Client.Tests.dll (.NETCoreApp,Version=v8.0)
+A total of 1 test files matched the specified pattern.
+dotnet : [xUnit.net 00:00:11.82]     Chat.Client.Tests.FileTransferLoopbackTest
+s.Upload_ReplacesPreviousAvatar_AndDeletesOldFile [FAIL]
+At line:1 char:1
++ dotnet test Tests/UnitTests/Chat.Client.Tests/Chat.Client.Tests.cspro ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: ([xUnit.net 00:0...sOldFile [FAIL] 
+   :String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 

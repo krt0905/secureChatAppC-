@@ -1,0 +1,1 @@
+SELECT count(*) AS global_before_5243 FROM messages WHERE conversation_id IS NULL AND messages."Id" >= 5243;
