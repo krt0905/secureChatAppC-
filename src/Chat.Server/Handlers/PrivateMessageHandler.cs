@@ -35,6 +35,14 @@ namespace Chat.Server.Handlers;
 ///
 /// Dispatcher note: one message type per handler (M3-T3 lesson);
 /// registered in BOTH DI lists in ServerServiceConfig.
+///
+/// M6 final security correction: the persist step uses the
+/// block-consistent authorized path (IMessageRepository.SavePrivateTextAsync)
+/// — the bidirectional block state is re-checked INSIDE the persist
+/// transaction after the FOR SHARE lock on the conversation row, so a
+/// block committing between the pre-write checks and the commit can
+/// no longer be missed (the same authorization consistency semantics
+/// as the PRIVATE attachment path).
 /// </summary>
 public class PrivateMessageHandler : MessageHandlerBase
 {
@@ -291,11 +299,20 @@ public class PrivateMessageHandler : MessageHandlerBase
 
         // Persist FIRST (save → ACK → forward). Idempotent on
         // (sender, operationId): a retry returns the original row.
-        SavedPrivateMessage? saved;
+        // M6 final security correction: the persist is now the
+        // block-consistent authorized path (SavePrivateTextAsync) —
+        // the FOR SHARE lock on the conversation row, the idempotency
+        // probe and a bidirectional block RE-CHECK run in ONE
+        // transaction, so a block committing between the pre-write
+        // checks above and the persist's linearization point is
+        // caught and the message is never committed after a
+        // conflicting block. The pre-write checks above remain as a
+        // fast-fail; the in-transaction re-check is the binding one.
+        PrivateSendAuthorization authorization;
 
         try
         {
-            saved = await _messages.SavePrivateAsync(
+            authorization = await _messages.SavePrivateTextAsync(
                 conversation.ConversationId,
                 sender.Id,
                 request.OperationId,
@@ -314,11 +331,49 @@ public class PrivateMessageHandler : MessageHandlerBase
             return;
         }
 
-        if (saved is null)
+        if (authorization.Status == PrivateSendAuthorizationStatus.Failed)
+        {
+            SendResult(context, message.RequestId,
+                false, Contracts.PrivateStatus.Unavailable,
+                "Could not save the message. Please try again.");
+            return;
+        }
+
+        if (authorization.Status == PrivateSendAuthorizationStatus.ConversationNotFound)
+        {
+            SendResult(context, message.RequestId,
+                false, Contracts.PrivateStatus.NotFound,
+                "Conversation not found.");
+            return;
+        }
+
+        if (authorization.Status == PrivateSendAuthorizationStatus.Blocked)
+        {
+            // A block committed between the pre-write check and the
+            // persist's linearization point. Same generic wire code as
+            // the pre-write rejection — the sender is never told WHO
+            // blocked them.
+            SendResult(context, message.RequestId,
+                false, Contracts.PrivateStatus.Blocked,
+                "The message could not be delivered.");
+            return;
+        }
+
+        if (authorization.Status == PrivateSendAuthorizationStatus.SenderNotFound)
         {
             SendResult(context, message.RequestId,
                 false, Contracts.PrivateStatus.Unauthorized,
                 "Authentication required.");
+            return;
+        }
+
+        SavedPrivateMessage? saved = authorization.Message;
+
+        if (saved is null)
+        {
+            SendResult(context, message.RequestId,
+                false, Contracts.PrivateStatus.Unavailable,
+                "Could not save the message. Please try again.");
             return;
         }
 
