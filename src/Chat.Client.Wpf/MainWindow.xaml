@@ -177,6 +177,7 @@
                          FontSize="15"
                          Padding="12,8"
                          VerticalContentAlignment="Center"
+                         KeyDown="LoginInput_KeyDown"
                          ToolTip="Nhập tên tài khoản"/>
 
                 <TextBlock Text="Mật khẩu"
@@ -188,7 +189,8 @@
                              Height="44"
                              FontSize="15"
                              Padding="12,8"
-                             VerticalContentAlignment="Center"/>
+                             VerticalContentAlignment="Center"
+                             KeyDown="LoginInput_KeyDown"/>
 
                 <TextBlock x:Name="StatusTextBlock"
                            Text=""
@@ -202,6 +204,7 @@
                         Margin="0,22,0,0"
                         FontSize="15"
                         FontWeight="SemiBold"
+                        IsDefault="True"
                         Click="LoginButton_Click"/>
 
                 <Button x:Name="RegisterButton"
