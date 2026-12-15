@@ -321,6 +321,71 @@ public sealed class EfConversationRepository : IConversationRepository
             .FirstOrDefaultAsync(cancellationToken);
     }
 
+    /// <inheritdoc />
+    public async Task<bool> HideConversationAsync(
+        long conversationId,
+        long accountId,
+        CancellationToken cancellationToken = default)
+    {
+        await using var context =
+            await _contextFactory.CreateDbContextAsync(cancellationToken);
+
+        // The caller must be an ACTIVE member of a live conversation.
+        // This is authorization, not a lookup shortcut: hiding is
+        // per-user, so a non-member must never be able to create a
+        // hide row for a conversation they cannot see.
+        bool isMember = await context.ConversationMembers
+            .AsNoTracking()
+            .AnyAsync(m =>
+                m.ConversationId == conversationId &&
+                m.AccountId == accountId &&
+                m.LeftAt == null &&
+                m.Conversation!.DeletedAt == null,
+                cancellationToken);
+
+        if (!isMember)
+            return false;
+
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+
+        // Upsert: hiding an already-hidden conversation refreshes the
+        // timestamp (idempotent). The composite PK
+        // (conversation_id, user_id) makes the race between two
+        // concurrent hides of the same pair harmless — the loser
+        // retries the update path.
+        ConversationHideEntity? existing = await context.ConversationHides
+            .FirstOrDefaultAsync(h =>
+                h.ConversationId == conversationId &&
+                h.UserId == accountId,
+                cancellationToken);
+
+        if (existing is not null)
+        {
+            existing.HiddenAt = now;
+        }
+        else
+        {
+            context.ConversationHides.Add(new ConversationHideEntity
+            {
+                ConversationId = conversationId,
+                UserId = accountId,
+                HiddenAt = now
+            });
+        }
+
+        try
+        {
+            await context.SaveChangesAsync(cancellationToken);
+            return true;
+        }
+        catch (DbUpdateException ex) when (IsUniqueViolation(ex))
+        {
+            // Concurrent hide of the same (conversation, user) pair:
+            // the row already exists, which is the desired end state.
+            return true;
+        }
+    }
+
     /// <summary>
     /// True when the DbUpdateException wraps a PostgreSQL unique
     /// violation (SQLSTATE 23505) — same mapping rule as
