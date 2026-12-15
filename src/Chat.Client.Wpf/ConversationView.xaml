@@ -26,10 +26,14 @@
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
-        <!-- Header: title + block (private) + delete conversation -->
+        <!-- Header: title + (private only) block button + (group only)
+             View Members + Leave Group icons + (always) the per-user
+             "delete conversation" button (feature E). -->
         <Grid Grid.Row="0" Margin="0,0,0,10">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="Auto"/>
                 <ColumnDefinition Width="Auto"/>
                 <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
@@ -44,7 +48,8 @@
                        Foreground="{DynamicResource PrimaryTextBrush}"/>
 
             <!-- Post-M6 round 2: block this user directly from the
-                 private chat header (private conversations only). -->
+                 private chat header (private conversations only).
+                 Round 4: groups NEVER show a block icon. -->
             <Button Grid.Column="1"
                     x:Name="BlockButton"
                     Content="Chặn người dùng"
@@ -54,10 +59,54 @@
                     AutomationProperties.AutomationId="PrivateBlockButton"
                     Click="BlockButton_Click"/>
 
+            <!-- Round 4: View Members icon (group conversations only).
+                 Opens the "Thành viên nhóm" window. -->
+            <Button Grid.Column="2"
+                    x:Name="ViewMembersButton"
+                    VerticalAlignment="Center"
+                    Margin="10,0,0,0"
+                    Padding="8,5"
+                    Visibility="Collapsed"
+                    ToolTip="Xem thành viên"
+                    AutomationProperties.Name="Xem thành viên"
+                    AutomationProperties.AutomationId="GroupViewMembersButton"
+                    Click="ViewMembersButton_Click">
+                <Path Width="16" Height="16"
+                      Stroke="{DynamicResource AccentForegroundBrush}"
+                      StrokeThickness="1.8"
+                      StrokeStartLineCap="Round"
+                      StrokeEndLineCap="Round"
+                      StrokeLineJoin="Round"
+                      Stretch="Uniform"
+                      Data="M9,11 A3.5,3.5 0 1,0 9,4 A3.5,3.5 0 1,0 9,11 M2,20 C2,16.1 5.1,14 9,14 C12.9,14 16,16.1 16,20 M16,4.5 A3.5,3.5 0 0,1 16,11 M18,14.3 C20.5,15 22,16.9 22,20"/>
+            </Button>
+
+            <!-- Round 4: Leave Group icon (group conversations only).
+                 Same flow as the old ManagementRow leave button. -->
+            <Button Grid.Column="3"
+                    x:Name="LeaveGroupHeaderButton"
+                    VerticalAlignment="Center"
+                    Margin="10,0,0,0"
+                    Padding="8,5"
+                    Visibility="Collapsed"
+                    ToolTip="Rời nhóm"
+                    AutomationProperties.Name="Rời nhóm"
+                    AutomationProperties.AutomationId="GroupLeaveHeaderButton"
+                    Click="LeaveButton_Click">
+                <Path Width="16" Height="16"
+                      Stroke="{DynamicResource AccentForegroundBrush}"
+                      StrokeThickness="1.8"
+                      StrokeStartLineCap="Round"
+                      StrokeEndLineCap="Round"
+                      StrokeLineJoin="Round"
+                      Stretch="Uniform"
+                      Data="M14,4 L5,4 L5,20 L14,20 M11,12 L21,12 M17,8 L21,12 L17,16"/>
+            </Button>
+
             <!-- Round 3 UI (feature E): hide THIS conversation for the
                  CALLER only. Other participants and the shared history
                  are never touched. -->
-            <Button Grid.Column="2"
+            <Button Grid.Column="4"
                     x:Name="DeleteConversationButton"
                     VerticalAlignment="Center"
                     Margin="10,0,0,0"
