@@ -457,6 +457,42 @@ public static class Contracts
         string Message,
         IReadOnlyList<ConversationListItem> Conversations);
 
+    /// <summary>Payload for "conversations.hide" (Round 3 UI): hides
+    /// ONE conversation for the CALLER only. Other participants are
+    /// unaffected; shared history and attachment files are never
+    /// touched. The conversation reappears in the caller's list when
+    /// a new message arrives.</summary>
+    public sealed record ConversationsHideRequest(long ConversationId);
+
+    /// <summary>Payload for "conversations.hide_result". Success=false
+    /// carries an ErrorCode (see ConversationHideStatus).</summary>
+    public sealed record ConversationsHideResult(
+        bool Success,
+        string ErrorCode,
+        string Message);
+
+    /// <summary>Outcome codes for conversations.hide (Round 3 UI).</summary>
+    public static class ConversationHideStatus
+    {
+        /// <summary>The conversation is now hidden for the caller.</summary>
+        public const string Ok = "ok";
+
+        /// <summary>Authentication required.</summary>
+        public const string Unauthorized = "unauthorized";
+
+        /// <summary>Malformed request: the conversation id was missing
+        /// or non-positive.</summary>
+        public const string InvalidRequest = "invalid_request";
+
+        /// <summary>The conversation does not exist, is soft-deleted,
+        /// or the caller is not an ACTIVE member (one generic code —
+        /// no enumeration).</summary>
+        public const string NotFound = "not_found";
+
+        /// <summary>Transient storage failure.</summary>
+        public const string Unavailable = "unavailable";
+    }
+
     // ------------------------------------------------------------------
     // Group creation (M5-T1, P0 GROUP-01)
     // ------------------------------------------------------------------
@@ -502,6 +538,36 @@ public static class Contracts
         /// rolled back — no orphan conversation or membership).</summary>
         public const string Unavailable = "unavailable";
     }
+
+    // ------------------------------------------------------------------
+    // Group list (Round 3 UI)
+    // ------------------------------------------------------------------
+
+    /// <summary>Payload for "groups.list". Empty — the server always
+    /// returns the CALLER's own ACTIVE group memberships in live
+    /// GROUP conversations; the caller resolves from the
+    /// authenticated identity.</summary>
+    public sealed record GroupsListRequest();
+
+    /// <summary>One ACTIVE group membership inside
+    /// "groups.list_result". Public data only: the group's
+    /// conversation id, name, the caller's role and the last message
+    /// preview/timestamp (null when the group has no messages
+    /// yet).</summary>
+    public sealed record GroupListItem(
+        long ConversationId,
+        string GroupName,
+        string Role,
+        string? LastMessagePreview,
+        DateTimeOffset? LastMessageAtUtc);
+
+    /// <summary>Payload for "groups.list_result". Success=false
+    /// carries an ErrorCode and an empty list.</summary>
+    public sealed record GroupsListResult(
+        bool Success,
+        string ErrorCode,
+        string Message,
+        IReadOnlyList<GroupListItem> Groups);
 
     // ------------------------------------------------------------------
     // Group invitations (M5-T2, P0 GROUP-01 workflow)
