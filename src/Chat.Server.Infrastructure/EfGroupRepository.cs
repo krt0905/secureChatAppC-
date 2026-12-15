@@ -1537,4 +1537,61 @@ public sealed class EfGroupRepository : IGroupRepository, IGroupInvitationReposi
             return GroupManagementOutcome.Failed;
         }
     }
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<GroupMemberDetail>?>
+        ListActiveMemberDetailsAsync(
+            long conversationId,
+            long callerAccountId,
+            CancellationToken cancellationToken = default)
+    {
+        await using var context =
+            await _contextFactory.CreateDbContextAsync(cancellationToken);
+
+        // Authorization first: the caller must be an ACTIVE member of
+        // a live GROUP. Non-members, former members and PRIVATE or
+        // soft-deleted conversations all yield null (no enumeration).
+        bool liveGroup = await context.Conversations
+            .AsNoTracking()
+            .AnyAsync(
+                c => c.Id == conversationId &&
+                     c.Type == TypeGroup &&
+                     c.DeletedAt == null,
+                cancellationToken);
+
+        if (!liveGroup)
+            return null;
+
+        bool callerIsActive = await context.ConversationMembers
+            .AsNoTracking()
+            .AnyAsync(
+                cm => cm.ConversationId == conversationId &&
+                      cm.AccountId == callerAccountId &&
+                      cm.LeftAt == null,
+                cancellationToken);
+
+        if (!callerIsActive)
+            return null;
+
+        // Public data only: username, display name (from the 1:1
+        // user_profiles row — AccountEntity carries no display name),
+        // role. ADMIN rows first (stable order), then MEMBER rows,
+        // both alphabetical.
+        List<GroupMemberDetail> members = await context.ConversationMembers
+            .AsNoTracking()
+            .Where(cm => cm.ConversationId == conversationId &&
+                         cm.LeftAt == null)
+            .OrderByDescending(cm => cm.Role == RoleAdmin)
+            .ThenBy(cm => cm.Account.Username)
+            .Select(cm => new GroupMemberDetail(
+                cm.Account.Username,
+                context.UserProfiles
+                    .Where(p => p.UserId == cm.AccountId)
+                    .Select(p => p.DisplayName)
+                    .FirstOrDefault() ?? string.Empty,
+                cm.Role))
+            .ToListAsync(cancellationToken);
+
+        return members;
+    }
 }
