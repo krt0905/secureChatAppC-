@@ -339,6 +339,11 @@ public partial class ChatWindow : Window
         };
 
         window.ShowDialog();
+
+        // Round 5 issue 1: a friend request sent from the search
+        // window changes friendship state once accepted — refresh the
+        // sidebar so BẠN BÈ stays current.
+        _ = RefreshSidebarAsync();
     }
 
     // ------------------------------------------------------------------
@@ -411,6 +416,11 @@ public partial class ChatWindow : Window
         };
 
         window.ShowDialog();
+
+        // Round 5 issue 1: accepting/rejecting a request changes the
+        // accepted-friend set — refresh BẠN BÈ immediately (all
+        // friends, online AND offline, come from friends.list).
+        _ = RefreshSidebarAsync();
     }
 
     // Round 4: the GroupInvitationsButton_Click and
@@ -436,6 +446,10 @@ public partial class ChatWindow : Window
         };
 
         window.ShowDialog();
+
+        // Round 5 issue 1: removing a friend must remove the row from
+        // BẠN BÈ right away — refresh after the dialog closes.
+        _ = RefreshSidebarAsync();
     }
 
     // ------------------------------------------------------------------
@@ -451,6 +465,11 @@ public partial class ChatWindow : Window
         };
 
         window.ShowDialog();
+
+        // Round 5 issue 1: unblocking restores messaging but does not
+        // change the friend set; refresh anyway so presence/badges
+        // stay consistent.
+        _ = RefreshSidebarAsync();
     }
 
     // ------------------------------------------------------------------
