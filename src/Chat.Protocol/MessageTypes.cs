@@ -112,6 +112,14 @@ public static class MessageTypes
     public const string ConversationsList = "conversations.list";
     public const string ConversationsListResult = "conversations.list_result";
 
+    // Round 3 UI: per-user conversation hiding. conversations.hide
+    // marks ONE conversation hidden for the CALLER only (other
+    // participants are unaffected; shared history and attachment
+    // files are never touched). The conversation reappears in the
+    // caller's list when a new message arrives.
+    public const string ConversationsHide = "conversations.hide";
+    public const string ConversationsHideResult = "conversations.hide_result";
+
     // Group creation (M5-T1, P0 GROUP-01).
     // groups.create        — create a new GROUP conversation. The
     //                        creator resolves from the authenticated
@@ -121,6 +129,12 @@ public static class MessageTypes
     //                        group name, or an error code.
     public const string GroupsCreate = "groups.create";
     public const string GroupsCreateResult = "groups.create_result";
+
+    // Round 3 UI: list the caller's own ACTIVE groups (ACTIVE
+    // membership in a live GROUP conversation). Resolved from the
+    // authenticated identity — no client-supplied user id.
+    public const string GroupsList = "groups.list";
+    public const string GroupsListResult = "groups.list_result";
 
     // Group invitations (M5-T2, P0 GROUP-01 workflow).
     // groups.invite             — an ACTIVE group member (ADMIN or
