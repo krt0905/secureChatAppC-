@@ -350,6 +350,48 @@ public partial class ChatWindow : Window
         };
 
         window.ShowDialog();
+
+        // Round 4 feature B root-cause fix: the dialog previously
+        // closed without any sidebar refresh, so a successfully
+        // created group only appeared in NHÓM CHAT after some other
+        // event triggered a reload. The server has ALREADY committed
+        // the group before the dialog shows success (the ACK carries
+        // the conversation id), so refreshing here is safe — the UI
+        // never claims success before the DB commit.
+        if (window.CreatedConversationId is long createdId && createdId > 0)
+        {
+            // Reload the sidebar first so the new group exists in the
+            // list, then open it in the embedded workspace.
+            _ = OpenCreatedGroupAsync(createdId);
+        }
+        else
+        {
+            // The dialog closed without a creation (or after an
+            // error): still refresh so any concurrent change shows.
+            _ = RefreshSidebarAsync();
+        }
+    }
+
+    /// <summary>Round 4 feature B: reloads the sidebar and opens the
+    /// group that was just created in the embedded workspace.</summary>
+    private async Task OpenCreatedGroupAsync(long conversationId)
+    {
+        await RefreshSidebarAsync();
+
+        // The refreshed list is authoritative: only open the group
+        // when it really belongs to this account (it always should —
+        // the creator is an ACTIVE ADMIN by construction).
+        GroupEntry? entry = _groups.FirstOrDefault(
+            g => g.ConversationId == conversationId);
+
+        if (entry is not null)
+        {
+            ShowConversation(
+                entry.ConversationId,
+                ConversationView.ConversationMode.Group,
+                $"Nhóm: {entry.Name}",
+                groupName: entry.Name);
+        }
     }
 
     // ------------------------------------------------------------------
