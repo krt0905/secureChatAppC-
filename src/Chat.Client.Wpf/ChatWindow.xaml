@@ -273,7 +273,7 @@
                          BorderThickness="0"
                          Padding="4"
                          MouseDoubleClick="OnlineUsersList_MouseDoubleClick"
-                         ToolTip="Nhấp đúp để xem hồ sơ"/>
+                         ToolTip="Nhấp đúp để trò chuyện riêng"/>
             </DockPanel>
         </Border>
 
