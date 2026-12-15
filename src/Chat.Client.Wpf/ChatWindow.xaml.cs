@@ -409,35 +409,15 @@ public partial class ChatWindow : Window
         window.ShowDialog();
     }
 
-    // ------------------------------------------------------------------
-    // M5-T2: incoming group invitations (P0 GROUP-01 workflow)
-    // ------------------------------------------------------------------
-
-    private void GroupInvitationsButton_Click(
-        object sender, RoutedEventArgs e)
-    {
-        var window = new GroupInvitationsWindow(_connection)
-        {
-            Owner = this
-        };
-
-        window.ShowDialog();
-    }
-
-    // ------------------------------------------------------------------
-    // M5-T3: admin approval & membership (P0 GROUP-01 workflow)
-    // ------------------------------------------------------------------
-
-    private void GroupApprovalsButton_Click(
-        object sender, RoutedEventArgs e)
-    {
-        var window = new GroupApprovalsWindow(_connection)
-        {
-            Owner = this
-        };
-
-        window.ShowDialog();
-    }
+    // Round 4: the GroupInvitationsButton_Click and
+    // GroupApprovalsButton_Click handlers were removed together with
+    // their sidebar buttons — members are added DIRECTLY from the
+    // View Members window (groups.add_member). The legacy server
+    // endpoints (groups.invite / groups.list_invitations /
+    // groups.respond_invitation / groups.list_approvals /
+    // groups.review_invitation) remain registered and keep their full
+    // authorization; GroupInvitationsWindow / GroupApprovalsWindow
+    // stay in the project (unused, no UI entry point).
 
     // ------------------------------------------------------------------
     // M4-T3: friend list & remove friend (P0 FRIEND-01/05)
