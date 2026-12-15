@@ -1249,6 +1249,16 @@ public class AttachmentTokenAuthorizationTests : IDisposable
         public Task<IReadOnlyList<GroupSummary>> ListActiveGroupsAsync(
             long accountId, CancellationToken cancellationToken = default)
             => Task.FromResult<IReadOnlyList<GroupSummary>>([]);
+
+        public Task<GroupManagementOutcome> AddMemberAsync(
+            long conversationId, long callerAccountId, long targetAccountId,
+            CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+
+        public Task<IReadOnlyList<GroupMemberDetail>?> ListActiveMemberDetailsAsync(
+            long conversationId, long callerAccountId,
+            CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
     }
 
     private sealed class FakeAuthAccountRepository : IAccountRepository
