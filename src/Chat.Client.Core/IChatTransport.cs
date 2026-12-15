@@ -230,6 +230,18 @@ public interface IChatTransport : IAsyncDisposable
         CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Sends groups.add_member and awaits the correlated
+    /// groups.add_member_result (15 s timeout). Round 4 UI: DIRECT
+    /// member addition — the caller (creator or any ACTIVE member)
+    /// adds an existing user to a live GROUP; the target becomes an
+    /// ACTIVE MEMBER immediately (no invitation, no approval).
+    /// </summary>
+    Task<Contracts.GroupsAddMemberResult> AddGroupMemberAsync(
+        long conversationId,
+        string targetUsername,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Sends groups.invite and awaits the correlated
     /// groups.invitation_result (15 s timeout). M5-T2. An ACTIVE
     /// group member (ADMIN or MEMBER) invites a user by username
