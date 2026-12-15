@@ -737,6 +737,16 @@ internal sealed class FakeGroupMessagingGroupRepository : IGroupRepository
     public Task<IReadOnlyList<GroupSummary>> ListActiveGroupsAsync(
         long accountId, CancellationToken cancellationToken = default)
         => Task.FromResult<IReadOnlyList<GroupSummary>>([]);
+
+    public Task<GroupManagementOutcome> AddMemberAsync(
+        long conversationId, long callerAccountId, long targetAccountId,
+        CancellationToken cancellationToken = default)
+        => throw new InvalidOperationException("management not supported by fake");
+
+    public Task<IReadOnlyList<GroupMemberDetail>?> ListActiveMemberDetailsAsync(
+        long conversationId, long callerAccountId,
+        CancellationToken cancellationToken = default)
+        => throw new InvalidOperationException("management not supported by fake");
 }
 
 /// <summary>Dictionary-backed IAccountRepository fake for the M5-T4
