@@ -414,12 +414,24 @@ public static class FileTransferListener
             // frames are read here and replayed through a simple
             // in-memory prefix stream so each server's framing code
             // stays untouched.
+            //
+            // POST-M6 Bug 2/5 fix: ReadFrameAsync returns the COMPLETE
+            // frame (4-byte big-endian length header + payload) so the
+            // replayed prefix is byte-identical to what the client
+            // sent. Replaying payloads only would make the downstream
+            // framing layer misread the first 4 payload bytes as a
+            // length header and reject every transfer.
             byte[] tokenFrame = await ReadFrameAsync(
                 stream, maxPayloadBytes: 256, handshakeCts.Token);
             byte[] kindFrame = await ReadFrameAsync(
                 stream, maxPayloadBytes: 32, handshakeCts.Token);
 
-            string kind = System.Text.Encoding.UTF8.GetString(kindFrame);
+            // An empty frame means clean EOF before a complete frame;
+            // hand the (short) prefix to the avatar server so its own
+            // framing layer reports the failure consistently.
+            string kind = kindFrame.Length >= 4
+                ? System.Text.Encoding.UTF8.GetString(kindFrame[4..])
+                : string.Empty;
 
             bool isAttachment =
                 kind == AttachmentTransferServer.KindAttachmentUpload ||
@@ -484,10 +496,12 @@ public static class FileTransferListener
     }
 
     /// <summary>
-    /// Reads one length-prefixed frame (4-byte big-endian payload
-    /// length + payload) with the given payload cap. Throws
-    /// <see cref="InvalidDataException"/> on an oversized or malformed
-    /// header; returns an empty array on clean EOF.
+    /// Reads one length-prefixed frame and returns the COMPLETE frame:
+    /// the 4-byte big-endian payload length header followed by the
+    /// payload. The header is included so the frame can be replayed
+    /// verbatim through <see cref="PrefixStream"/> (POST-M6 Bug 2/5
+    /// fix). Throws <see cref="InvalidDataException"/> on an oversized
+    /// or malformed header; returns an empty array on clean EOF.
     /// </summary>
     private static async Task<byte[]> ReadFrameAsync(
         Stream stream,
@@ -538,7 +552,11 @@ public static class FileTransferListener
             read += chunk;
         }
 
-        return payload;
+        // Reassemble header + payload so the frame replays verbatim.
+        byte[] frame = new byte[4 + length];
+        header.CopyTo(frame, 0);
+        payload.CopyTo(frame, 4);
+        return frame;
     }
 
     private static async Task HandleClientAsync(
