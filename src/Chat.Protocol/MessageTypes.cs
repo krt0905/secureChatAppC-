@@ -130,6 +130,17 @@ public static class MessageTypes
     public const string GroupsCreate = "groups.create";
     public const string GroupsCreateResult = "groups.create_result";
 
+    // Round 4 UI: DIRECT member addition (no invitation, no admin
+    // approval). The group creator and every ACTIVE member (ADMIN or
+    // MEMBER) may add an existing user directly; the target becomes
+    // an ACTIVE MEMBER immediately. The caller and the target both
+    // resolve server-side from the authenticated identity / the
+    // normalized username — client-supplied ids are never trusted.
+    // groups.add_member       — add a user to a live GROUP directly.
+    // groups.add_member_result — response: ok or an error code.
+    public const string GroupsAddMember = "groups.add_member";
+    public const string GroupsAddMemberResult = "groups.add_member_result";
+
     // Round 3 UI: list the caller's own ACTIVE groups (ACTIVE
     // membership in a live GROUP conversation). Resolved from the
     // authenticated identity — no client-supplied user id.
