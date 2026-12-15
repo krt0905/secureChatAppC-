@@ -570,6 +570,71 @@ public static class Contracts
         IReadOnlyList<GroupListItem> Groups);
 
     // ------------------------------------------------------------------
+    // Direct member addition (Round 4 UI — no invitation/approval)
+    // ------------------------------------------------------------------
+
+    /// <summary>Payload for "groups.add_member" — DIRECT addition of a
+    /// user into a live GROUP (Round 4 policy: no invitation, no admin
+    /// approval). The caller (group creator or any ACTIVE member) and
+    /// the target both resolve server-side — the caller from the
+    /// authenticated identity, the target from the normalized
+    /// username. The target becomes an ACTIVE MEMBER immediately with
+    /// a fresh history_access_from interval per the history policy.</summary>
+    public sealed record GroupsAddMemberRequest(
+        long ConversationId,
+        string TargetUsername);
+
+    /// <summary>Payload for "groups.add_member_result". Success=false
+    /// carries an ErrorCode (see GroupAddMemberStatus) and zero ids.</summary>
+    public sealed record GroupsAddMemberResult(
+        bool Success,
+        string ErrorCode,
+        string Message,
+        long ConversationId,
+        string TargetUsername);
+
+    /// <summary>Outcome codes for direct member addition (Round 4).
+    /// Deliberately a SEPARATE code family from the legacy invitation
+    /// flow so the two policies can never be confused.</summary>
+    public static class GroupAddMemberStatus
+    {
+        /// <summary>The target is now an ACTIVE MEMBER.</summary>
+        public const string Ok = "ok";
+
+        /// <summary>Authentication required.</summary>
+        public const string Unauthorized = "unauthorized";
+
+        /// <summary>The conversation does not exist, is PRIVATE, or
+        /// is soft-deleted (no enumeration of other groups).</summary>
+        public const string GroupNotFound = "group_not_found";
+
+        /// <summary>The caller has no ACTIVE membership in the group
+        /// (covers former members with left_at != NULL).</summary>
+        public const string NotMember = "not_member";
+
+        /// <summary>The target account does not exist.</summary>
+        public const string TargetNotFound = "target_not_found";
+
+        /// <summary>The caller addressed themselves.</summary>
+        public const string SelfAdd = "self_add";
+
+        /// <summary>The target is already an ACTIVE member of the
+        /// group (a past membership with left_at != NULL does not
+        /// count — rejoin creates a NEW interval).</summary>
+        public const string AlreadyMember = "already_member";
+
+        /// <summary>The group already has the maximum number of
+        /// ACTIVE members (GroupRules.MaxMembers = 50).</summary>
+        public const string GroupFull = "group_full";
+
+        /// <summary>Malformed request payload.</summary>
+        public const string InvalidRequest = "invalid_request";
+
+        /// <summary>Transient storage failure (rolled back).</summary>
+        public const string Unavailable = "unavailable";
+    }
+
+    // ------------------------------------------------------------------
     // Group invitations (M5-T2, P0 GROUP-01 workflow)
     // ------------------------------------------------------------------
 
