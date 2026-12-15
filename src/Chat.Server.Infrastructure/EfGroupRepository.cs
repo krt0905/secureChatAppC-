@@ -123,6 +123,120 @@ public sealed class EfGroupRepository : IGroupRepository, IGroupInvitationReposi
         }
     }
 
+    /// <summary>
+    /// Round 5: atomic create-with-members. The GROUP conversation,
+    /// the creator's ACTIVE ADMIN membership and every selected
+    /// member's ACTIVE MEMBER membership are inserted in ONE
+    /// transaction — a failure anywhere rolls back everything, so no
+    /// partially created group can ever exist. The handler has
+    /// already resolved/validated the member ids; the repository
+    /// re-checks MaxMembers (50, including the creator) as defense in
+    /// depth. FK violations on any membership roll the whole creation
+    /// back and surface as CreatorNotFound (unknown account).
+    /// </summary>
+    public async Task<(GroupCreationStatus Status, CreatedGroup? Group)>
+        CreateGroupWithMembersAsync(
+            long creatorAccountId,
+            string name,
+            IReadOnlyList<long> memberAccountIds,
+            CancellationToken cancellationToken = default)
+    {
+        // Defense in depth: the handler validates too, but the
+        // repository must never persist an invalid name or an
+        // over-limit group.
+        string? normalized = GroupRules.NormalizeName(name);
+
+        if (normalized is null)
+            return (GroupCreationStatus.InvalidName, null);
+
+        // MaxMembers includes the creator (approved decision:
+        // 50 members/group).
+        if (memberAccountIds.Count + 1 > GroupRules.MaxMembers)
+            return (GroupCreationStatus.Failed, null);
+
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+
+        await using var context =
+            await _contextFactory.CreateDbContextAsync(cancellationToken);
+
+        await using IDbContextTransaction transaction =
+            await context.Database.BeginTransactionAsync(cancellationToken);
+
+        try
+        {
+            var conversation = new ConversationEntity
+            {
+                Type = TypeGroup,
+                Name = normalized,
+                CreatedByAccountId = creatorAccountId,
+                CreatedAt = now
+                // UserLowId/UserHighId stay NULL for GROUP rows
+                // (CK_conversations_canonical_pair).
+            };
+
+            context.Conversations.Add(conversation);
+
+            // Creator: ACTIVE ADMIN with history_access_from NULL
+            // (full history — same as M5-T1 creation).
+            context.ConversationMembers.Add(new ConversationMemberEntity
+            {
+                Conversation = conversation,
+                AccountId = creatorAccountId,
+                Role = RoleAdmin,
+                JoinedAt = now,
+                LeftAt = null
+            });
+
+            // Selected members: ACTIVE MEMBER with history_access_from
+            // = group creation time. The group is brand new, so this
+            // grants the full (empty) history — identical semantics to
+            // the direct-add path for a creator who shares all
+            // history. UX_conversation_members_active guarantees at
+            // most one ACTIVE row per (conversation, user); the
+            // handler already deduplicated the id list.
+            foreach (long memberId in memberAccountIds)
+            {
+                context.ConversationMembers.Add(new ConversationMemberEntity
+                {
+                    Conversation = conversation,
+                    AccountId = memberId,
+                    Role = RoleMember,
+                    JoinedAt = now,
+                    LeftAt = null,
+                    HistoryAccessFrom = now
+                });
+            }
+
+            // Single SaveChanges inside the transaction emits every
+            // INSERT; Commit makes them visible together.
+            await context.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+
+            return (GroupCreationStatus.Created, new CreatedGroup(
+                conversation.Id,
+                conversation.Name,
+                creatorAccountId,
+                conversation.CreatedAt));
+        }
+        catch (DbUpdateException ex) when (
+            ex.InnerException is PostgresException pg &&
+            pg.SqlState == PostgresErrorCodes.ForeignKeyViolation)
+        {
+            // Rollback (implicit on dispose, made explicit for
+            // clarity): no orphan conversation, no orphan membership —
+            // an unknown selected member rolls back the WHOLE group.
+            await transaction.RollbackAsync(CancellationToken.None);
+
+            // created_by / account_id FK violation → unknown account.
+            return (GroupCreationStatus.CreatorNotFound, null);
+        }
+        catch (Exception)
+        {
+            await transaction.RollbackAsync(CancellationToken.None);
+            return (GroupCreationStatus.Failed, null);
+        }
+    }
+
     public async Task<CreatedGroup?> FindGroupByIdAsync(
         long conversationId,
         CancellationToken cancellationToken = default)
