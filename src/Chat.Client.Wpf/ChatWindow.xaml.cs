@@ -113,6 +113,10 @@ public partial class ChatWindow : Window
 
         Conversation.ConversationHidden += OnConversationHidden;
 
+        // Round 4: a member added from the View Members window
+        // refreshes the sidebar (group unread/role state may change).
+        Conversation.MembersChanged += (_, _) => _ = RefreshSidebarAsync();
+
         _connection.MessageReceived += OnMessageReceived;
         _connection.Disconnected += OnDisconnected;
 
