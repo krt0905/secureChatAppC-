@@ -532,6 +532,10 @@ internal sealed class GroupRuleConversationFake : IConversationRepository
     public Task<AttachmentMessageScope?> FindAttachmentMessageScopeAsync(
         long messageId, CancellationToken cancellationToken = default)
         => Task.FromResult<AttachmentMessageScope?>(null);
+
+    public Task<bool> HideConversationAsync(
+        long conversationId, long accountId, CancellationToken cancellationToken = default)
+        => Task.FromResult(true);
 }
 
 /// <summary>IFriendRepository fake with no blocks — the private-send
