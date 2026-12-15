@@ -1,0 +1,165 @@
+<Window x:Class="Chat.Client.Wpf.RegisterWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Tạo tài khoản - ChatApp"
+        Height="560"
+        Width="480"
+        MinHeight="520"
+        MinWidth="440"
+        WindowStartupLocation="CenterOwner"
+        ResizeMode="NoResize"
+        Background="{DynamicResource WindowBackgroundBrush}">
+
+    <Window.Resources>
+        <!-- Same theme-aware styles as MainWindow so the registration
+             form stays consistent in Light/Dark themes. -->
+        <Style TargetType="Button">
+            <Setter Property="Background"
+                    Value="{DynamicResource AccentBrush}"/>
+            <Setter Property="Foreground"
+                    Value="{DynamicResource AccentForegroundBrush}"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="border"
+                                Background="{TemplateBinding Background}"
+                                CornerRadius="6">
+                            <ContentPresenter
+                                HorizontalAlignment="Center"
+                                VerticalAlignment="Center"
+                                Margin="{TemplateBinding Padding}"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="border"
+                                        Property="Opacity" Value="0.9"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="border"
+                                        Property="Opacity" Value="0.5"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="SecondaryButtonStyle" TargetType="Button"
+               BasedOn="{StaticResource {x:Type Button}}">
+            <Setter Property="Background"
+                    Value="{DynamicResource SecondaryButtonBackgroundBrush}"/>
+            <Setter Property="Foreground"
+                    Value="{DynamicResource SecondaryButtonForegroundBrush}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="BorderBrush"
+                    Value="{DynamicResource SecondaryButtonBorderBrush}"/>
+        </Style>
+
+        <Style TargetType="TextBox">
+            <Setter Property="Background"
+                    Value="{DynamicResource InputBackgroundBrush}"/>
+            <Setter Property="Foreground"
+                    Value="{DynamicResource PrimaryTextBrush}"/>
+            <Setter Property="BorderBrush"
+                    Value="{DynamicResource InputBorderBrush}"/>
+            <Setter Property="CaretBrush"
+                    Value="{DynamicResource PrimaryTextBrush}"/>
+        </Style>
+
+        <Style TargetType="PasswordBox">
+            <Setter Property="Background"
+                    Value="{DynamicResource InputBackgroundBrush}"/>
+            <Setter Property="Foreground"
+                    Value="{DynamicResource PrimaryTextBrush}"/>
+            <Setter Property="BorderBrush"
+                    Value="{DynamicResource InputBorderBrush}"/>
+            <Setter Property="CaretBrush"
+                    Value="{DynamicResource PrimaryTextBrush}"/>
+        </Style>
+    </Window.Resources>
+
+    <Grid Margin="42">
+        <StackPanel VerticalAlignment="Center"
+                    MaxWidth="360"
+                    HorizontalAlignment="Stretch">
+
+            <TextBlock Text="Tạo tài khoản mới"
+                       FontSize="27"
+                       FontWeight="Bold"
+                       Foreground="{DynamicResource PrimaryTextBrush}"/>
+
+            <TextBlock Text="Điền thông tin bên dưới để đăng ký."
+                       FontSize="14"
+                       Foreground="{DynamicResource SecondaryTextBrush}"
+                       Margin="0,10,0,26"/>
+
+            <TextBlock Text="Tên tài khoản"
+                       FontWeight="SemiBold"
+                       Foreground="{DynamicResource LabelBrush}"
+                       Margin="0,0,0,8"/>
+
+            <TextBox x:Name="UsernameTextBox"
+                     Height="44"
+                     FontSize="15"
+                     Padding="12,8"
+                     MaxLength="32"
+                     VerticalContentAlignment="Center"
+                     KeyDown="RegisterInput_KeyDown"
+                     AutomationProperties.AutomationId="RegisterUsernameTextBox"
+                     ToolTip="Nhập tên tài khoản"/>
+
+            <TextBlock Text="Mật khẩu"
+                       FontWeight="SemiBold"
+                       Foreground="{DynamicResource LabelBrush}"
+                       Margin="0,18,0,8"/>
+
+            <PasswordBox x:Name="PasswordInput"
+                         Height="44"
+                         FontSize="15"
+                         Padding="12,8"
+                         VerticalContentAlignment="Center"
+                         KeyDown="RegisterInput_KeyDown"
+                         AutomationProperties.AutomationId="RegisterPasswordBox"
+                         ToolTip="Nhập mật khẩu"/>
+
+            <TextBlock Text="Xác nhận mật khẩu"
+                       FontWeight="SemiBold"
+                       Foreground="{DynamicResource LabelBrush}"
+                       Margin="0,18,0,8"/>
+
+            <PasswordBox x:Name="ConfirmPasswordInput"
+                         Height="44"
+                         FontSize="15"
+                         Padding="12,8"
+                         VerticalContentAlignment="Center"
+                         KeyDown="RegisterInput_KeyDown"
+                         AutomationProperties.AutomationId="RegisterConfirmPasswordBox"
+                         ToolTip="Nhập lại mật khẩu để xác nhận"/>
+
+            <TextBlock x:Name="StatusTextBlock"
+                       Text=""
+                       TextWrapping="Wrap"
+                       Margin="0,14,0,0"/>
+
+            <Button x:Name="RegisterButton"
+                    Content="Đăng ký"
+                    Height="46"
+                    Margin="0,22,0,0"
+                    FontSize="15"
+                    FontWeight="SemiBold"
+                    Click="RegisterButton_Click"
+                    AutomationProperties.AutomationId="RegisterSubmitButton"/>
+
+            <Button x:Name="BackButton"
+                    Content="Quay lại đăng nhập"
+                    Height="44"
+                    Margin="0,12,0,0"
+                    FontSize="14"
+                    Style="{StaticResource SecondaryButtonStyle}"
+                    IsCancel="True"
+                    AutomationProperties.AutomationId="RegisterBackButton"/>
+        </StackPanel>
+    </Grid>
+</Window>
