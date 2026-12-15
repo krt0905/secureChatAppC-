@@ -103,17 +103,19 @@
                             MaxWidth="460">
                         <Border.Style>
                             <Style TargetType="Border">
+                                <!-- Round 4 feature A: BOTH bubble sides
+                                     share the same accent background and
+                                     text colors — only the alignment
+                                     (own = right, other = left) differs. -->
                                 <Setter Property="HorizontalAlignment"
                                         Value="Left"/>
                                 <Setter Property="Background"
-                                        Value="{DynamicResource PanelItemBackgroundBrush}"/>
+                                        Value="{DynamicResource AccentBrush}"/>
                                 <Style.Triggers>
                                     <DataTrigger Binding="{Binding IsOwn}"
                                                  Value="True">
                                         <Setter Property="HorizontalAlignment"
                                                 Value="Right"/>
-                                        <Setter Property="Background"
-                                                Value="{DynamicResource AccentBrush}"/>
                                     </DataTrigger>
                                 </Style.Triggers>
                             </Style>
@@ -122,40 +124,17 @@
                             <!-- Sender + time header (own lines show only
                                  the time; group lines from others show the
                                  sender name too). -->
+                            <!-- Round 4 feature A: the header and text
+                                 colors are identical on both sides — no
+                                 per-side trigger needed anymore. -->
                             <TextBlock Text="{Binding HeaderText}"
                                        FontSize="11"
-                                       Margin="0,0,0,2">
-                                <TextBlock.Style>
-                                    <Style TargetType="TextBlock">
-                                        <Setter Property="Foreground"
-                                                Value="{DynamicResource MutedTextBrush}"/>
-                                        <Style.Triggers>
-                                            <DataTrigger Binding="{Binding IsOwn}"
-                                                         Value="True">
-                                                <Setter Property="Foreground"
-                                                        Value="{DynamicResource AccentForegroundBrush}"/>
-                                            </DataTrigger>
-                                        </Style.Triggers>
-                                    </Style>
-                                </TextBlock.Style>
-                            </TextBlock>
+                                       Margin="0,0,0,2"
+                                       Foreground="{DynamicResource AccentForegroundBrush}"/>
 
                             <TextBlock Text="{Binding Text}"
-                                       TextWrapping="Wrap">
-                                <TextBlock.Style>
-                                    <Style TargetType="TextBlock">
-                                        <Setter Property="Foreground"
-                                                Value="{DynamicResource PrimaryTextBrush}"/>
-                                        <Style.Triggers>
-                                            <DataTrigger Binding="{Binding IsOwn}"
-                                                         Value="True">
-                                                <Setter Property="Foreground"
-                                                        Value="{DynamicResource AccentForegroundBrush}"/>
-                                            </DataTrigger>
-                                        </Style.Triggers>
-                                    </Style>
-                                </TextBlock.Style>
-                            </TextBlock>
+                                       TextWrapping="Wrap"
+                                       Foreground="{DynamicResource AccentForegroundBrush}"/>
 
                             <!-- Inline attachment preview (image thumbnail
                                  or file card; Round 3 removed media
