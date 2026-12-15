@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -58,9 +59,33 @@ public partial class RegisterWindow : Window
             return;
         }
 
+        // POST-M6 Bug 1 follow-up: mirror the server policy locally so
+        // the user never sees a raw English server rejection. Server
+        // policy (AuthValidation): 3-32 ASCII letters/digits/_/-.
+        if (username.Length < 3 || username.Length > 32 ||
+            !username.All(char.IsAsciiLetterOrDigit) &&
+            username.Any(c => c != '_' && c != '-'))
+        {
+            ShowStatus("Tên tài khoản phải từ 3–32 ký tự, chỉ gồm chữ cái không dấu, chữ số, '_' hoặc '-'.");
+            UsernameTextBox.SelectAll();
+            UsernameTextBox.Focus();
+            return;
+        }
+
         if (string.IsNullOrEmpty(password))
         {
             ShowStatus("Vui lòng nhập mật khẩu.");
+            PasswordInput.Focus();
+            return;
+        }
+
+        // POST-M6 Bug 1 follow-up: the server requires 12-128
+        // characters (AuthValidation.IsValidPassword). Validate here so
+        // registration cannot fail with an English server message.
+        if (password.Length < 12 || password.Length > 128)
+        {
+            ShowStatus("Mật khẩu phải có từ 12 đến 128 ký tự.");
+            PasswordInput.SelectAll();
             PasswordInput.Focus();
             return;
         }
