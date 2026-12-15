@@ -17,14 +17,22 @@
            guard and message-id dedup.
          - Composer: text + attachment + send (unchanged behavior). -->
     <Grid>
-        <Grid.RowDefinitions>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="*"/>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="Auto"/>
-        </Grid.RowDefinitions>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*"/>
+            <ColumnDefinition Width="Auto"/>
+        </Grid.ColumnDefinitions>
+
+        <!-- Main conversation column (everything that existed before
+             Round 4 feature D). -->
+        <Grid Grid.Column="0">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
 
         <!-- Header: title + (private only) block button + (group only)
              View Members + Leave Group icons + (always) the per-user
@@ -296,5 +304,38 @@
                     AutomationProperties.AutomationId="ConversationSendButton"
                     Click="SendButton_Click"/>
         </Grid>
+        </Grid>
+
+        <!-- Round 4 feature D: the collapsible right sidebar column.
+             The toggle button sits above the sidebar; the sidebar
+             itself is instantiated in code-behind (it needs the
+             authorized attachment downloader). -->
+        <StackPanel Grid.Column="1"
+                    Margin="10,0,0,0">
+            <Button x:Name="SidebarToggleButton"
+                    HorizontalAlignment="Right"
+                    Padding="8,5"
+                    ToolTip="Hiện/ẩn bảng chi tiết (ảnh, tệp, liên kết)"
+                    AutomationProperties.Name="Hiện/ẩn bảng chi tiết"
+                    AutomationProperties.AutomationId="SidebarToggleButton"
+                    Click="SidebarToggleButton_Click">
+                <Path Width="16" Height="16"
+                      Stroke="{DynamicResource AccentForegroundBrush}"
+                      StrokeThickness="1.8"
+                      StrokeStartLineCap="Round"
+                      StrokeEndLineCap="Round"
+                      StrokeLineJoin="Round"
+                      Stretch="Uniform"
+                      Data="M3,5 L21,5 M3,12 L21,12 M3,19 L21,19 M9,5 L9,19"/>
+            </Button>
+
+            <Border x:Name="SidebarHost"
+                    Width="220"
+                    Margin="0,8,0,0"
+                    Padding="10"
+                    CornerRadius="8"
+                    Background="{DynamicResource PanelBackgroundBrush}"
+                    Visibility="Collapsed"/>
+        </StackPanel>
     </Grid>
 </UserControl>
