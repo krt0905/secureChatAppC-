@@ -101,6 +101,14 @@ public static class ServerServiceConfig
         // M5-T1: group creation (one message type — groups.create).
         services.AddSingleton<GroupsCreateHandler>();
 
+        // Round 3 UI: per-user conversation hiding (one message type —
+        // conversations.hide).
+        services.AddSingleton<ConversationsHideHandler>();
+
+        // Round 3 UI: active group listing for the sidebar (one message
+        // type — groups.list).
+        services.AddSingleton<GroupsListHandler>();
+
         // M5-T2: group invitations (one message type each —
         // groups.invite, groups.list_invitations,
         // groups.respond_invitation).
@@ -197,6 +205,8 @@ public static class ServerServiceConfig
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<UnreadCountHandler>());
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<ConversationsListHandler>());
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<GroupsCreateHandler>());
+        services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<ConversationsHideHandler>());
+        services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<GroupsListHandler>());
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<GroupInviteHandler>());
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<GroupListInvitationsHandler>());
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<GroupRespondInvitationHandler>());
