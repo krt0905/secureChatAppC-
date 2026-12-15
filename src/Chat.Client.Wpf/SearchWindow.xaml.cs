@@ -279,11 +279,15 @@ public partial class SearchWindow : Window
     };
 
     /// <summary>
-    /// M4-T5: opens a private chat window with the row's user. The
-    /// button's Tag carries the SearchRow, so the click works
-    /// regardless of which row is selected. No friendship is required
-    /// (approved decision: any authenticated user may directly message
-    /// another, except blocked sender).
+    /// M4-T5: opens a private chat with the row's user. Round 3: the
+    /// chat opens in the MAIN window's embedded workspace (the
+    /// ChatWindow is found via OwnedUsername) instead of a separate
+    /// PrivateChatWindow; when no ChatWindow exists the legacy
+    /// standalone window is still used. The button's Tag carries the
+    /// SearchRow, so the click works regardless of which row is
+    /// selected. No friendship is required (approved decision: any
+    /// authenticated user may directly message another, except
+    /// blocked sender).
     /// </summary>
     private void PrivateChatButton_Click(
         object sender, RoutedEventArgs e)
@@ -299,11 +303,18 @@ public partial class SearchWindow : Window
         // The logged-in username is resolved from the owner ChatWindow
         // chain via the transport's authenticated state; the private
         // window only needs it for display of own lines.
-        string myUsername = Application.Current.Windows
+        ChatWindow? host = Application.Current.Windows
             .OfType<ChatWindow>()
-            .Select(w => w.OwnedUsername)
-            .FirstOrDefault(u => !string.IsNullOrEmpty(u))
-            ?? "";
+            .FirstOrDefault(w => !string.IsNullOrEmpty(w.OwnedUsername));
+
+        if (host is not null)
+        {
+            host.OpenPrivateChatFromSearch(row.Username);
+            Close();
+            return;
+        }
+
+        string myUsername = host?.OwnedUsername ?? "";
 
         var window = new PrivateChatWindow(
             _connection, myUsername, row.Username)
