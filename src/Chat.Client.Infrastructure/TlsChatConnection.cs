@@ -447,6 +447,26 @@ public sealed class TlsChatConnection : IChatTransport
     }
 
     /// <summary>
+    /// Round 5: sends groups.create with the selected member
+    /// usernames (additive optional Members field — backward
+    /// compatible with the M5-T1 server).
+    /// </summary>
+    public async Task<Contracts.GroupsCreateResult> CreateGroupWithMembersAsync(
+        string name,
+        IReadOnlyList<string> memberUsernames,
+        CancellationToken cancellationToken = default)
+    {
+        ChatMessage response = await SendProfileRequestAsync(
+            MessageTypes.GroupsCreate,
+            new Contracts.GroupsCreateRequest(name, memberUsernames),
+            cancellationToken);
+
+        return response.GetPayload<Contracts.GroupsCreateResult>()
+            ?? new Contracts.GroupsCreateResult(
+                false, "unavailable", "Empty response from server.", 0, "", 0);
+    }
+
+    /// <summary>
     /// Sends groups.list and awaits the correlated
     /// groups.list_result (15 s timeout). Round 3 UI.
     /// </summary>
