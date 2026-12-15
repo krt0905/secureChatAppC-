@@ -122,7 +122,12 @@
                          VerticalContentAlignment="Center"
                          KeyDown="RegisterInput_KeyDown"
                          AutomationProperties.AutomationId="RegisterPasswordBox"
-                         ToolTip="Nhập mật khẩu"/>
+                         ToolTip="Nhập mật khẩu (tối thiểu 12 ký tự)"/>
+
+            <TextBlock Text="Mật khẩu phải có từ 12 đến 128 ký tự."
+                       FontSize="11"
+                       Foreground="{DynamicResource SecondaryTextBrush}"
+                       Margin="0,4,0,0"/>
 
             <TextBlock Text="Xác nhận mật khẩu"
                        FontWeight="SemiBold"
