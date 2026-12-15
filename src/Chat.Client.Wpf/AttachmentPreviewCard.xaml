@@ -1,0 +1,75 @@
+<UserControl x:Class="Chat.Client.Wpf.AttachmentPreviewCard"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <!-- Post-M6 round 2 (feature 4): inline media preview for
+         attachment messages. Images render a decoded thumbnail,
+         video/audio render a MediaElement loaded from a local temp
+         copy (no autoplay), other files render a simple card. -->
+    <Border Background="{DynamicResource ListBackgroundBrush}"
+            BorderBrush="{DynamicResource ListBorderBrush}"
+            BorderThickness="1"
+            CornerRadius="6"
+            Padding="10,8"
+            Margin="0,2"
+            HorizontalAlignment="Left"
+            MaxWidth="360">
+        <StackPanel>
+            <StackPanel Orientation="Horizontal"
+                        VerticalAlignment="Center">
+                <TextBlock x:Name="KindIcon"
+                           Text="📎"
+                           FontSize="16"
+                           VerticalAlignment="Center"/>
+                <TextBlock x:Name="FileNameText"
+                           Margin="8,0,0,0"
+                           VerticalAlignment="Center"
+                           TextTrimming="CharacterEllipsis"
+                           MaxWidth="280"
+                           FontWeight="SemiBold"
+                           Foreground="{DynamicResource PrimaryTextBrush}"/>
+            </StackPanel>
+
+            <!-- Image thumbnail -->
+            <Image x:Name="ThumbnailImage"
+                   MaxHeight="180"
+                   MaxWidth="320"
+                   Stretch="Uniform"
+                   Margin="0,8,0,0"
+                   Visibility="Collapsed"
+                   AutomationProperties.AutomationId="AttachmentThumbnail"/>
+
+            <!-- Video / audio player (loaded from temp file, no autoplay) -->
+            <StackPanel x:Name="MediaPanel"
+                        Margin="0,8,0,0"
+                        Visibility="Collapsed">
+                <MediaElement x:Name="MediaElement"
+                              MaxHeight="180"
+                              MaxWidth="320"
+                              LoadedBehavior="Manual"
+                              UnloadedBehavior="Stop"
+                              Stretch="Uniform"
+                              MediaFailed="MediaElement_MediaFailed"
+                              MediaEnded="MediaElement_MediaEnded"
+                              AutomationProperties.AutomationId="AttachmentMedia"/>
+                <StackPanel Orientation="Horizontal"
+                            Margin="0,6,0,0">
+                    <Button x:Name="PlayPauseButton"
+                            Content="▶ Phát"
+                            Padding="10,4"
+                            Click="PlayPauseButton_Click"
+                            AutomationProperties.AutomationId="AttachmentMediaPlayPause"/>
+                    <TextBlock x:Name="MediaHintText"
+                               Margin="8,0,0,0"
+                               VerticalAlignment="Center"
+                               FontSize="11"
+                               Foreground="{DynamicResource SecondaryTextBrush}"/>
+                </StackPanel>
+            </StackPanel>
+
+            <TextBlock x:Name="HintText"
+                       Margin="0,6,0,0"
+                       FontSize="11"
+                       Foreground="{DynamicResource SecondaryTextBrush}"/>
+        </StackPanel>
+    </Border>
+</UserControl>
