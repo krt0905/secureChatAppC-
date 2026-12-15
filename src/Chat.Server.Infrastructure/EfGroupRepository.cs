@@ -1362,4 +1362,179 @@ public sealed class EfGroupRepository : IGroupRepository, IGroupInvitationReposi
 
         return groups;
     }
+
+    // ------------------------------------------------------------------
+    // Round 4 UI: DIRECT member addition (no invitation/approval)
+    // ------------------------------------------------------------------
+
+    /// <inheritdoc />
+    public async Task<GroupManagementOutcome> AddMemberAsync(
+        long conversationId,
+        long callerAccountId,
+        long targetAccountId,
+        CancellationToken cancellationToken = default)
+    {
+        // Self-add is rejected before touching the database (BR: the
+        // caller cannot add themselves — they are already a member).
+        if (callerAccountId == targetAccountId)
+            return GroupManagementOutcome.NotActiveMember;
+
+        return await _delivery.WithRevocationGateAsync(
+            conversationId,
+            async () => await AddMemberCoreAsync(
+                conversationId, callerAccountId, targetAccountId,
+                cancellationToken),
+            cancellationToken);
+    }
+
+    private async Task<GroupManagementOutcome> AddMemberCoreAsync(
+        long conversationId,
+        long callerAccountId,
+        long targetAccountId,
+        CancellationToken cancellationToken)
+    {
+        await using var context =
+            await _contextFactory.CreateDbContextAsync(cancellationToken);
+
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+
+        // Same serialization point and lock order as every other
+        // membership-mutating operation: conversations row FOR UPDATE
+        // FIRST, then validate, then INSERT. Two concurrent adds of
+        // the same target serialize on the row lock; the loser sees
+        // the winner's committed membership and returns AlreadyMember.
+        await using IDbContextTransaction transaction =
+            await context.Database.BeginTransactionAsync(cancellationToken);
+
+        try
+        {
+            if (!await LockLiveGroupAsync(
+                    context, conversationId, cancellationToken))
+            {
+                await transaction.RollbackAsync(CancellationToken.None);
+                return GroupManagementOutcome.GroupNotFound;
+            }
+
+            // Round 4 policy: the caller must be an ACTIVE member
+            // (ADMIN or MEMBER — the creator is an ADMIN). A former
+            // member (left_at != NULL) fails this check.
+            bool callerIsActive = await context.ConversationMembers
+                .AsNoTracking()
+                .AnyAsync(
+                    cm => cm.ConversationId == conversationId &&
+                          cm.AccountId == callerAccountId &&
+                          cm.LeftAt == null,
+                    cancellationToken);
+
+            if (!callerIsActive)
+            {
+                await transaction.RollbackAsync(CancellationToken.None);
+                return GroupManagementOutcome.NotMember;
+            }
+
+            // The target must not already be an ACTIVE member. A past
+            // membership (left_at != NULL) does not block — rejoin
+            // creates a NEW interval (old rows are never reactivated;
+            // UX_conversation_members_active would also reject that).
+            bool targetIsActive = await context.ConversationMembers
+                .AsNoTracking()
+                .AnyAsync(
+                    cm => cm.ConversationId == conversationId &&
+                          cm.AccountId == targetAccountId &&
+                          cm.LeftAt == null,
+                    cancellationToken);
+
+            if (targetIsActive)
+            {
+                await transaction.RollbackAsync(CancellationToken.None);
+                return GroupManagementOutcome.NotActiveMember;
+            }
+
+            // The target account must exist (FK would also catch this,
+            // but the explicit check maps to a clean status).
+            bool targetExists = await context.Accounts
+                .AsNoTracking()
+                .AnyAsync(a => a.Id == targetAccountId, cancellationToken);
+
+            if (!targetExists)
+            {
+                await transaction.RollbackAsync(CancellationToken.None);
+                return GroupManagementOutcome.TargetNotFound;
+            }
+
+            // MaxMembers capacity check. Under the conversation-row
+            // lock this count-then-insert sequence is race-free: any
+            // concurrent add blocks on the row lock until this
+            // transaction commits, then re-validates.
+            int activeMembers = await context.ConversationMembers
+                .CountAsync(
+                    cm => cm.ConversationId == conversationId &&
+                          cm.LeftAt == null,
+                    cancellationToken);
+
+            if (activeMembers >= GroupRules.MaxMembers)
+            {
+                await transaction.RollbackAsync(CancellationToken.None);
+                return GroupManagementOutcome.AdminLimitReached;
+            }
+
+            // History policy (decision M5-T3-D02 semantics): the new
+            // MEMBER membership reads history from the group's
+            // created_at when the group shares all history (the
+            // creator's membership has history_access_from NULL = full
+            // access), otherwise from the new membership's joined_at.
+            var groupEntity = await context.Conversations
+                .AsNoTracking()
+                .SingleAsync(c => c.Id == conversationId, cancellationToken);
+
+            bool creatorSharesAllHistory = await context.ConversationMembers
+                .AsNoTracking()
+                .AnyAsync(
+                    cm => cm.ConversationId == conversationId &&
+                          cm.AccountId == groupEntity.CreatedByAccountId &&
+                          cm.Role == RoleAdmin &&
+                          cm.LeftAt == null &&
+                          cm.HistoryAccessFrom == null,
+                    cancellationToken);
+
+            context.ConversationMembers.Add(new ConversationMemberEntity
+            {
+                ConversationId = conversationId,
+                AccountId = targetAccountId,
+                Role = RoleMember,
+                JoinedAt = now,
+                LeftAt = null,
+                HistoryAccessFrom = creatorSharesAllHistory
+                    ? groupEntity.CreatedAt
+                    : now,
+                LastReadMessageId = null
+            });
+
+            try
+            {
+                await context.SaveChangesAsync(cancellationToken);
+            }
+            catch (DbUpdateException ex) when (IsUniqueViolation(ex))
+            {
+                // Backstop: UX_conversation_members_active rejected a
+                // concurrent duplicate ACTIVE membership. Rolled back
+                // by the outer catch — mapped to a clean outcome.
+                await transaction.RollbackAsync(CancellationToken.None);
+                return GroupManagementOutcome.NotActiveMember;
+            }
+
+            // COMMIT while the delivery gate is held (O5): after this
+            // commit the new member is visible to delivery passes.
+            await transaction.CommitAsync(cancellationToken);
+
+            return GroupManagementOutcome.Success;
+        }
+        catch
+        {
+            // Any storage failure before COMMIT leaves the membership
+            // table exactly as it was.
+            await transaction.RollbackAsync(CancellationToken.None);
+            return GroupManagementOutcome.Failed;
+        }
+    }
 }
