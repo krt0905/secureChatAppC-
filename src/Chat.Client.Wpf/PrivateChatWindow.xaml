@@ -74,13 +74,31 @@
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
-        <TextBlock Grid.Row="0"
-                   x:Name="TitleText"
-                   Text="Trò chuyện riêng"
-                   FontSize="20"
-                   FontWeight="Bold"
-                   Foreground="{DynamicResource PrimaryTextBrush}"
-                   Margin="0,0,0,10"/>
+        <Grid Grid.Row="0" Margin="0,0,0,10">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+
+            <TextBlock Grid.Column="0"
+                       x:Name="TitleText"
+                       Text="Trò chuyện riêng"
+                       FontSize="20"
+                       FontWeight="Bold"
+                       VerticalAlignment="Center"
+                       Foreground="{DynamicResource PrimaryTextBrush}"/>
+
+            <!-- Post-M6 round 2: block this user directly from the
+                 private chat header (same server API as SearchWindow). -->
+            <Button Grid.Column="1"
+                    x:Name="BlockButton"
+                    Content="Chặn người dùng"
+                    VerticalAlignment="Center"
+                    Margin="10,0,0,0"
+                    Padding="10,5"
+                    AutomationProperties.AutomationId="PrivateBlockButton"
+                    Click="BlockButton_Click"/>
+        </Grid>
 
         <TextBlock Grid.Row="1"
                    x:Name="StatusText"
