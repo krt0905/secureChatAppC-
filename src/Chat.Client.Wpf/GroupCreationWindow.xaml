@@ -148,7 +148,6 @@
                          Grid.Column="0"
                          MaxLength="32"
                          VerticalContentAlignment="Center"
-                         KeyDown="InviteUsernameBox_KeyDown"
                          TextChanged="InviteUsernameBox_TextChanged"
                          ToolTip="Nhập một phần tên đăng nhập hoặc tên hiển thị, rồi nhấn Tìm"
                          AutomationProperties.AutomationId="InviteUsernameBox"/>
@@ -205,21 +204,24 @@
                                            FontSize="11"
                                            Foreground="{DynamicResource SecondaryTextBrush}"/>
                             </StackPanel>
+
+                            <!-- Post-M6 round 2: per-row invite button —
+                                 invites THIS row's user directly, no
+                                 selection + shared button round-trip. -->
+                            <Button Content="Mời vào"
+                                    Margin="8,0,0,0"
+                                    Padding="10,4"
+                                    VerticalAlignment="Center"
+                                    HorizontalAlignment="Right"
+                                    Style="{StaticResource SecondaryButtonStyle}"
+                                    Tag="{Binding}"
+                                    Click="InviteRowButton_Click"
+                                    ToolTip="Mời người dùng này vào nhóm vừa tạo"
+                                    AutomationProperties.AutomationId="InviteRowButton"/>
                         </StackPanel>
                     </DataTemplate>
                 </ListBox.ItemTemplate>
             </ListBox>
-
-            <Button x:Name="InviteButton"
-                    Content="Mời vào nhóm"
-                    Margin="0,10,0,0"
-                    Padding="14,6"
-                    HorizontalAlignment="Left"
-                    Style="{StaticResource SecondaryButtonStyle}"
-                    IsEnabled="False"
-                    Click="InviteButton_Click"
-                    ToolTip="Mời người dùng vào nhóm vừa tạo"
-                    AutomationProperties.AutomationId="InviteToGroupButton"/>
         </StackPanel>
 
         <TextBlock Grid.Row="5"
