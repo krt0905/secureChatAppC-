@@ -1313,4 +1313,53 @@ public sealed class EfGroupRepository : IGroupRepository, IGroupInvitationReposi
             throw;
         }
     }
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<GroupSummary>> ListActiveGroupsAsync(
+        long accountId,
+        CancellationToken cancellationToken = default)
+    {
+        await using var context =
+            await _contextFactory.CreateDbContextAsync(cancellationToken);
+
+        // Every live GROUP conversation where the caller is an ACTIVE
+        // member. The caller's own role comes from the membership row;
+        // the last-message preview comes from the newest live message
+        // in the conversation (any sender). Groups the caller left
+        // (left_at IS NOT NULL) and soft-deleted groups are excluded.
+        // ConversationEntity has no Messages navigation, so the
+        // preview is correlated through the messages set directly.
+        List<GroupSummary> groups = await context.ConversationMembers
+            .AsNoTracking()
+            .Where(m =>
+                m.AccountId == accountId &&
+                m.LeftAt == null &&
+                m.Conversation!.Type == TypeGroup &&
+                m.Conversation!.DeletedAt == null)
+            .Select(m => new GroupSummary(
+                m.ConversationId,
+                m.Conversation!.Name ?? string.Empty,
+                m.Role,
+                context.Messages
+                    .Where(msg =>
+                        msg.ConversationId == m.ConversationId &&
+                        msg.DeletedAt == null)
+                    .OrderByDescending(msg => msg.CreatedAt)
+                    .ThenByDescending(msg => msg.Id)
+                    .Select(msg => msg.Content)
+                    .FirstOrDefault(),
+                context.Messages
+                    .Where(msg =>
+                        msg.ConversationId == m.ConversationId &&
+                        msg.DeletedAt == null)
+                    .OrderByDescending(msg => msg.CreatedAt)
+                    .ThenByDescending(msg => msg.Id)
+                    .Select(msg => (DateTimeOffset?)msg.CreatedAt)
+                    .FirstOrDefault()))
+            .OrderByDescending(g => g.LastMessageAtUtc)
+            .ThenByDescending(g => g.ConversationId)
+            .ToListAsync(cancellationToken);
+
+        return groups;
+    }
 }
