@@ -50,6 +50,41 @@
                     Value="{DynamicResource OnPanelButtonForegroundBrush}"/>
         </Style>
 
+        <!-- POST-M6 Bug 3: compact icon-button styles for the sidebar.
+             Vector Path icons only (no external libs, no emoji), all
+             colors theme-aware via DynamicResource. -->
+        <Style x:Key="SidebarIconButtonStyle" TargetType="Button"
+               BasedOn="{StaticResource OnPanelButtonStyle}">
+            <Setter Property="Width" Value="40"/>
+            <Setter Property="Height" Value="40"/>
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="Margin" Value="0,0,6,6"/>
+            <Setter Property="HorizontalContentAlignment" Value="Center"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+        </Style>
+
+        <Style x:Key="SidebarIconStyle" TargetType="Path">
+            <Setter Property="Stroke"
+                    Value="{DynamicResource OnPanelButtonForegroundBrush}"/>
+            <Setter Property="StrokeThickness" Value="1.8"/>
+            <Setter Property="StrokeStartLineCap" Value="Round"/>
+            <Setter Property="StrokeEndLineCap" Value="Round"/>
+            <Setter Property="StrokeLineJoin" Value="Round"/>
+            <Setter Property="Width" Value="20"/>
+            <Setter Property="Height" Value="20"/>
+            <Setter Property="Stretch" Value="Uniform"/>
+            <Setter Property="HorizontalAlignment" Value="Center"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+        </Style>
+
+        <Style x:Key="SidebarGroupHeaderStyle" TargetType="TextBlock">
+            <Setter Property="Foreground"
+                    Value="{DynamicResource PanelMutedTextBrush}"/>
+            <Setter Property="FontSize" Value="11"/>
+            <Setter Property="FontWeight" Value="Bold"/>
+            <Setter Property="Margin" Value="0,10,0,6"/>
+        </Style>
+
         <Style TargetType="TextBox">
             <Setter Property="Background"
                     Value="{DynamicResource InputBackgroundBrush}"/>
@@ -96,112 +131,141 @@
                                Margin="0,0,0,10"/>
                 </StackPanel>
 
-                <Button x:Name="ThemeToggleButton"
-                        DockPanel.Dock="Bottom"
-                        Content="🌙 Chế độ tối"
-                        Margin="0,12,0,0"
-                        Padding="12,7"
-                        Style="{StaticResource OnPanelButtonStyle}"
-                        Click="ThemeToggleButton_Click"/>
+                <!-- POST-M6 Bug 3: icon sidebar grouped ACCOUNT / SOCIAL /
+                     MESSAGING / GROUP MANAGEMENT + Logout. Every button
+                     keeps its original x:Name, AutomationId and Click
+                     handler; icons are theme-aware vector Paths. -->
+                <StackPanel DockPanel.Dock="Bottom">
+                    <TextBlock Text="TÀI KHOẢN"
+                               Style="{StaticResource SidebarGroupHeaderStyle}"/>
+                    <WrapPanel>
+                        <Button x:Name="ProfileButton"
+                                Style="{StaticResource SidebarIconButtonStyle}"
+                                ToolTip="Hồ sơ của tôi"
+                                AutomationProperties.Name="Hồ sơ của tôi"
+                                AutomationProperties.AutomationId="ProfileButton"
+                                Click="ProfileButton_Click">
+                            <Path Style="{StaticResource SidebarIconStyle}" Data="M12,12 A4,4 0 1,0 12,4 A4,4 0 1,0 12,12 M4,21 C4,16.6 7.6,14.5 12,14.5 C16.4,14.5 20,16.6 20,21"/>
+                        </Button>
+                        <Button x:Name="ThemeToggleButton"
+                                Style="{StaticResource SidebarIconButtonStyle}"
+                                ToolTip="Chuyển chế độ sáng/tối"
+                                AutomationProperties.Name="Chuyển chế độ sáng/tối"
+                                Click="ThemeToggleButton_Click">
+                            <Path x:Name="ThemeIcon" Style="{StaticResource SidebarIconStyle}" Data="M20,13 A8,8 0 1,1 11,4 A6.5,6.5 0 0,0 20,13"/>
+                        </Button>
+                    </WrapPanel>
 
-                <Button x:Name="ConversationsButton"
-                        DockPanel.Dock="Bottom"
-                        Content="Cuộc trò chuyện"
-                        Margin="0,12,0,0"
-                        Padding="12,7"
-                        Style="{StaticResource OnPanelButtonStyle}"
-                        AutomationProperties.AutomationId="ConversationsButton"
-                        Click="ConversationsButton_Click"/>
+                    <TextBlock Text="MẠNG XÃ HỘI"
+                               Style="{StaticResource SidebarGroupHeaderStyle}"/>
+                    <WrapPanel>
+                        <Button x:Name="FriendListButton"
+                                Style="{StaticResource SidebarIconButtonStyle}"
+                                ToolTip="Danh sách bạn bè"
+                                AutomationProperties.Name="Danh sách bạn bè"
+                                AutomationProperties.AutomationId="FriendListButton"
+                                Click="FriendListButton_Click">
+                            <Path Style="{StaticResource SidebarIconStyle}" Data="M9,11 A3.5,3.5 0 1,0 9,4 A3.5,3.5 0 1,0 9,11 M2,20 C2,16.1 5.1,14 9,14 C12.9,14 16,16.1 16,20 M16,4.5 A3.5,3.5 0 0,1 16,11 M18,14.3 C20.5,15 22,16.9 22,20"/>
+                        </Button>
+                        <Button x:Name="FriendRequestsButton"
+                                Style="{StaticResource SidebarIconButtonStyle}"
+                                ToolTip="Lời mời kết bạn"
+                                AutomationProperties.Name="Lời mời kết bạn"
+                                AutomationProperties.AutomationId="FriendRequestsButton"
+                                Click="FriendRequestsButton_Click">
+                            <Path Style="{StaticResource SidebarIconStyle}" Data="M9,11 A3.5,3.5 0 1,0 9,4 A3.5,3.5 0 1,0 9,11 M2,20 C2,16.1 5.1,14 9,14 C11,14 12.8,14.5 14.1,15.5 M18,8 L18,14 M15,11 L21,11"/>
+                        </Button>
+                        <Button x:Name="BlockedListButton"
+                                Style="{StaticResource SidebarIconButtonStyle}"
+                                ToolTip="Người dùng bị chặn"
+                                AutomationProperties.Name="Người dùng bị chặn"
+                                AutomationProperties.AutomationId="BlockedListButton"
+                                Click="BlockedListButton_Click">
+                            <Path Style="{StaticResource SidebarIconStyle}" Data="M12,21 A9,9 0 1,0 12,3 A9,9 0 1,0 12,21 M5.6,5.6 L18.4,18.4"/>
+                        </Button>
+                        <Button x:Name="SearchUsersButton"
+                                Style="{StaticResource SidebarIconButtonStyle}"
+                                ToolTip="Tìm người dùng"
+                                AutomationProperties.Name="Tìm người dùng"
+                                AutomationProperties.AutomationId="SearchUsersButton"
+                                Click="SearchUsersButton_Click">
+                            <Path Style="{StaticResource SidebarIconStyle}" Data="M10.5,17 A6.5,6.5 0 1,0 10.5,4 A6.5,6.5 0 1,0 10.5,17 M15.5,15.5 L21,21"/>
+                        </Button>
+                    </WrapPanel>
 
-                <Button x:Name="CreateGroupButton"
-                        DockPanel.Dock="Bottom"
-                        Content="Tạo nhóm"
-                        Margin="0,12,0,0"
-                        Padding="12,7"
-                        Style="{StaticResource OnPanelButtonStyle}"
-                        AutomationProperties.AutomationId="CreateGroupSidebarButton"
-                        Click="CreateGroupButton_Click"/>
+                    <TextBlock Text="NHẮN TIN"
+                               Style="{StaticResource SidebarGroupHeaderStyle}"/>
+                    <WrapPanel>
+                        <Button x:Name="ConversationsButton"
+                                Style="{StaticResource SidebarIconButtonStyle}"
+                                ToolTip="Cuộc trò chuyện"
+                                AutomationProperties.Name="Cuộc trò chuyện"
+                                AutomationProperties.AutomationId="ConversationsButton"
+                                Click="ConversationsButton_Click">
+                            <Path Style="{StaticResource SidebarIconStyle}" Data="M4,5 L20,5 L20,16 L9,16 L4,20 Z"/>
+                        </Button>
+                        <Button x:Name="GroupChatButton"
+                                Style="{StaticResource SidebarIconButtonStyle}"
+                                ToolTip="Chat nhóm"
+                                AutomationProperties.Name="Chat nhóm"
+                                AutomationProperties.AutomationId="GroupChatButton"
+                                Click="GroupChatButton_Click">
+                            <Path Style="{StaticResource SidebarIconStyle}" Data="M3,5 L15,5 L15,14 L7,14 L3,17 Z M13,9 L21,9 L21,17 L17,17 L17,20 L14,17"/>
+                        </Button>
+                    </WrapPanel>
 
-                <Button x:Name="SearchUsersButton"
-                        DockPanel.Dock="Bottom"
-                        Content="Tìm người dùng"
-                        Margin="0,12,0,0"
-                        Padding="12,7"
-                        Style="{StaticResource OnPanelButtonStyle}"
-                        AutomationProperties.AutomationId="SearchUsersButton"
-                        Click="SearchUsersButton_Click"/>
+                    <TextBlock Text="QUẢN LÝ NHÓM"
+                               Style="{StaticResource SidebarGroupHeaderStyle}"/>
+                    <WrapPanel>
+                        <Button x:Name="CreateGroupButton"
+                                Style="{StaticResource SidebarIconButtonStyle}"
+                                ToolTip="Tạo nhóm"
+                                AutomationProperties.Name="Tạo nhóm"
+                                AutomationProperties.AutomationId="CreateGroupSidebarButton"
+                                Click="CreateGroupButton_Click">
+                            <Path Style="{StaticResource SidebarIconStyle}" Data="M4,5 L16,5 L16,14 L8,14 L4,17 Z M20,7 L20,13 M17,10 L23,10"/>
+                        </Button>
+                        <Button x:Name="GroupInvitationsButton"
+                                Style="{StaticResource SidebarIconButtonStyle}"
+                                ToolTip="Lời mời vào nhóm"
+                                AutomationProperties.Name="Lời mời vào nhóm"
+                                AutomationProperties.AutomationId="GroupInvitationsButton"
+                                Click="GroupInvitationsButton_Click">
+                            <Path Style="{StaticResource SidebarIconStyle}" Data="M3,6 L17,6 L17,15 L9,15 L3,19 Z M20,4 L20,10 M17,7 L23,7"/>
+                        </Button>
+                        <Button x:Name="GroupApprovalsButton"
+                                Style="{StaticResource SidebarIconButtonStyle}"
+                                ToolTip="Phê duyệt thành viên"
+                                AutomationProperties.Name="Phê duyệt thành viên"
+                                AutomationProperties.AutomationId="GroupApprovalsButton"
+                                Click="GroupApprovalsButton_Click">
+                            <Path Style="{StaticResource SidebarIconStyle}" Data="M3,6 L17,6 L17,15 L9,15 L3,19 Z M18,17 L20.5,19.5 L25,14"/>
+                        </Button>
+                    </WrapPanel>
 
-                <Button x:Name="FriendRequestsButton"
-                        DockPanel.Dock="Bottom"
-                        Content="Lời mời kết bạn"
-                        Margin="0,12,0,0"
-                        Padding="12,7"
-                        Style="{StaticResource OnPanelButtonStyle}"
-                        AutomationProperties.AutomationId="FriendRequestsButton"
-                        Click="FriendRequestsButton_Click"/>
-
-                <Button x:Name="GroupInvitationsButton"
-                        DockPanel.Dock="Bottom"
-                        Content="Lời mời vào nhóm"
-                        Margin="0,12,0,0"
-                        Padding="12,7"
-                        Style="{StaticResource OnPanelButtonStyle}"
-                        AutomationProperties.AutomationId="GroupInvitationsButton"
-                        Click="GroupInvitationsButton_Click"/>
-
-                <Button x:Name="GroupApprovalsButton"
-                        DockPanel.Dock="Bottom"
-                        Content="Phê duyệt thành viên"
-                        Margin="0,12,0,0"
-                        Padding="12,7"
-                        Style="{StaticResource OnPanelButtonStyle}"
-                        AutomationProperties.AutomationId="GroupApprovalsButton"
-                        Click="GroupApprovalsButton_Click"/>
-
-                <Button x:Name="GroupChatButton"
-                        DockPanel.Dock="Bottom"
-                        Content="Chat nhóm"
-                        Margin="0,12,0,0"
-                        Padding="12,7"
-                        Style="{StaticResource OnPanelButtonStyle}"
-                        AutomationProperties.AutomationId="GroupChatButton"
-                        Click="GroupChatButton_Click"/>
-
-                <Button x:Name="FriendListButton"
-                        DockPanel.Dock="Bottom"
-                        Content="Danh sách bạn bè"
-                        Margin="0,12,0,0"
-                        Padding="12,7"
-                        Style="{StaticResource OnPanelButtonStyle}"
-                        AutomationProperties.AutomationId="FriendListButton"
-                        Click="FriendListButton_Click"/>
-
-                <Button x:Name="BlockedListButton"
-                        DockPanel.Dock="Bottom"
-                        Content="Người dùng bị chặn"
-                        Margin="0,12,0,0"
-                        Padding="12,7"
-                        Style="{StaticResource OnPanelButtonStyle}"
-                        AutomationProperties.AutomationId="BlockedListButton"
-                        Click="BlockedListButton_Click"/>
-
-                <Button x:Name="ProfileButton"
-                        DockPanel.Dock="Bottom"
-                        Content="Hồ sơ của tôi"
-                        Margin="0,12,0,0"
-                        Padding="12,7"
-                        Style="{StaticResource OnPanelButtonStyle}"
-                        AutomationProperties.AutomationId="ProfileButton"
-                        Click="ProfileButton_Click"/>
-
-                <Button x:Name="LogoutButton"
-                        DockPanel.Dock="Bottom"
-                        Content="Đăng xuất"
-                        Margin="0,12,0,0"
-                        Padding="12,7"
-                        FontWeight="SemiBold"
-                        AutomationProperties.AutomationId="LogoutButton"
-                        Click="LogoutButton_Click"/>
+                    <Button x:Name="LogoutButton"
+                            Margin="0,14,0,0"
+                            Padding="10,7"
+                            HorizontalAlignment="Stretch"
+                            FontWeight="SemiBold"
+                            ToolTip="Đăng xuất khỏi tài khoản"
+                            AutomationProperties.Name="Đăng xuất"
+                            AutomationProperties.AutomationId="LogoutButton"
+                            Click="LogoutButton_Click">
+                        <StackPanel Orientation="Horizontal">
+                            <Path Width="16" Height="16"
+                                  Stroke="{DynamicResource AccentForegroundBrush}"
+                                  StrokeThickness="1.8"
+                                  StrokeStartLineCap="Round"
+                                  StrokeEndLineCap="Round"
+                                  StrokeLineJoin="Round"
+                                  Stretch="Uniform"
+                                  Data="M14,4 L5,4 L5,20 L14,20 M11,12 L21,12 M17,8 L21,12 L17,16"/>
+                            <TextBlock Text="Đăng xuất" Margin="8,0,0,0"
+                                       VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Button>
+                </StackPanel>
 
                 <ListBox x:Name="OnlineUsersList"
                          Background="{DynamicResource PanelItemBackgroundBrush}"
