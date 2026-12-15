@@ -349,6 +349,10 @@ public class ConversationsListHandlerTests : IDisposable
         public Task<AttachmentMessageScope?> FindAttachmentMessageScopeAsync(
             long messageId, CancellationToken cancellationToken = default)
             => Task.FromResult<AttachmentMessageScope?>(null);
+
+        public Task<bool> HideConversationAsync(
+            long conversationId, long accountId, CancellationToken cancellationToken = default)
+            => Task.FromResult(true);
     }
 
     /// <summary>Dictionary-backed IAccountRepository fake.</summary>
