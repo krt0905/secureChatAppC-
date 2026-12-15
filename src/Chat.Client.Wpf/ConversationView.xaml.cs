@@ -132,6 +132,13 @@ public partial class ConversationView : UserControl
         BlockButton.Visibility = isPrivate ? Visibility.Visible : Visibility.Collapsed;
         ManagementRow.Visibility = isPrivate ? Visibility.Collapsed : Visibility.Visible;
 
+        // Round 4: group header shows View Members + Leave Group icons;
+        // private conversations never do (no block icon in groups).
+        ViewMembersButton.Visibility = isPrivate
+            ? Visibility.Collapsed : Visibility.Visible;
+        LeaveGroupHeaderButton.Visibility = isPrivate
+            ? Visibility.Collapsed : Visibility.Visible;
+
         StatusText.Text = "";
         HistoryButton.Content = "Tải tin nhắn cũ hơn";
         HistoryButton.Visibility = Visibility.Visible;
@@ -639,6 +646,43 @@ public partial class ConversationView : UserControl
     // ------------------------------------------------------------------
     // Group management (group mode only)
     // ------------------------------------------------------------------
+
+    /// <summary>Raised after the member list changes (a member was
+    /// added from the View Members window) so the host can refresh
+    /// its sidebar.</summary>
+    public event EventHandler? MembersChanged;
+
+    /// <summary>The group conversation currently rendered (null in
+    /// private mode or before the first message).</summary>
+    public long? CurrentGroupId =>
+        _mode == ConversationMode.Group ? _conversationId : null;
+
+    /// <summary>The group name currently rendered (empty in private
+    /// mode).</summary>
+    public string CurrentGroupName => _groupName;
+
+    /// <summary>Round 4: opens the "Thành viên nhóm" window for the
+    /// current group. The window lists ACTIVE members and offers the
+    /// direct "Thêm thành viên" flow (no invitation/approval).</summary>
+    private void ViewMembersButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_conversationId.HasValue ||
+            _mode != ConversationMode.Group)
+        {
+            return;
+        }
+
+        var window = new GroupMembersWindow(
+            _connection, _conversationId.Value, _groupName, _myUsername)
+        {
+            Owner = Window.GetWindow(this)
+        };
+
+        window.MembersChanged += (_, _) =>
+            MembersChanged?.Invoke(this, EventArgs.Empty);
+
+        window.ShowDialog();
+    }
 
     private async void LeaveButton_Click(object sender, RoutedEventArgs e)
     {
