@@ -464,6 +464,26 @@ public sealed class TlsChatConnection : IChatTransport
     }
 
     /// <summary>
+    /// Sends groups.add_member and awaits the correlated
+    /// groups.add_member_result (15 s timeout). Round 4 UI: DIRECT
+    /// member addition (no invitation/approval).
+    /// </summary>
+    public async Task<Contracts.GroupsAddMemberResult> AddGroupMemberAsync(
+        long conversationId,
+        string targetUsername,
+        CancellationToken cancellationToken = default)
+    {
+        ChatMessage response = await SendProfileRequestAsync(
+            MessageTypes.GroupsAddMember,
+            new Contracts.GroupsAddMemberRequest(conversationId, targetUsername),
+            cancellationToken);
+
+        return response.GetPayload<Contracts.GroupsAddMemberResult>()
+            ?? new Contracts.GroupsAddMemberResult(
+                false, "unavailable", "Empty response from server.", 0, "");
+    }
+
+    /// <summary>
     /// Sends groups.invite and awaits the correlated
     /// groups.invitation_result (15 s timeout). M5-T2.
     /// </summary>
