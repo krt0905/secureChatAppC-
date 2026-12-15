@@ -36,11 +36,12 @@ public partial class GroupChatWindow : Window
     private static readonly string[] AllowedExtensions =
     {
         ".jpg", ".jpeg", ".png", ".webp", ".pdf",
-        ".txt", ".docx", ".xlsx", ".pptx"
+        ".txt", ".docx", ".xlsx", ".pptx",
+        ".mp4", ".mp3", ".wav"
     };
 
     private const string AttachmentDialogFilter =
-        "Tất cả tệp được phép|*.jpg;*.jpeg;*.png;*.webp;*.pdf;*.txt;*.docx;*.xlsx;*.pptx|Tất cả tệp|*.*";
+        "Tất cả tệp được phép|*.jpg;*.jpeg;*.png;*.webp;*.pdf;*.txt;*.docx;*.xlsx;*.pptx;*.mp4;*.mp3;*.wav|Tất cả tệp|*.*";
 
     private readonly IChatTransport _connection;
     private readonly string _myUsername;
