@@ -472,6 +472,10 @@ public class GroupsCreateHandlerTests : IDisposable
             long conversationId, long adminId,
             CancellationToken cancellationToken = default)
             => throw new NotSupportedException();
+
+        public Task<IReadOnlyList<GroupSummary>> ListActiveGroupsAsync(
+            long accountId, CancellationToken cancellationToken = default)
+            => Task.FromResult<IReadOnlyList<GroupSummary>>([]);
     }
 
     /// <summary>Dictionary-backed IAccountRepository fake with only
