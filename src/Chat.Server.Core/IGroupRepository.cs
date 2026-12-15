@@ -77,6 +77,17 @@ public sealed record CreatedGroup(
     DateTimeOffset CreatedAtUtc);
 
 /// <summary>
+/// One GROUP conversation the caller is an ACTIVE member of
+/// (Round 3 UI sidebar). Role is the caller's own role in the group.
+/// </summary>
+public sealed record GroupSummary(
+    long ConversationId,
+    string Name,
+    string Role,
+    string? LastMessagePreview,
+    DateTimeOffset? LastMessageAtUtc);
+
+/// <summary>
 /// Group persistence contract (M5-T1, P0 GROUP-01). Implemented by
 /// <c>EfGroupRepository</c> (Chat.Server.Infrastructure).
 ///
@@ -215,6 +226,18 @@ public interface IGroupRepository
     Task<GroupManagementOutcome> DeleteGroupAsync(
         long conversationId,
         long adminId,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Lists every live GROUP conversation in which
+    /// <paramref name="accountId"/> is an ACTIVE member (Round 3 UI
+    /// sidebar). Returns the caller's own role, a last-message
+    /// preview and the last activity timestamp per group, ordered by
+    /// last activity (newest first, ties broken by conversation id).
+    /// Groups the caller left or that were soft-deleted are excluded.
+    /// </summary>
+    Task<IReadOnlyList<GroupSummary>> ListActiveGroupsAsync(
+        long accountId,
         CancellationToken cancellationToken = default);
 }
 
