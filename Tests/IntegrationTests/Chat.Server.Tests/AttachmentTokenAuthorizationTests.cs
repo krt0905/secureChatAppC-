@@ -1201,6 +1201,12 @@ public class AttachmentTokenAuthorizationTests : IDisposable
             CancellationToken cancellationToken = default)
             => throw new NotSupportedException();
 
+        public Task<(GroupCreationStatus, CreatedGroup?)> CreateGroupWithMembersAsync(
+            long creatorAccountId, string name,
+            IReadOnlyList<long> memberAccountIds,
+            CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+
         public Task<CreatedGroup?> FindGroupByIdAsync(
             long conversationId,
             CancellationToken cancellationToken = default)
