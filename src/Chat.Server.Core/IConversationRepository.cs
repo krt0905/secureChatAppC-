@@ -134,6 +134,22 @@ public interface IConversationRepository
     Task<AttachmentMessageScope?> FindAttachmentMessageScopeAsync(
         long messageId,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Hides ONE conversation for the CALLER only (Round 3 UI): the
+    /// conversation row, its members, its history and its attachments
+    /// are never touched; other participants are unaffected. The
+    /// hidden conversation stops appearing in
+    /// <see cref="ListPrivateConversationsAsync"/> until a NEW message
+    /// arrives (hidden_at &lt; newest message created_at). Idempotent:
+    /// hiding an already-hidden conversation refreshes the timestamp.
+    /// Returns false when the conversation does not exist, is
+    /// soft-deleted, or the caller is not an ACTIVE member.
+    /// </summary>
+    Task<bool> HideConversationAsync(
+        long conversationId,
+        long accountId,
+        CancellationToken cancellationToken = default);
 }
 
 /// <summary>
