@@ -429,6 +429,20 @@ public class GroupsCreateHandlerTests : IDisposable
             return Task.FromResult((NextStatus, NextGroup));
         }
 
+        public Task<(GroupCreationStatus, CreatedGroup?)> CreateGroupWithMembersAsync(
+            long creatorAccountId,
+            string name,
+            IReadOnlyList<long> memberAccountIds,
+            CancellationToken cancellationToken = default)
+        {
+            if (ThrowOnCreate)
+                throw new InvalidOperationException("boom");
+
+            CreateCalls.Add(new CreateCall(creatorAccountId, name));
+
+            return Task.FromResult((NextStatus, NextGroup));
+        }
+
         public Task<CreatedGroup?> FindGroupByIdAsync(
             long conversationId, CancellationToken cancellationToken = default)
             => throw new NotSupportedException();
