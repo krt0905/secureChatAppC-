@@ -109,6 +109,11 @@ public static class ServerServiceConfig
         // type — groups.list).
         services.AddSingleton<GroupsListHandler>();
 
+        // Round 4 UI: DIRECT member addition (one message type —
+        // groups.add_member). No invitation/approval; the caller must
+        // be an ACTIVE member and the target becomes MEMBER at once.
+        services.AddSingleton<GroupsAddMemberHandler>();
+
         // M5-T2: group invitations (one message type each —
         // groups.invite, groups.list_invitations,
         // groups.respond_invitation).
@@ -207,6 +212,7 @@ public static class ServerServiceConfig
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<GroupsCreateHandler>());
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<ConversationsHideHandler>());
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<GroupsListHandler>());
+        services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<GroupsAddMemberHandler>());
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<GroupInviteHandler>());
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<GroupListInvitationsHandler>());
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<GroupRespondInvitationHandler>());
