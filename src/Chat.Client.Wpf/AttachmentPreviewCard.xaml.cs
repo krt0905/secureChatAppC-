@@ -8,12 +8,13 @@ using System.Windows.Media.Imaging;
 namespace Chat.Client.Wpf;
 
 /// <summary>
-/// Post-M6 round 2 (feature 4): inline preview for one attachment
+/// Round 3 UI (feature F): inline preview for one attachment
 /// message. The card is created with the message id and the original
 /// file name; the owning window calls <see cref="LoadPreviewAsync"/>
 /// with a delegate that downloads the authorized content to a local
-/// file (image thumbnails decode in memory; video/audio need a
-/// seekable local file for MediaElement).
+/// file. IMAGE attachments render a decoded thumbnail; VIDEO, AUDIO
+/// and OTHER files render as plain attachment cards — inline media
+/// playback was removed in Round 3, so no MediaElement is used.
 ///
 /// Safety: the file name is display metadata only — it is never used
 /// to build a server path. Temp files live in the user's temp folder
@@ -28,7 +29,6 @@ public partial class AttachmentPreviewCard : UserControl
     private readonly PreviewKind _kind;
     private readonly Func<long, string, Task<string?>> _downloadToTempFile;
     private string? _tempFilePath;
-    private bool _mediaLoaded;
     private bool _previewLoaded;
     private bool _disposed;
 
@@ -80,13 +80,11 @@ public partial class AttachmentPreviewCard : UserControl
                 break;
             case PreviewKind.Video:
                 KindIcon.Text = "🎬";
-                MediaHintText.Text = "Video";
-                HintText.Text = "Đang tải bản xem trước…";
+                HintText.Text = "Tệp video — nhấp đúp vào tin nhắn để tải về.";
                 break;
             case PreviewKind.Audio:
                 KindIcon.Text = "🎵";
-                MediaHintText.Text = "Audio";
-                HintText.Text = "Đang tải bản xem trước…";
+                HintText.Text = "Tệp âm thanh — nhấp đúp vào tin nhắn để tải về.";
                 break;
             default:
                 KindIcon.Text = "📎";
@@ -97,10 +95,11 @@ public partial class AttachmentPreviewCard : UserControl
 
     /// <summary>Downloads the attachment and renders the preview.
     /// Never blocks the UI thread; failures degrade to the plain
-    /// file-card look.</summary>
+    /// file-card look. Only IMAGE attachments download a preview —
+    /// video/audio/file cards never fetch content.</summary>
     public async void LoadPreviewAsync()
     {
-        if (_kind == PreviewKind.File || _disposed || _previewLoaded)
+        if (_kind != PreviewKind.Image || _disposed || _previewLoaded)
             return;
 
         _previewLoaded = true;
@@ -116,17 +115,7 @@ public partial class AttachmentPreviewCard : UserControl
             }
 
             _tempFilePath = path;
-
-            switch (_kind)
-            {
-                case PreviewKind.Image:
-                    RenderImage(path);
-                    break;
-                case PreviewKind.Video:
-                case PreviewKind.Audio:
-                    PrepareMedia(path);
-                    break;
-            }
+            RenderImage(path);
         }
         catch (Exception ex) when (
             ex is IOException ||
@@ -163,59 +152,6 @@ public partial class AttachmentPreviewCard : UserControl
         HintText.Text = "";
     }
 
-    private void PrepareMedia(string path)
-    {
-        // MediaElement requires a seekable local stream; the temp file
-        // provides one. LoadedBehavior=Manual → no autoplay.
-        MediaElement.Source = new Uri(path);
-        _mediaLoaded = true;
-        HintText.Text = "";
-    }
-
-    private void PlayPauseButton_Click(object sender, RoutedEventArgs e)
-    {
-        if (!_mediaLoaded)
-            return;
-
-        if (MediaElement.CanPause &&
-            MediaElement.Position < MediaElement.NaturalDuration &&
-            MediaElement.Clock is null &&
-            IsPlaying())
-        {
-            MediaElement.Pause();
-            PlayPauseButton.Content = "▶ Phát";
-        }
-        else
-        {
-            MediaElement.Play();
-            PlayPauseButton.Content = "⏸ Tạm dừng";
-        }
-    }
-
-    private bool IsPlaying()
-    {
-        // MediaElement has no IsPlaying property; approximate via the
-        // clock-less manual mode and a non-zero position with a live
-        // duration. Simplest robust check: try Pause semantics via
-        // position tracking is overkill — use the button state.
-        return PlayPauseButton.Content is string s && s.StartsWith("⏸");
-    }
-
-    private void MediaElement_MediaFailed(object? sender, ExceptionRoutedEventArgs e)
-    {
-        // Codec missing / unsupported container → graceful fallback.
-        MediaPanel.Visibility = Visibility.Collapsed;
-        HintText.Text = "Không phát được tệp này (thiếu bộ giải mã?). " +
-            "Nhấp đúp để tải về.";
-        PlayPauseButton.Content = "▶ Phát";
-    }
-
-    private void MediaElement_MediaEnded(object? sender, RoutedEventArgs e)
-    {
-        PlayPauseButton.Content = "▶ Phát";
-        MediaElement.Position = TimeSpan.Zero;
-    }
-
     private void CleanupTempFile()
     {
         if (_disposed)
@@ -225,12 +161,6 @@ public partial class AttachmentPreviewCard : UserControl
 
         try
         {
-            if (_mediaLoaded)
-            {
-                MediaElement.Close();
-                _mediaLoaded = false;
-            }
-
             if (_tempFilePath is not null &&
                 File.Exists(_tempFilePath))
             {
