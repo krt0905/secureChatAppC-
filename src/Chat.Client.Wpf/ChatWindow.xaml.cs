@@ -737,6 +737,15 @@ public partial class ChatWindow : Window
         }
     }
 
+    /// <summary>Round 3: entry point used by SearchWindow so a search
+    /// result opens in the embedded workspace instead of a separate
+    /// window. The conversation id is resolved lazily (the canonical
+    /// PRIVATE conversation may not exist yet).</summary>
+    internal void OpenPrivateChatFromSearch(string username)
+    {
+        OpenPrivateChat(username);
+    }
+
     /// <summary>Re-renders the BẠN BÈ rows with the current presence
     /// set (keeps unread badges intact).</summary>
     private void UpdateFriendPresence()
