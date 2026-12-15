@@ -6,6 +6,7 @@ namespace Chat.Server.Core.Files;
 /// Approved P0 extension allowlist (DECISION_OVERRIDES, M6-T2a):
 /// - Images:    .jpg .jpeg .png .webp
 /// - Documents: .pdf .txt .docx .xlsx .pptx
+/// - Media (post-M6 round 2): .mp4 .mp3 .wav
 ///
 /// IMPORTANT — this allowlist is NOT malware detection and is NOT
 /// proof that a file is safe. It only limits which file kinds may be
@@ -27,6 +28,7 @@ public static class AttachmentTypePolicy
     [
         ".jpg", ".jpeg", ".png", ".webp",
         ".pdf", ".txt", ".docx", ".xlsx", ".pptx",
+        ".mp4", ".mp3", ".wav",
     ];
 
     /// <summary>
@@ -42,6 +44,9 @@ public static class AttachmentTypePolicy
             [".docx"] = "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
             [".xlsx"] = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             [".pptx"] = "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+            [".mp4"] = "video/mp4",
+            [".mp3"] = "audio/mpeg",
+            [".wav"] = "audio/wav",
         };
 
     /// <summary>
