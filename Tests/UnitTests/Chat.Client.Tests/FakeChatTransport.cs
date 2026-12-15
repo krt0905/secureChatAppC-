@@ -893,6 +893,34 @@ internal sealed class FakeChatTransport : IChatTransport
                 true, "ok", "Group created.", 1, name, 1));
     }
 
+    // Round 5: create-with-members fake. Records the selected
+    // usernames and returns the configured result.
+    public List<string>? LastCreatedMembers { get; private set; }
+
+    public Task<Contracts.GroupsCreateResult> CreateGroupWithMembersAsync(
+        string name,
+        IReadOnlyList<string> memberUsernames,
+        CancellationToken cancellationToken = default)
+    {
+        ChatMessage request = ChatPayload.Create(
+            MessageTypes.GroupsCreate,
+            new Contracts.GroupsCreateRequest(name, memberUsernames));
+
+        Sent.Add(request);
+
+        LastCreatedMembers = memberUsernames.ToList();
+
+        if (FailPrivateRequests)
+        {
+            return Task.FromResult(new Contracts.GroupsCreateResult(
+                false, "unauthorized", "Authentication required.", 0, "", 0));
+        }
+
+        return Task.FromResult(GroupCreateResult ??
+            new Contracts.GroupsCreateResult(
+                true, "ok", "Group created.", 1, name, 1));
+    }
+
     // Round 3 UI: per-user conversation hide fake. Records the hidden
     // conversation id and returns the configured result (or an
     // unauthorized failure when FailPrivateRequests is set).
