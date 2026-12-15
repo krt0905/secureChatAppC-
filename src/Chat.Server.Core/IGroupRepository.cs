@@ -114,6 +114,28 @@ public interface IGroupRepository
         CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Round 5: creates a GROUP conversation with the creator as
+    /// ACTIVE ADMIN and every account in
+    /// <paramref name="memberAccountIds"/> as an ACTIVE MEMBER — all
+    /// rows in ONE transaction (conversation + every membership commit
+    /// together or not at all; a failure leaves no partial group).
+    /// The caller (handler) has already validated the name, resolved
+    /// the member account ids, rejected duplicates/self-selection and
+    /// enforced <see cref="GroupRules.MaxMembers"/> (50, including the
+    /// creator); the repository re-checks the count as defense in
+    /// depth. History-access semantics match M5-T1: the creator's
+    /// membership keeps history_access_from NULL (full history);
+    /// selected members get history_access_from = group creation time
+    /// (they can read the group's history from its beginning — the
+    /// group is brand new, so there is nothing older to exclude).
+    /// </summary>
+    Task<(GroupCreationStatus Status, CreatedGroup? Group)> CreateGroupWithMembersAsync(
+        long creatorAccountId,
+        string name,
+        IReadOnlyList<long> memberAccountIds,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Returns the live (not soft-deleted) GROUP conversation with
     /// the given id, or null when it does not exist, is PRIVATE, or
     /// is soft-deleted. Used by tests and future group operations.
