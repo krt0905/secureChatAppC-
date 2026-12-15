@@ -430,7 +430,7 @@ internal sealed class Round3ConversationFake : IConversationRepository
 }
 
 /// <summary>IGroupRepository fake recording list calls.</summary>
-internal sealed class Round3GroupFake : IGroupRepository
+internal sealed partial class Round3GroupFake : IGroupRepository
 {
     public IReadOnlyList<GroupSummary> ListResult { get; set; } = [];
 
@@ -444,7 +444,7 @@ internal sealed class Round3GroupFake : IGroupRepository
 
     public Task<CreatedGroup?> FindGroupByIdAsync(
         long conversationId, CancellationToken cancellationToken = default)
-        => throw new NotSupportedException();
+        => Task.FromResult(FindGroupResult);
 
     public Task<string?> GetActiveMemberRoleAsync(
         long conversationId, long accountId, CancellationToken cancellationToken = default)
@@ -487,5 +487,23 @@ internal sealed class Round3GroupFake : IGroupRepository
 
         ListCalls.Add(accountId);
         return Task.FromResult(ListResult);
+    }
+
+    public Task<GroupManagementOutcome> AddMemberAsync(
+        long conversationId, long callerAccountId, long targetAccountId,
+        CancellationToken cancellationToken = default)
+    {
+        AddCalls.Add((conversationId, callerAccountId, targetAccountId));
+        return Task.FromResult(AddMemberOutcome);
+    }
+
+    public Task<IReadOnlyList<GroupMemberDetail>?> ListActiveMemberDetailsAsync(
+        long conversationId, long callerAccountId,
+        CancellationToken cancellationToken = default)
+    {
+        if (ThrowOnMemberDetails)
+            throw new Npgsql.NpgsqlException();
+
+        return Task.FromResult(MemberDetailsResult);
     }
 }
