@@ -411,6 +411,24 @@ public sealed class TlsChatConnection : IChatTransport
     }
 
     /// <summary>
+    /// Sends conversations.hide and awaits the correlated
+    /// conversations.hide_result (15 s timeout). Round 3 UI.
+    /// </summary>
+    public async Task<Contracts.ConversationsHideResult> HideConversationAsync(
+        long conversationId,
+        CancellationToken cancellationToken = default)
+    {
+        ChatMessage response = await SendProfileRequestAsync(
+            MessageTypes.ConversationsHide,
+            new Contracts.ConversationsHideRequest(conversationId),
+            cancellationToken);
+
+        return response.GetPayload<Contracts.ConversationsHideResult>()
+            ?? new Contracts.ConversationsHideResult(
+                false, "unavailable", "Empty response from server.");
+    }
+
+    /// <summary>
     /// Sends groups.create and awaits the correlated
     /// groups.create_result (15 s timeout). M5-T1.
     /// </summary>
@@ -426,6 +444,23 @@ public sealed class TlsChatConnection : IChatTransport
         return response.GetPayload<Contracts.GroupsCreateResult>()
             ?? new Contracts.GroupsCreateResult(
                 false, "unavailable", "Empty response from server.", 0, "", 0);
+    }
+
+    /// <summary>
+    /// Sends groups.list and awaits the correlated
+    /// groups.list_result (15 s timeout). Round 3 UI.
+    /// </summary>
+    public async Task<Contracts.GroupsListResult> ListGroupsAsync(
+        CancellationToken cancellationToken = default)
+    {
+        ChatMessage response = await SendProfileRequestAsync(
+            MessageTypes.GroupsList,
+            new Contracts.GroupsListRequest(),
+            cancellationToken);
+
+        return response.GetPayload<Contracts.GroupsListResult>()
+            ?? new Contracts.GroupsListResult(
+                false, "unavailable", "Empty response from server.", []);
     }
 
     /// <summary>
