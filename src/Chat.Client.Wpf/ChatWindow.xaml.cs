@@ -15,7 +15,49 @@ using Chat.Protocol;
 
 namespace Chat.Client.Wpf;
 
-public sealed record ChatLine(long? Id, string Text);
+/// <summary>Row model for the BẠN BÈ section (Round 3 feature D):
+/// every friend with an online/offline presence dot and an unread
+/// badge; clicking opens the embedded private chat.</summary>
+public sealed record FriendEntry(
+    string Username,
+    string DisplayName,
+    bool Online,
+    string UnreadCountText = "",
+    Visibility UnreadBadgeVisibility = Visibility.Collapsed)
+{
+    /// <summary>Presence dot color: green when online, gray when
+    /// offline (frozen brushes — independent of the theme).</summary>
+    public Brush PresenceBrush => Online
+        ? FrozenSuccessBrush()
+        : FrozenMutedBrush();
+
+    private static Brush FrozenSuccessBrush()
+    {
+        var brush = new SolidColorBrush(Color.FromRgb(0x2E, 0xCC, 0x71));
+        brush.Freeze();
+        return brush;
+    }
+
+    private static Brush FrozenMutedBrush()
+    {
+        var brush = new SolidColorBrush(Color.FromRgb(0x8A, 0x8A, 0x8A));
+        brush.Freeze();
+        return brush;
+    }
+}
+
+/// <summary>Row model for the NHÓM CHAT section (Round 3 feature D):
+/// every ACTIVE group membership (groups.list); clicking opens the
+/// embedded group chat.</summary>
+public sealed record GroupEntry(
+    long ConversationId,
+    string Name,
+    string Role,
+    string UnreadCountText = "",
+    Visibility UnreadBadgeVisibility = Visibility.Collapsed)
+{
+    public string DisplayName => Name;
+}
 
 public partial class ChatWindow : Window
 {
@@ -27,9 +69,30 @@ public partial class ChatWindow : Window
     /// (SearchWindow → PrivateChatWindow) for display purposes.
     /// </summary>
     internal string OwnedUsername => _username;
-    private readonly ObservableCollection<ChatLine> _messages = new();
-    private readonly ObservableCollection<string> _onlineUsers = new();
-    private readonly HashSet<long> _knownMessageIds = new();
+
+    private readonly ObservableCollection<FriendEntry> _friends = new();
+    private readonly ObservableCollection<GroupEntry> _groups = new();
+    private readonly HashSet<string> _onlineUsers = new(StringComparer.Ordinal);
+
+    /// <summary>Canonical conversation id per friend username, resolved
+    /// from conversations.list so clicks reuse the existing PRIVATE
+    /// conversation instead of creating a new one.</summary>
+    private readonly Dictionary<string, long> _privateConversationIds =
+        new(StringComparer.Ordinal);
+
+    /// <summary>The conversation currently rendered in the embedded
+    /// view (null = empty state).</summary>
+    private long? _activeConversationId;
+    private string? _activeFriendUsername;
+    private bool _activeIsGroup;
+
+    /// <summary>The embedded conversation workspace (feature A).
+    /// Created in the constructor because it needs the transport.</summary>
+    private readonly ConversationView _conversation;
+
+    /// <summary>Reference used by the XAML event-free layout; the
+    /// control is inserted into WorkspaceHost at index 0.</summary>
+    private ConversationView Conversation => _conversation;
 
     private bool _closing;
 
@@ -40,15 +103,24 @@ public partial class ChatWindow : Window
         _connection = connection;
         _username = username;
 
+        _conversation = new ConversationView(connection);
+        _conversation.Visibility = Visibility.Collapsed;
+        WorkspaceHost.Children.Insert(0, _conversation);
+
         UsernameLabel.Text = $"Đăng nhập: {username}";
-        MessagesList.ItemsSource = _messages;
-        OnlineUsersList.ItemsSource = _onlineUsers;
+        FriendsList.ItemsSource = _friends;
+        GroupsList.ItemsSource = _groups;
+
+        Conversation.ConversationHidden += OnConversationHidden;
 
         _connection.MessageReceived += OnMessageReceived;
         _connection.Disconnected += OnDisconnected;
 
-        // ROUND 2 Feature 2: no global chat history is loaded anymore —
-        // this window is a navigation hub, not a conversation view.
+        ShowEmptyState();
+
+        // Round 3 feature D: load the sidebar (friends + groups +
+        // unread badges) when the window opens.
+        Loaded += async (_, _) => await RefreshSidebarAsync();
     }
 
     /// <summary>
@@ -97,10 +169,6 @@ public partial class ChatWindow : Window
 
             switch (message.Type)
             {
-                // ROUND 2 Feature 2: "chat.receive" (global broadcast)
-                // is intentionally NOT handled — global messaging was
-                // removed. PRIVATE and GROUP pushes below are kept.
-
                 case "presence.list":
                     _onlineUsers.Clear();
 
@@ -120,6 +188,7 @@ public partial class ChatWindow : Window
                         }
                     }
 
+                    UpdateFriendPresence();
                     break;
 
                 case "presence.changed":
@@ -135,111 +204,97 @@ public partial class ChatWindow : Window
 
                         if (online)
                         {
-                            if (!_onlineUsers.Contains(name))
-                                _onlineUsers.Add(name);
+                            _onlineUsers.Add(name);
                         }
                         else
                         {
                             _onlineUsers.Remove(name);
                         }
 
-                        break;
-                    }
-
-                case "chat.system":
-                    {
-                        string text =
-                            ReadString(message.Payload, "text") ?? "";
-
-                        AddLiveMessage(null, $"[HỆ THỐNG] {text}");
+                        UpdateFriendPresence();
                         break;
                     }
 
                 case "private.received":
                     {
-                        // M4-T5: an incoming private message. The full
-                        // conversation view lives in PrivateChatWindow
-                        // (opened from search); here the global window
-                        // shows a notification line so the message is
-                        // never silently dropped.
+                        // Round 3: live private pushes are merged into
+                        // the embedded view when the conversation is
+                        // open; otherwise they refresh the sidebar so
+                        // the unread badge appears.
                         string sender =
                             ReadString(message.Payload, "senderUsername") ?? "?";
                         string text =
                             ReadString(message.Payload, "text") ?? "";
                         long? messageId =
                             ReadLong(message.Payload, "messageId");
+                        long? conversationId =
+                            ReadLong(message.Payload, "conversationId");
+                        string messageType =
+                            ReadString(message.Payload, "messageType") ?? "TEXT";
 
-                        AddLiveMessage(
-                            messageId,
-                            $"[RIÊNG] {sender}: {text}");
+                        if (_activeConversationId.HasValue &&
+                            conversationId == _activeConversationId &&
+                            !_activeIsGroup)
+                        {
+                            Conversation.HandleLiveMessage(
+                                conversationId, messageId ?? 0,
+                                sender, text, messageType);
+                        }
+                        else
+                        {
+                            _ = RefreshSidebarAsync();
+                        }
+
                         break;
                     }
 
                 case "groups.received":
                     {
-                        // M5-T4: an incoming group message. The full
-                        // conversation view lives in GroupChatWindow
-                        // (opened from the sidebar); here the global
-                        // window shows a notification line so the
-                        // message is never silently dropped.
+                        // Round 3: live group pushes are merged into the
+                        // embedded view when the group is open;
+                        // otherwise they refresh the sidebar so the
+                        // unread badge appears.
                         string sender =
                             ReadString(message.Payload, "senderUsername") ?? "?";
-                        string groupName =
-                            ReadString(message.Payload, "groupName") ?? "?";
                         string text =
                             ReadString(message.Payload, "text") ?? "";
                         long? messageId =
                             ReadLong(message.Payload, "messageId");
+                        long? conversationId =
+                            ReadLong(message.Payload, "conversationId");
+                        string messageType =
+                            ReadString(message.Payload, "messageType") ?? "TEXT";
 
-                        AddLiveMessage(
-                            messageId,
-                            $"[NHÓM {groupName}] {sender}: {text}");
+                        if (_activeConversationId.HasValue &&
+                            conversationId == _activeConversationId &&
+                            _activeIsGroup)
+                        {
+                            Conversation.HandleLiveMessage(
+                                conversationId, messageId ?? 0,
+                                sender, text, messageType);
+                        }
+                        else
+                        {
+                            _ = RefreshSidebarAsync();
+                        }
+
                         break;
                     }
 
                 case "groups.event":
                     {
                         // M6-T3 (O3): a post-commit group-management
-                        // push event (member added/removed/left, role
-                        // changed, group deleted). Shown as a system
-                        // notification line so membership changes are
-                        // never silent.
-                        string eventType =
-                            ReadString(message.Payload, "eventType") ?? "";
-                        string groupName =
-                            ReadString(message.Payload, "groupName") ?? "";
-                        string actor =
-                            ReadString(message.Payload, "actorUsername") ?? "?";
-                        string target =
-                            ReadString(message.Payload, "targetUsername") ?? "";
-
-                        string text = eventType switch
-                        {
-                            "member_added" =>
-                                $"{actor} đã thêm {target} vào nhóm \"{groupName}\".",
-                            "member_removed" =>
-                                $"{actor} đã xóa {target} khỏi nhóm \"{groupName}\".",
-                            "member_left" =>
-                                $"{actor} đã rời khỏi nhóm \"{groupName}\".",
-                            "role_changed" =>
-                                $"{actor} đã đổi vai trò của {target} trong nhóm \"{groupName}\".",
-                            "group_deleted" =>
-                                $"Nhóm \"{groupName}\" đã bị giải thể bởi {actor}.",
-                            _ =>
-                                $"[NHÓM {groupName}] Sự kiện: {eventType} (bởi {actor})."
-                        };
-
-                        AddLiveMessage(null, $"[NHÓM] {text}");
+                        // push event. The sidebar reloads so membership
+                        // changes (added/removed/left/deleted) are
+                        // reflected immediately.
+                        _ = RefreshSidebarAsync();
                         break;
                     }
 
                 case "error":
                     {
-                        string text =
-                            ReadString(message.Payload, "message")
-                            ?? "Lỗi không xác định từ server.";
-
-                        AddLiveMessage(null, $"[LỖI] {text}");
+                        // Server errors surface in the embedded view's
+                        // status line; nothing to render here.
                         break;
                     }
             }
@@ -252,9 +307,7 @@ public partial class ChatWindow : Window
         {
             if (!_closing)
             {
-                AddLiveMessage(
-                    null,
-                    "[HỆ THỐNG] Đã mất kết nối với server.");
+                FriendsStatusText.Text = "Đã mất kết nối với server.";
             }
         });
     }
@@ -277,21 +330,6 @@ public partial class ChatWindow : Window
         object sender, RoutedEventArgs e)
     {
         var window = new SearchWindow(_connection)
-        {
-            Owner = this
-        };
-
-        window.ShowDialog();
-    }
-
-    // ------------------------------------------------------------------
-    // M4-T6: conversation list (P0 MSG-03)
-    // ------------------------------------------------------------------
-
-    private void ConversationsButton_Click(
-        object sender, RoutedEventArgs e)
-    {
-        var window = new ConversationListWindow(_connection, _username)
         {
             Owner = this
         };
@@ -360,21 +398,6 @@ public partial class ChatWindow : Window
     }
 
     // ------------------------------------------------------------------
-    // M5-T4: group messaging (P0 GROUP-02)
-    // ------------------------------------------------------------------
-
-    private void GroupChatButton_Click(
-        object sender, RoutedEventArgs e)
-    {
-        var window = new GroupChatEntryWindow(_connection, _username)
-        {
-            Owner = this
-        };
-
-        window.ShowDialog();
-    }
-
-    // ------------------------------------------------------------------
     // M4-T3: friend list & remove friend (P0 FRIEND-01/05)
     // ------------------------------------------------------------------
 
@@ -404,53 +427,327 @@ public partial class ChatWindow : Window
         window.ShowDialog();
     }
 
-    private async void OnlineUsersList_MouseDoubleClick(
-        object sender, MouseButtonEventArgs e)
-    {
-        if (OnlineUsersList.SelectedItem is not string username ||
-            string.IsNullOrWhiteSpace(username) ||
-            username == _username)
-        {
-            return;
-        }
+    // ------------------------------------------------------------------
+    // Round 3 feature D: sidebar loading (BẠN BÈ + NHÓM CHAT)
+    // ------------------------------------------------------------------
 
-        // ROUND 2 Feature 3: clicking an online user opens a PRIVATE
-        // conversation with them (profile access stays available via
-        // the explicit Profile sidebar button / search window).
-        await OpenPrivateChatAsync(username);
+    /// <summary>Reloads BẠN BÈ (friends + presence + unread badges)
+    /// and NHÓM CHAT (groups.list). A failure in one section leaves
+    /// the other section loaded.</summary>
+    private async Task RefreshSidebarAsync()
+    {
+        await LoadFriendsAsync();
+        await LoadGroupsAsync();
     }
 
-    /// <summary>
-    /// ROUND 2 Feature 3: opens the PRIVATE conversation with the given
-    /// user. The server resolves/creates the conversation and enforces
-    /// all authorization (friendship/blocking) rules — the client only
-    /// sends the target username.
-    /// </summary>
-    private async Task OpenPrivateChatAsync(string username)
+    private async Task LoadFriendsAsync()
     {
+        FriendsStatusText.Text = "";
+
         try
         {
-            var window = new PrivateChatWindow(_connection, _username, username)
-            {
-                Owner = this
-            };
+            Contracts.FriendsListResult result =
+                await _connection.ListFriendsAsync();
 
-            window.Show();
+            if (!result.Success)
+            {
+                FriendsStatusText.Text = "Không tải được danh sách bạn bè.";
+                return;
+            }
+
+            // Resolve canonical PRIVATE conversation ids so a click
+            // reuses the existing conversation (no duplicates).
+            await LoadPrivateConversationIdsAsync();
+
+            var friends = result.Friends
+                .Select(f => new FriendEntry(
+                    f.Username,
+                    string.IsNullOrWhiteSpace(f.DisplayName)
+                        ? f.Username
+                        : f.DisplayName,
+                    _onlineUsers.Contains(f.Username)))
+                .ToList();
+
+            await AttachUnreadBadgesToFriendsAsync(friends);
+
+            _friends.Clear();
+            foreach (FriendEntry entry in friends)
+                _friends.Add(entry);
+
+            FriendsStatusText.Text = friends.Count == 0
+                ? "Bạn chưa có người bạn nào."
+                : "";
         }
         catch (Exception ex) when (
             ex is IOException ||
             ex is InvalidOperationException ||
+            ex is TimeoutException ||
             ex is ObjectDisposedException)
         {
-            MessageBox.Show(
-                this,
-                "Không mở được cuộc trò chuyện. Vui lòng thử lại.",
-                "Trò chuyện riêng",
-                MessageBoxButton.OK,
-                MessageBoxImage.Warning);
+            FriendsStatusText.Text = "Không tải được danh sách bạn bè.";
+        }
+    }
+
+    /// <summary>Fetches conversations.list once and stores the
+    /// canonical PRIVATE conversation id per other-username.</summary>
+    private async Task LoadPrivateConversationIdsAsync()
+    {
+        try
+        {
+            Contracts.ConversationsListResult result =
+                await _connection.ListConversationsAsync();
+
+            if (!result.Success)
+                return;
+
+            _privateConversationIds.Clear();
+
+            foreach (Contracts.ConversationListItem c in result.Conversations)
+            {
+                if (!string.IsNullOrWhiteSpace(c.OtherUsername))
+                    _privateConversationIds[c.OtherUsername] = c.ConversationId;
+            }
+        }
+        catch (Exception ex) when (
+            ex is IOException ||
+            ex is InvalidOperationException ||
+            ex is TimeoutException ||
+            ex is ObjectDisposedException)
+        {
+            // Non-fatal: clicks fall back to username-addressed sends.
+        }
+    }
+
+    private async Task LoadGroupsAsync()
+    {
+        GroupsStatusText.Text = "";
+
+        try
+        {
+            Contracts.GroupsListResult result =
+                await _connection.ListGroupsAsync();
+
+            if (!result.Success)
+            {
+                GroupsStatusText.Text = "Không tải được danh sách nhóm.";
+                return;
+            }
+
+            var groups = result.Groups
+                .Select(g => new GroupEntry(
+                    g.ConversationId, g.GroupName, g.Role))
+                .ToList();
+
+            await AttachUnreadBadgesToGroupsAsync(groups);
+
+            _groups.Clear();
+            foreach (GroupEntry entry in groups)
+                _groups.Add(entry);
+
+            GroupsStatusText.Text = groups.Count == 0
+                ? "Bạn chưa tham gia nhóm nào."
+                : "";
+        }
+        catch (Exception ex) when (
+            ex is IOException ||
+            ex is InvalidOperationException ||
+            ex is TimeoutException ||
+            ex is ObjectDisposedException)
+        {
+            GroupsStatusText.Text = "Không tải được danh sách nhóm.";
+        }
+    }
+
+    /// <summary>NOTI-04: attaches unread badges to the friend rows
+    /// (a failed count simply leaves the badge hidden).</summary>
+    private async Task AttachUnreadBadgesToFriendsAsync(List<FriendEntry> friends)
+    {
+        for (int i = 0; i < friends.Count; i++)
+        {
+            if (!_privateConversationIds.TryGetValue(
+                    friends[i].Username, out long conversationId))
+            {
+                continue;
+            }
+
+            long unread = await ReadUnreadCountAsync(conversationId);
+
+            if (unread > 0)
+            {
+                friends[i] = friends[i] with
+                {
+                    UnreadCountText = unread > 99 ? "99+" : unread.ToString(),
+                    UnreadBadgeVisibility = Visibility.Visible
+                };
+            }
+        }
+    }
+
+    private async Task AttachUnreadBadgesToGroupsAsync(List<GroupEntry> groups)
+    {
+        for (int i = 0; i < groups.Count; i++)
+        {
+            long unread = await ReadUnreadCountAsync(groups[i].ConversationId);
+
+            if (unread > 0)
+            {
+                groups[i] = groups[i] with
+                {
+                    UnreadCountText = unread > 99 ? "99+" : unread.ToString(),
+                    UnreadBadgeVisibility = Visibility.Visible
+                };
+            }
+        }
+    }
+
+    private async Task<long> ReadUnreadCountAsync(long conversationId)
+    {
+        try
+        {
+            Contracts.UnreadCountResult count =
+                await _connection.GetUnreadCountAsync(conversationId);
+
+            if (count.Success && count.UnreadCount is > 0)
+                return count.UnreadCount.Value;
+        }
+        catch (Exception ex) when (
+            ex is IOException ||
+            ex is InvalidOperationException ||
+            ex is TimeoutException ||
+            ex is ObjectDisposedException)
+        {
+            // Badge stays hidden for this conversation.
         }
 
-        await Task.CompletedTask;
+        return 0;
+    }
+
+    // ------------------------------------------------------------------
+    // Round 3 feature A: embedded workspace switching
+    // ------------------------------------------------------------------
+
+    private void ShowEmptyState()
+    {
+        _activeConversationId = null;
+        _activeFriendUsername = null;
+        _activeIsGroup = false;
+
+        Conversation.Visibility = Visibility.Collapsed;
+        EmptyState.Visibility = Visibility.Visible;
+    }
+
+    private void ShowConversation(
+        long? conversationId,
+        ConversationView.ConversationMode mode,
+        string title,
+        string otherUsername = "",
+        string groupName = "")
+    {
+        _activeConversationId = conversationId;
+        _activeIsGroup = mode == ConversationView.ConversationMode.Group;
+        _activeFriendUsername = _activeIsGroup ? null : otherUsername;
+
+        EmptyState.Visibility = Visibility.Collapsed;
+        Conversation.Visibility = Visibility.Visible;
+        Conversation.Configure(mode, _username, title, conversationId,
+            otherUsername, groupName);
+    }
+
+    /// <summary>Feature E: after a successful caller-only hide, clear
+    /// the workspace and refresh the sidebar (the conversation
+    /// disappears from the lists until a new message arrives).</summary>
+    private void OnConversationHidden(object? sender, EventArgs e)
+    {
+        ShowEmptyState();
+        _ = RefreshSidebarAsync();
+    }
+
+    // ------------------------------------------------------------------
+    // Round 3 feature D: sidebar click handlers
+    // ------------------------------------------------------------------
+
+    private void FriendsList_Click(object sender, MouseButtonEventArgs e)
+    {
+        if (FriendsList.SelectedItem is not FriendEntry entry ||
+            string.IsNullOrWhiteSpace(entry.Username))
+        {
+            return;
+        }
+
+        OpenPrivateChat(entry.Username);
+    }
+
+    private void GroupsList_Click(object sender, MouseButtonEventArgs e)
+    {
+        if (GroupsList.SelectedItem is not GroupEntry entry ||
+            entry.ConversationId <= 0)
+        {
+            return;
+        }
+
+        ShowConversation(
+            entry.ConversationId,
+            ConversationView.ConversationMode.Group,
+            $"Nhóm: {entry.Name}",
+            groupName: entry.Name);
+
+        // Opening the group marks it read (badge clears on refresh).
+        _ = MarkConversationReadAsync(entry.ConversationId);
+    }
+
+    /// <summary>Opens the PRIVATE conversation with the given user in
+    /// the embedded workspace. The server resolves/creates the
+    /// conversation and enforces all authorization (friendship /
+    /// blocking) rules — the client only sends the target username.
+    /// </summary>
+    private void OpenPrivateChat(string username)
+    {
+        long? conversationId = _privateConversationIds.TryGetValue(
+            username, out long id) ? id : null;
+
+        ShowConversation(
+            conversationId,
+            ConversationView.ConversationMode.Private,
+            $"Trò chuyện với {username}",
+            otherUsername: username);
+
+        if (conversationId.HasValue)
+        {
+            // Opening the conversation marks it read (badge clears on
+            // refresh). Fire-and-forget: a failure only means the
+            // badge may reappear on next refresh.
+            _ = MarkConversationReadAsync(conversationId.Value);
+        }
+    }
+
+    private async Task MarkConversationReadAsync(long conversationId)
+    {
+        try
+        {
+            await _connection.MarkConversationReadAsync(
+                conversationId, messageId: long.MaxValue);
+        }
+        catch (Exception ex) when (
+            ex is IOException ||
+            ex is InvalidOperationException ||
+            ex is TimeoutException ||
+            ex is ObjectDisposedException)
+        {
+            // Non-fatal: the badge may reappear on next refresh.
+        }
+    }
+
+    /// <summary>Re-renders the BẠN BÈ rows with the current presence
+    /// set (keeps unread badges intact).</summary>
+    private void UpdateFriendPresence()
+    {
+        for (int i = 0; i < _friends.Count; i++)
+        {
+            _friends[i] = _friends[i] with
+            {
+                Online = _onlineUsers.Contains(_friends[i].Username)
+            };
+        }
     }
 
     private async Task ShowProfileAsync(
@@ -491,9 +788,8 @@ public partial class ChatWindow : Window
 
             if (!result.Success)
             {
-                AddLiveMessage(
-                    null,
-                    $"[LỖI] Đăng xuất thất bại: {result.Message}");
+                FriendsStatusText.Text =
+                    $"[LỖI] Đăng xuất thất bại: {result.Message}";
                 LogoutButton.IsEnabled = _connection.IsConnected;
                 return;
             }
@@ -507,9 +803,8 @@ public partial class ChatWindow : Window
             // Kết nối đã hỏng trong lúc đăng xuất — vẫn quay về màn
             // hình đăng nhập; trạng thái phía server sẽ tự dọn dẹp
             // khi server phát hiện kết nối đứt.
-            AddLiveMessage(
-                null,
-                "[HỆ THỐNG] Kết nối đã đóng trong lúc đăng xuất.");
+            FriendsStatusText.Text =
+                "[HỆ THỐNG] Kết nối đã đóng trong lúc đăng xuất.";
         }
 
         await ReturnToLoginAsync();
@@ -545,15 +840,6 @@ public partial class ChatWindow : Window
         loginWindow.Show();
 
         Close();
-    }
-
-    private void AddLiveMessage(long? id, string text)
-    {
-        if (id.HasValue && !_knownMessageIds.Add(id.Value))
-            return;
-
-        _messages.Add(new ChatLine(id, text));
-        MessagesList.ScrollIntoView(_messages[^1]);
     }
 
     private static string? ReadString(
