@@ -218,7 +218,9 @@ public partial class MainWindow : Window
 
             if (!result.Success)
             {
-                ShowStatus($"Đăng ký thất bại: {result.Message}");
+                // POST-M6 Bug 1 follow-up: map server rejection codes to
+                // Vietnamese instead of surfacing the raw English text.
+                ShowStatus($"Đăng ký thất bại: {RegisterErrorToVietnamese(result.Code, result.Message)}");
                 await ResetConnectionAsync();
                 return;
             }
@@ -325,6 +327,29 @@ public partial class MainWindow : Window
 
         await oldConnection.DisposeAsync();
     }
+
+    /// <summary>
+    /// POST-M6 Bug 1 follow-up: maps auth.register rejection codes to
+    /// Vietnamese feedback (mirrors the server codes in
+    /// AuthenticationService.RegisterAsync).
+    /// </summary>
+    private static string RegisterErrorToVietnamese(
+        string code, string serverMessage) => code switch
+    {
+        "invalid_username" =>
+            "Tên tài khoản phải từ 3–32 ký tự, chỉ gồm chữ cái không dấu, chữ số, '_' hoặc '-'.",
+        "invalid_password" =>
+            "Mật khẩu phải có từ 12 đến 128 ký tự.",
+        "username_taken" =>
+            "Tên tài khoản đã tồn tại. Vui lòng chọn tên khác.",
+        "already_authenticated" =>
+            "Kết nối đã đăng nhập. Vui lòng khởi động lại ứng dụng.",
+        "invalid_request" =>
+            "Yêu cầu không hợp lệ. Vui lòng thử lại.",
+        _ => string.IsNullOrWhiteSpace(serverMessage)
+            ? "Không thể đăng ký. Vui lòng thử lại."
+            : serverMessage
+    };
 
     private void ShowStatus(string text, bool isError = true)
     {
