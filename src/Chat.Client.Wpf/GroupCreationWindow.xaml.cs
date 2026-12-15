@@ -71,6 +71,124 @@ public partial class GroupCreationWindow : Window
         }
     }
 
+    // ------------------------------------------------------------------
+    // POST-M6 feature: partial user search for invitations
+    // ------------------------------------------------------------------
+
+    /// <summary>Row model for the invite search results (same shape as
+    /// SearchWindow.SearchRow).</summary>
+    public sealed record InviteSearchRow(
+        string Username,
+        string DisplayName)
+    {
+        /// <summary>First letter shown in the avatar placeholder.</summary>
+        public string Initial =>
+            string.IsNullOrEmpty(Username) ? "?" : Username[..1].ToUpperInvariant();
+    }
+
+    private bool _suppressSearchStatusReset;
+
+    /// <summary>
+    /// Searches users by a PARTIAL username or display name using the
+    /// existing users.search endpoint (server matches case-insensitively
+    /// and excludes the requesting user). Results are shown in a list;
+    /// clicking one fills the exact username into the invite box.
+    /// </summary>
+    private async void SearchUsersButton_Click(
+        object sender, RoutedEventArgs e)
+    {
+        string query = InviteUsernameBox.Text.Trim();
+
+        if (query.Length == 0)
+        {
+            ShowSearchStatus("Nhập một phần tên đăng nhập hoặc tên hiển thị để tìm.");
+            SearchResultsList.ItemsSource = null;
+            SearchResultsList.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        SearchUsersButton.IsEnabled = false;
+        ShowSearchStatus("Đang tìm kiếm...");
+
+        try
+        {
+            Contracts.UsersSearchResult result =
+                await _connection.SearchUsersAsync(query);
+
+            if (!result.Success)
+            {
+                SearchResultsList.ItemsSource = null;
+                SearchResultsList.Visibility = Visibility.Collapsed;
+                ShowSearchStatus(result.Message);
+                return;
+            }
+
+            SearchResultsList.ItemsSource = result.Users
+                .Select(u => new InviteSearchRow(u.Username, u.DisplayName))
+                .ToList();
+
+            if (result.Users.Count == 0)
+            {
+                SearchResultsList.Visibility = Visibility.Collapsed;
+                ShowSearchStatus("Không tìm thấy người dùng nào phù hợp.");
+            }
+            else
+            {
+                SearchResultsList.Visibility = Visibility.Visible;
+                ShowSearchStatus(
+                    $"Tìm thấy {result.Users.Count} người dùng. Nhấp vào một người để chọn.");
+            }
+        }
+        catch (Exception ex) when (
+            ex is IOException ||
+            ex is InvalidOperationException ||
+            ex is TimeoutException ||
+            ex is ObjectDisposedException)
+        {
+            SearchResultsList.ItemsSource = null;
+            SearchResultsList.Visibility = Visibility.Collapsed;
+            ShowSearchStatus("Không thực hiện được tìm kiếm. Vui lòng thử lại.");
+        }
+        finally
+        {
+            SearchUsersButton.IsEnabled = _connection.IsConnected;
+        }
+    }
+
+    /// <summary>Clicking a result fills the EXACT username into the
+    /// invite box so the invitation targets the right account.</summary>
+    private void SearchResultsList_SelectionChanged(
+        object sender, System.Windows.Controls.SelectionChangedEventArgs e)
+    {
+        if (SearchResultsList.SelectedItem is InviteSearchRow row)
+        {
+            _suppressSearchStatusReset = true;
+            InviteUsernameBox.Text = row.Username;
+            _suppressSearchStatusReset = false;
+
+            ShowSearchStatus($"Đã chọn: {row.Username} ({row.DisplayName}).");
+            InviteUsernameBox.Focus();
+            InviteUsernameBox.CaretIndex = InviteUsernameBox.Text.Length;
+        }
+    }
+
+    /// <summary>Editing the box manually clears the stale search
+    /// feedback (but not when the text was just set by a selection).</summary>
+    private void InviteUsernameBox_TextChanged(
+        object sender, System.Windows.Controls.TextChangedEventArgs e)
+    {
+        if (_suppressSearchStatusReset)
+            return;
+
+        SearchStatusText.Visibility = Visibility.Collapsed;
+    }
+
+    private void ShowSearchStatus(string text)
+    {
+        SearchStatusText.Text = text;
+        SearchStatusText.Visibility = Visibility.Visible;
+    }
+
     private async Task CreateGroupAsync()
     {
         string name = GroupNameBox.Text.Trim();
