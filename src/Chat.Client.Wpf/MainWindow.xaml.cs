@@ -52,6 +52,7 @@ using System.Net.Sockets;
 using System.Security.Authentication;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using Chat.Client.Core;
 using Chat.Client.Infrastructure;
 
@@ -157,19 +158,55 @@ public partial class MainWindow : Window
         }
     }
 
+    /// <summary>
+    /// POST-M6 Bug 1: Enter submits the login form (also wired via
+    /// IsDefault on LoginButton); Escape clears the status message.
+    /// </summary>
+    private void LoginInput_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Escape)
+        {
+            e.Handled = true;
+            ShowStatus(string.Empty);
+        }
+        // Enter is handled by LoginButton (IsDefault=True).
+    }
+
+    /// <summary>
+    /// POST-M6 Bug 1: registration moved to a dedicated window with a
+    /// password-confirmation field. This button only opens that window;
+    /// the actual register + auto-login flow lives in
+    /// <see cref="RegisterAndLoginAsync"/>.
+    /// </summary>
     private async void RegisterButton_Click(
         object sender, RoutedEventArgs e)
     {
-        string username = UsernameTextBox.Text.Trim();
-        string password = PasswordInput.Password;
-
-        if (string.IsNullOrWhiteSpace(username) ||
-            string.IsNullOrEmpty(password))
-        {
-            ShowStatus("Nhập tên tài khoản và mật khẩu để đăng ký.");
+        // Duplicate-submission guard: ignore clicks while a previous
+        // register/login flow is still in flight.
+        if (RegisterButton.IsEnabled == false)
             return;
-        }
 
+        var registerWindow = new RegisterWindow { Owner = this };
+
+        bool? confirmed = registerWindow.ShowDialog();
+
+        if (confirmed != true)
+            return;
+
+        await RegisterAndLoginAsync(
+            registerWindow.RegisteredUsername,
+            registerWindow.RegisteredPassword);
+    }
+
+    /// <summary>
+    /// Registers a new account on the existing connection and, on
+    /// success, immediately logs in on the same connection (the server
+    /// allows a follow-up auth.login). On failure the connection is
+    /// reset so the next attempt starts from a clean TLS session.
+    /// </summary>
+    private async Task RegisterAndLoginAsync(
+        string username, string password)
+    {
         SetBusy(true);
 
         try
@@ -182,6 +219,7 @@ public partial class MainWindow : Window
             if (!result.Success)
             {
                 ShowStatus($"Đăng ký thất bại: {result.Message}");
+                await ResetConnectionAsync();
                 return;
             }
 
@@ -197,6 +235,7 @@ public partial class MainWindow : Window
             {
                 ShowStatus(
                     $"Đăng ký thành công nhưng đăng nhập thất bại: {login.Message}");
+                await ResetConnectionAsync();
                 return;
             }
 
@@ -216,14 +255,34 @@ public partial class MainWindow : Window
         catch (AuthenticationException)
         {
             ShowStatus("Không xác thực được chứng chỉ TLS của server.");
+            await ResetConnectionAsync();
         }
         catch (TimeoutException)
         {
             ShowStatus("Server không phản hồi kịp thời.");
+            await ResetConnectionAsync();
         }
-        catch (Exception ex)
+        catch (OperationCanceledException)
         {
-            ShowStatus($"Không thể đăng ký: {ex.Message}");
+            ShowStatus("Kết nối đã bị hủy.");
+            await ResetConnectionAsync();
+        }
+        catch (SocketException)
+        {
+            ShowStatus(
+                "Không kết nối được server. Hãy kiểm tra server và cổng 5000.");
+            await ResetConnectionAsync();
+        }
+        catch (IOException)
+        {
+            ShowStatus("Kết nối bị gián đoạn. Hãy thử lại.");
+            await ResetConnectionAsync();
+        }
+        catch (Exception)
+        {
+            // Never surface raw exception text to the user.
+            ShowStatus("Không thể đăng ký. Vui lòng thử lại.");
+            await ResetConnectionAsync();
         }
         finally
         {
