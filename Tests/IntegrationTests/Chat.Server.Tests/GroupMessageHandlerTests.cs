@@ -651,6 +651,12 @@ internal sealed class FakeGroupMessagingGroupRepository : IGroupRepository
         CancellationToken cancellationToken = default)
         => throw new NotSupportedException();
 
+    public Task<(GroupCreationStatus, CreatedGroup?)> CreateGroupWithMembersAsync(
+        long creatorAccountId, string name,
+        IReadOnlyList<long> memberAccountIds,
+        CancellationToken cancellationToken = default)
+        => throw new NotSupportedException();
+
     public Task<CreatedGroup?> FindGroupByIdAsync(
         long conversationId, CancellationToken cancellationToken = default)
         => Task.FromResult(Groups.TryGetValue(conversationId, out var g) ? g : null);
