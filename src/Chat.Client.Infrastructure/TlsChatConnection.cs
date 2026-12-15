@@ -484,6 +484,24 @@ public sealed class TlsChatConnection : IChatTransport
     }
 
     /// <summary>
+    /// Sends groups.members and awaits the correlated
+    /// groups.members_result (15 s timeout). Round 4 UI.
+    /// </summary>
+    public async Task<Contracts.GroupsMembersResult> ListGroupMembersAsync(
+        long conversationId,
+        CancellationToken cancellationToken = default)
+    {
+        ChatMessage response = await SendProfileRequestAsync(
+            MessageTypes.GroupsMembers,
+            new Contracts.GroupsMembersRequest(conversationId),
+            cancellationToken);
+
+        return response.GetPayload<Contracts.GroupsMembersResult>()
+            ?? new Contracts.GroupsMembersResult(
+                false, "unavailable", "Empty response from server.", "", []);
+    }
+
+    /// <summary>
     /// Sends groups.invite and awaits the correlated
     /// groups.invitation_result (15 s timeout). M5-T2.
     /// </summary>
