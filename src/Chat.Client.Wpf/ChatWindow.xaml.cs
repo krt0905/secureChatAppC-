@@ -31,10 +31,6 @@ public partial class ChatWindow : Window
     private readonly ObservableCollection<string> _onlineUsers = new();
     private readonly HashSet<long> _knownMessageIds = new();
 
-    private long? _oldestHistoryId;
-    private bool _hasMoreHistory = true;
-    private bool _historyPending;
-    private bool _initialHistoryLoaded;
     private bool _closing;
 
     public ChatWindow(IChatTransport connection, string username)
@@ -51,7 +47,8 @@ public partial class ChatWindow : Window
         _connection.MessageReceived += OnMessageReceived;
         _connection.Disconnected += OnDisconnected;
 
-        Loaded += async (_, _) => await LoadHistoryAsync(older: false);
+        // ROUND 2 Feature 2: no global chat history is loaded anymore —
+        // this window is a navigation hub, not a conversation view.
     }
 
     /// <summary>
@@ -100,21 +97,9 @@ public partial class ChatWindow : Window
 
             switch (message.Type)
             {
-                case "chat.receive":
-                    {
-                        long? id = ReadLong(message.Payload, "messageId");
-                        string sender =
-                            ReadString(message.Payload, "sender") ?? "?";
-                        string text =
-                            ReadString(message.Payload, "text") ?? "";
-
-                        AddLiveMessage(id, $"{sender}: {text}");
-                        break;
-                    }
-
-                case "history.result":
-                    DisplayHistory(message.Payload);
-                    break;
+                // ROUND 2 Feature 2: "chat.receive" (global broadcast)
+                // is intentionally NOT handled — global messaging was
+                // removed. PRIVATE and GROUP pushes below are kept.
 
                 case "presence.list":
                     _onlineUsers.Clear();
@@ -270,74 +255,8 @@ public partial class ChatWindow : Window
                 AddLiveMessage(
                     null,
                     "[HỆ THỐNG] Đã mất kết nối với server.");
-                SendButton.IsEnabled = false;
-                HistoryButton.IsEnabled = false;
             }
         });
-    }
-
-    private async void SendButton_Click(
-        object sender, RoutedEventArgs e)
-    {
-        await SendMessageAsync();
-    }
-
-    private async void MessageTextBox_KeyDown(
-        object sender, KeyEventArgs e)
-    {
-        if (e.Key == Key.Enter &&
-            Keyboard.Modifiers == ModifierKeys.None)
-        {
-            e.Handled = true;
-            await SendMessageAsync();
-        }
-    }
-
-    private async Task SendMessageAsync()
-    {
-        string text = MessageTextBox.Text.Trim();
-
-        if (string.IsNullOrWhiteSpace(text))
-            return;
-
-        if (text.Length > 4000)
-        {
-            AddLiveMessage(null, "[LỖI] Tin nhắn tối đa 4000 ký tự.");
-            return;
-        }
-
-        SendButton.IsEnabled = false;
-
-        try
-        {
-            var message = new ChatMessage
-            {
-                Type = "chat.send",
-                RequestId = Guid.NewGuid().ToString("N"),
-                Payload = JsonSerializer.SerializeToElement(new { text })
-            };
-
-            await _connection.SendAsync(message);
-            MessageTextBox.Clear();
-        }
-        catch (Exception ex) when (
-            ex is IOException ||
-            ex is InvalidOperationException ||
-            ex is ObjectDisposedException)
-        {
-            AddLiveMessage(null, "[LỖI] Không gửi được tin nhắn.");
-        }
-        finally
-        {
-            SendButton.IsEnabled = _connection.IsConnected;
-            MessageTextBox.Focus();
-        }
-    }
-
-    private async void HistoryButton_Click(
-        object sender, RoutedEventArgs e)
-    {
-        await LoadHistoryAsync(older: true);
     }
 
     // ------------------------------------------------------------------
@@ -495,7 +414,43 @@ public partial class ChatWindow : Window
             return;
         }
 
-        await ShowProfileAsync(username, isOwnProfile: false);
+        // ROUND 2 Feature 3: clicking an online user opens a PRIVATE
+        // conversation with them (profile access stays available via
+        // the explicit Profile sidebar button / search window).
+        await OpenPrivateChatAsync(username);
+    }
+
+    /// <summary>
+    /// ROUND 2 Feature 3: opens the PRIVATE conversation with the given
+    /// user. The server resolves/creates the conversation and enforces
+    /// all authorization (friendship/blocking) rules — the client only
+    /// sends the target username.
+    /// </summary>
+    private async Task OpenPrivateChatAsync(string username)
+    {
+        try
+        {
+            var window = new PrivateChatWindow(_connection, _username, username)
+            {
+                Owner = this
+            };
+
+            window.Show();
+        }
+        catch (Exception ex) when (
+            ex is IOException ||
+            ex is InvalidOperationException ||
+            ex is ObjectDisposedException)
+        {
+            MessageBox.Show(
+                this,
+                "Không mở được cuộc trò chuyện. Vui lòng thử lại.",
+                "Trò chuyện riêng",
+                MessageBoxButton.OK,
+                MessageBoxImage.Warning);
+        }
+
+        await Task.CompletedTask;
     }
 
     private async Task ShowProfileAsync(
@@ -528,8 +483,6 @@ public partial class ChatWindow : Window
         object sender, RoutedEventArgs e)
     {
         LogoutButton.IsEnabled = false;
-        SendButton.IsEnabled = false;
-        HistoryButton.IsEnabled = false;
 
         try
         {
@@ -542,7 +495,6 @@ public partial class ChatWindow : Window
                     null,
                     $"[LỖI] Đăng xuất thất bại: {result.Message}");
                 LogoutButton.IsEnabled = _connection.IsConnected;
-                SendButton.IsEnabled = _connection.IsConnected;
                 return;
             }
         }
@@ -593,134 +545,6 @@ public partial class ChatWindow : Window
         loginWindow.Show();
 
         Close();
-    }
-
-    private async Task LoadHistoryAsync(bool older)
-    {
-        if (_historyPending)
-            return;
-
-        if (older && (!_hasMoreHistory || !_oldestHistoryId.HasValue))
-            return;
-
-        _historyPending = true;
-        HistoryButton.IsEnabled = false;
-
-        try
-        {
-            var request = new ChatMessage
-            {
-                Type = "history.get",
-                RequestId = Guid.NewGuid().ToString("N"),
-                Payload = JsonSerializer.SerializeToElement(new
-                {
-                    limit = 50,
-                    beforeId = older ? _oldestHistoryId : null
-                })
-            };
-
-            await _connection.SendAsync(request);
-        }
-        catch (Exception ex) when (
-            ex is IOException ||
-            ex is InvalidOperationException ||
-            ex is ObjectDisposedException)
-        {
-            AddLiveMessage(null, "[LỖI] Không tải được lịch sử chat.");
-            _historyPending = false;
-        }
-        finally
-        {
-            HistoryButton.IsEnabled =
-                !_historyPending && _hasMoreHistory &&
-                _connection.IsConnected;
-        }
-    }
-
-    private void DisplayHistory(JsonElement payload)
-    {
-        if (!payload.TryGetProperty(
-                "messages", out JsonElement items) ||
-            items.ValueKind != JsonValueKind.Array)
-        {
-            _historyPending = false;
-            return;
-        }
-
-        var page = items.EnumerateArray().Select(item =>
-        {
-            long id = item.GetProperty("messageId").GetInt64();
-            string sender =
-                ReadString(item, "sender") ?? "?";
-            string text =
-                ReadString(item, "text") ?? "";
-            string time =
-                ReadString(item, "sentAtUtc") ?? "";
-
-            return new ChatLine(
-                id, $"[{time}] {sender}: {text}");
-        }).ToList();
-
-        bool olderPage = _initialHistoryLoaded;
-
-        if (!olderPage)
-        {
-            // Tin nhắn trực tiếp có thể đến trong lúc tải trang đầu.
-            // Chỉ thêm những ID chưa có trong danh sách.
-            foreach (ChatLine line in page)
-            {
-                if (line.Id.HasValue &&
-                    _knownMessageIds.Add(line.Id.Value))
-                {
-                    _messages.Add(line);
-                }
-            }
-
-            _initialHistoryLoaded = true;
-        }
-        else
-        {
-            // Server trả từng trang theo thứ tự cũ -> mới.
-            // Chèn trang cũ ở đầu danh sách.
-            for (int i = page.Count - 1; i >= 0; i--)
-            {
-                ChatLine line = page[i];
-
-                if (line.Id.HasValue &&
-                    _knownMessageIds.Add(line.Id.Value))
-                {
-                    _messages.Insert(0, line);
-                }
-            }
-        }
-
-        long? pageOldestId = page
-            .Where(x => x.Id.HasValue)
-            .Select(x => x.Id!.Value)
-            .DefaultIfEmpty()
-            .Min();
-
-        if (pageOldestId.HasValue &&
-            pageOldestId.Value > 0 &&
-            (!_oldestHistoryId.HasValue ||
-             pageOldestId.Value < _oldestHistoryId.Value))
-        {
-            _oldestHistoryId = pageOldestId.Value;
-        }
-
-        _hasMoreHistory =
-            ReadBool(payload, "hasMore");
-
-        _historyPending = false;
-        HistoryButton.Content = _hasMoreHistory
-            ? "Tải tin nhắn cũ hơn"
-            : "Đã tải hết lịch sử";
-
-        HistoryButton.IsEnabled =
-            _hasMoreHistory && _connection.IsConnected;
-
-        if (!olderPage && _messages.Count > 0)
-            MessagesList.ScrollIntoView(_messages[^1]);
     }
 
     private void AddLiveMessage(long? id, string text)
