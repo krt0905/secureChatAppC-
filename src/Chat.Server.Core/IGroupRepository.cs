@@ -260,7 +260,27 @@ public interface IGroupRepository
         long callerAccountId,
         long targetAccountId,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Returns the ACTIVE members of the live GROUP (Round 4 UI View
+    /// Members window) with public data only: username, display name
+    /// and role. The caller must be an ACTIVE member of the group —
+    /// non-members, former members and non-GROUP conversations are
+    /// rejected with null (no enumeration). Online flags are resolved
+    /// by the handler from the session manager, never stored here.
+    /// </summary>
+    Task<IReadOnlyList<GroupMemberDetail>?> ListActiveMemberDetailsAsync(
+        long conversationId,
+        long callerAccountId,
+        CancellationToken cancellationToken = default);
 }
+
+/// <summary>Public data of one ACTIVE group member (Round 4 UI).
+/// No account ids, emails or membership metadata.</summary>
+public sealed record GroupMemberDetail(
+    string Username,
+    string DisplayName,
+    string Role);
 
 /// <summary>Outcome of an M5-T6 group-management operation
 /// (leave / remove / set-role / delete).</summary>
