@@ -40,17 +40,20 @@ public class GroupsCreateHandler : MessageHandlerBase
 {
     private readonly IGroupRepository _groups;
     private readonly IAccountRepository _accounts;
+    private readonly GroupEventPublisher _events;
 
     public override string MessageType => MessageTypes.GroupsCreate;
 
     public GroupsCreateHandler(
         IGroupRepository groups,
         IAccountRepository accounts,
+        GroupEventPublisher events,
         ILogger<GroupsCreateHandler> logger)
         : base(logger)
     {
         _groups = groups;
         _accounts = accounts;
+        _events = events;
     }
 
     public override async Task HandleAsync(
@@ -118,8 +121,108 @@ public class GroupsCreateHandler : MessageHandlerBase
             return;
         }
 
+        // ------------------------------------------------------------------
+        // Round 5: optional selected members (additive, backward
+        // compatible). Null/empty keeps the M5-T1 creator-only path.
+        // ------------------------------------------------------------------
+        List<long>? memberAccountIds = null;
+
+        if (request.Members is { Count: > 0 } requestedMembers)
+        {
+            // Duplicates and self-selection are rejected before any
+            // account lookup (the client prevents both, but the
+            // server never trusts the client).
+            var distinct = new List<string>();
+
+            foreach (string raw in requestedMembers)
+            {
+                string username = raw?.Trim() ?? "";
+
+                if (username.Length == 0)
+                {
+                    SendResult(context, message.RequestId,
+                        false, Contracts.GroupStatus.InvalidMembers,
+                        "Danh sách thành viên chứa tên không hợp lệ.", 0, "", 0);
+                    return;
+                }
+
+                if (string.Equals(
+                        username, context.AuthenticatedUsername,
+                        StringComparison.OrdinalIgnoreCase))
+                {
+                    SendResult(context, message.RequestId,
+                        false, Contracts.GroupStatus.InvalidMembers,
+                        "Bạn không thể thêm chính mình vào nhóm.", 0, "", 0);
+                    return;
+                }
+
+                if (distinct.Contains(username, StringComparer.OrdinalIgnoreCase))
+                {
+                    SendResult(context, message.RequestId,
+                        false, Contracts.GroupStatus.InvalidMembers,
+                        "Danh sách thành viên chứa tên trùng lặp.", 0, "", 0);
+                    return;
+                }
+
+                distinct.Add(username);
+            }
+
+            // MaxMembers includes the creator (approved decision:
+            // 50 members/group).
+            if (distinct.Count + 1 > GroupRules.MaxMembers)
+            {
+                SendResult(context, message.RequestId,
+                    false, Contracts.GroupStatus.InvalidMembers,
+                    $"Nhóm tối đa {GroupRules.MaxMembers} thành viên " +
+                    "(kể cả người tạo).", 0, "", 0);
+                return;
+            }
+
+            // Resolve every selected username to an account id
+            // server-side. One unknown user rejects the WHOLE creation
+            // (nothing is persisted).
+            memberAccountIds = new List<long>(distinct.Count);
+
+            foreach (string username in distinct)
+            {
+                AccountRecord? member;
+
+                try
+                {
+                    member = await _accounts.FindByUsernameAsync(
+                        username, context.CancellationToken);
+                }
+                catch (Exception ex) when (
+                    ex is InvalidOperationException or DbException)
+                {
+                    Logger.LogError(ex,
+                        "Group creation failed resolving member {Username}.",
+                        username);
+
+                    SendResult(context, message.RequestId,
+                        false, Contracts.GroupStatus.Unavailable,
+                        "Could not create the group. Please try again.",
+                        0, "", 0);
+                    return;
+                }
+
+                if (member is null)
+                {
+                    SendResult(context, message.RequestId,
+                        false, Contracts.GroupStatus.MemberNotFound,
+                        $"Không tìm thấy người dùng \"{username}\".", 0, "", 0);
+                    return;
+                }
+
+                memberAccountIds.Add(member.Id);
+            }
+        }
+
         (GroupCreationStatus status, CreatedGroup? group) =
-            await CreateGroupSafeAsync(creator.Id, normalized, context);
+            memberAccountIds is null
+                ? await CreateGroupSafeAsync(creator.Id, normalized, context)
+                : await CreateGroupWithMembersSafeAsync(
+                    creator.Id, normalized, memberAccountIds, context);
 
         switch (status)
         {
@@ -133,6 +236,17 @@ public class GroupsCreateHandler : MessageHandlerBase
                     true, Contracts.GroupStatus.Ok,
                     "Group created.",
                     group.ConversationId, group.Name, creator.Id);
+
+                // Round 5: notify every ONLINE selected member AFTER
+                // the commit (O3) so they can chat immediately. The
+                // creator is excluded (they got the ACK). Fire-safe:
+                // a delivery failure never fails the committed
+                // creation.
+                if (memberAccountIds is { Count: > 0 })
+                {
+                    await PublishMemberAddedEventsAsync(context, group);
+                }
+
                 break;
 
             case GroupCreationStatus.CreatorNotFound:
@@ -177,6 +291,59 @@ public class GroupsCreateHandler : MessageHandlerBase
                 context.AuthenticatedUsername);
 
             return (GroupCreationStatus.Failed, null);
+        }
+    }
+
+    /// <summary>Round 5: same failure mapping for the
+    /// create-with-members path (one transaction, all-or-nothing).</summary>
+    private async Task<(GroupCreationStatus, CreatedGroup?)>
+        CreateGroupWithMembersSafeAsync(
+            long creatorAccountId,
+            string name,
+            IReadOnlyList<long> memberAccountIds,
+            IMessageContext context)
+    {
+        try
+        {
+            return await _groups.CreateGroupWithMembersAsync(
+                creatorAccountId, name, memberAccountIds,
+                context.CancellationToken);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or DbException)
+        {
+            Logger.LogError(ex,
+                "Group creation with {MemberCount} members failed for {Username}.",
+                memberAccountIds.Count, context.AuthenticatedUsername);
+
+            return (GroupCreationStatus.Failed, null);
+        }
+    }
+
+    /// <summary>Round 5: emits one member_added group event AFTER the
+    /// creation COMMIT (O3). The publisher resolves the online ACTIVE
+    /// members itself and never leaks the member list; failures are
+    /// logged and swallowed — the group is already committed.</summary>
+    private async Task PublishMemberAddedEventsAsync(
+        IMessageContext context,
+        CreatedGroup group)
+    {
+        try
+        {
+            await _events.PublishAsync(
+                Contracts.GroupEventTypes.MemberAdded,
+                group.ConversationId,
+                group.Name,
+                context.AuthenticatedUsername!,
+                targetUsername: null,
+                newRole: null,
+                context.CancellationToken);
+        }
+        catch (Exception ex) when (
+            ex is InvalidOperationException or DbException)
+        {
+            Logger.LogWarning(ex,
+                "Group {GroupId} created but the member event failed to publish.",
+                group.ConversationId);
         }
     }
 
