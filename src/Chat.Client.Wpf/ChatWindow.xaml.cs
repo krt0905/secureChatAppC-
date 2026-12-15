@@ -8,6 +8,8 @@ using System.Text.Json;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Shapes;
 using Chat.Client.Core;
 using Chat.Protocol;
 
@@ -61,10 +63,32 @@ public partial class ChatWindow : Window
         object sender, RoutedEventArgs e)
     {
         ThemeManager.Toggle();
-        ThemeToggleButton.Content =
+        UpdateThemeToggleIcon();
+    }
+
+    /// <summary>
+    /// POST-M6 Bug 3: the sidebar theme button is now icon-only, so the
+    /// toggle state is shown by swapping the vector icon (moon in light
+    /// mode = switch to dark; sun in dark mode = switch to light) and
+    /// the tooltip instead of replacing the button content.
+    /// </summary>
+    private void UpdateThemeToggleIcon()
+    {
+        if (ThemeToggleButton.Content is System.Windows.Controls.StackPanel panel
+            && panel.Children.OfType<System.Windows.Shapes.Path>().FirstOrDefault()
+                is System.Windows.Shapes.Path icon)
+        {
+            icon.Data = ThemeManager.Current == ThemeManager.Light
+                ? Geometry.Parse(
+                    "M20,13 A8,8 0 1,1 11,4 A6.5,6.5 0 0,0 20,13")
+                : Geometry.Parse(
+                    "M12,17 A5,5 0 1,0 12,7 A5,5 0 1,0 12,17 M12,1 L12,3 M12,21 L12,23 M4.2,4.2 L5.6,5.6 M18.4,18.4 L19.8,19.8 M1,12 L3,12 M21,12 L23,12 M4.2,19.8 L5.6,18.4 M18.4,5.6 L19.8,4.2");
+        }
+
+        ThemeToggleButton.ToolTip =
             ThemeManager.Current == ThemeManager.Light
-                ? "🌙 Chế độ tối"
-                : "☀️ Chế độ sáng";
+                ? "Chuyển sang chế độ tối"
+                : "Chuyển sang chế độ sáng";
     }
 
     private void OnMessageReceived(ChatMessage message)
