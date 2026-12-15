@@ -196,6 +196,19 @@ public interface IChatTransport : IAsyncDisposable
         CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Sends conversations.hide and awaits the correlated
+    /// conversations.hide_result (15 s timeout). Round 3 UI. Hides
+    /// ONE conversation for the CALLER only: the conversation row,
+    /// its members, its history and its attachments are never
+    /// touched, and other participants are unaffected. The
+    /// conversation reappears in the caller's list when a new message
+    /// arrives.
+    /// </summary>
+    Task<Contracts.ConversationsHideResult> HideConversationAsync(
+        long conversationId,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Sends groups.create and awaits the correlated
     /// groups.create_result (15 s timeout). M5-T1. Creates a new
     /// GROUP conversation; the creator resolves server-side from the
@@ -204,6 +217,16 @@ public interface IChatTransport : IAsyncDisposable
     /// </summary>
     Task<Contracts.GroupsCreateResult> CreateGroupAsync(
         string name,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Sends groups.list and awaits the correlated
+    /// groups.list_result (15 s timeout). Round 3 UI. Returns every
+    /// live GROUP conversation in which the caller is an ACTIVE
+    /// member, with the caller's own role, a last-message preview and
+    /// the last activity timestamp, ordered by most recent activity.
+    /// </summary>
+    Task<Contracts.GroupsListResult> ListGroupsAsync(
         CancellationToken cancellationToken = default);
 
     /// <summary>
