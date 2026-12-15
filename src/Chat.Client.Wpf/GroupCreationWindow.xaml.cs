@@ -60,17 +60,6 @@ public partial class GroupCreationWindow : Window
         }
     }
 
-    /// <summary>POST-M6 Bug 4: Enter in the invite box submits the
-    /// invitation (parity with the group-name box).</summary>
-    private void InviteUsernameBox_KeyDown(object sender, KeyEventArgs e)
-    {
-        if (e.Key == Key.Enter)
-        {
-            e.Handled = true;
-            InviteButton_Click(InviteButton, new RoutedEventArgs());
-        }
-    }
-
     // ------------------------------------------------------------------
     // POST-M6 feature: partial user search for invitations
     // ------------------------------------------------------------------
@@ -217,7 +206,6 @@ public partial class GroupCreationWindow : Window
                 // M5-T2: enable the invite flow for the group that was
                 // just created (the client knows its conversation id).
                 InvitePanel.Visibility = Visibility.Visible;
-                InviteButton.IsEnabled = true;
                 InviteUsernameBox.Focus();
             }
             else
@@ -263,44 +251,44 @@ public partial class GroupCreationWindow : Window
     }
 
     // ------------------------------------------------------------------
-    // M5-T2: invite a user into the group that was just created
+    // M5-T2 / post-M6 round 2: invite a user into the group that was
+    // just created — per-row button in the search results.
     // ------------------------------------------------------------------
 
-    private async void InviteButton_Click(
+    private async void InviteRowButton_Click(
         object sender, RoutedEventArgs e)
     {
+        if (sender is not System.Windows.Controls.Button button ||
+            button.Tag is not InviteSearchRow row)
+        {
+            return;
+        }
+
         if (CreatedConversationId is not long conversationId)
         {
             StatusText.Text = "Hãy tạo nhóm trước khi mời người dùng.";
             return;
         }
 
-        string username = InviteUsernameBox.Text.Trim();
-
-        if (username.Length == 0)
-        {
-            StatusText.Text = "Vui lòng nhập tên đăng nhập cần mời.";
-            return;
-        }
-
-        InviteButton.IsEnabled = false;
-        StatusText.Text = $"Đang mời {username} vào nhóm...";
+        // Disable only the clicked row's button while the request is
+        // pending so other rows stay usable.
+        button.IsEnabled = false;
+        StatusText.Text = $"Đang mời {row.Username} vào nhóm...";
 
         try
         {
             Contracts.GroupsInvitationResult result =
-                await _connection.InviteToGroupAsync(conversationId, username);
+                await _connection.InviteToGroupAsync(conversationId, row.Username);
 
             if (result.Success)
             {
-                StatusText.Text = $"Đã gửi lời mời vào nhóm cho {username}.";
-                InviteUsernameBox.Clear();
-                InviteUsernameBox.Focus();
+                StatusText.Text = $"Đã gửi lời mời vào nhóm cho {row.Username}.";
             }
             else
             {
                 StatusText.Text = InvitationErrorToVietnamese(
                     result.ErrorCode, result.Message);
+                button.IsEnabled = true;
             }
         }
         catch (Exception ex) when (
@@ -310,10 +298,7 @@ public partial class GroupCreationWindow : Window
             ex is ObjectDisposedException)
         {
             StatusText.Text = "Không gửi được lời mời. Vui lòng thử lại.";
-        }
-        finally
-        {
-            InviteButton.IsEnabled = true;
+            button.IsEnabled = true;
         }
     }
 
