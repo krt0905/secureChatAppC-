@@ -189,6 +189,72 @@ public partial class PrivateChatWindow : Window
     }
 
     // ------------------------------------------------------------------
+    // Post-M6 round 2: block the other participant directly from the
+    // private chat header (same server API as SearchWindow).
+    // ------------------------------------------------------------------
+
+    private async void BlockButton_Click(object sender, RoutedEventArgs e)
+    {
+        MessageBoxResult choice = MessageBox.Show(
+            this,
+            $"Bạn có chắc muốn chặn {_recipientUsername}? " +
+            "Hai bên sẽ không thể nhắn tin cho nhau nữa.",
+            "Xác nhận chặn người dùng",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Warning);
+
+        if (choice != MessageBoxResult.Yes)
+            return;
+
+        BlockButton.IsEnabled = false;
+
+        try
+        {
+            Contracts.BlocksResult result = await _connection.BlockUserAsync(
+                _recipientUsername);
+
+            if (result.Success)
+            {
+                StatusText.SetResourceReference(
+                    System.Windows.Controls.TextBlock.ForegroundProperty,
+                    "SuccessAccentBrush");
+                StatusText.Text = $"Đã chặn {_recipientUsername}. " +
+                    "Hai bên không thể nhắn tin cho nhau nữa.";
+            }
+            else
+            {
+                StatusText.Text = BlockErrorToVietnamese(
+                    result.ErrorCode, result.Message);
+            }
+        }
+        catch (Exception ex) when (
+            ex is IOException ||
+            ex is InvalidOperationException ||
+            ex is TimeoutException ||
+            ex is ObjectDisposedException)
+        {
+            StatusText.Text = "Không chặn được người dùng. Vui lòng thử lại.";
+        }
+        finally
+        {
+            BlockButton.IsEnabled = _connection.IsConnected;
+        }
+    }
+
+    /// <summary>Maps block_user error codes to Vietnamese (same set as
+    /// SearchWindow.BlockErrorToVietnamese).</summary>
+    private static string BlockErrorToVietnamese(
+        string? errorCode, string serverMessage) => errorCode switch
+    {
+        "unauthorized" => "Phiên đăng nhập đã hết. Vui lòng đăng nhập lại.",
+        "invalid_username" => "Tên người dùng không hợp lệ.",
+        "self_block" => "Bạn không thể chặn chính mình.",
+        "not_found" => "Không tìm thấy người dùng này.",
+        "unavailable" => "Máy chủ tạm thời không phản hồi. Vui lòng thử lại.",
+        _ => serverMessage
+    };
+
+    // ------------------------------------------------------------------
     // M6-T2e: attachment upload / download
     // ------------------------------------------------------------------
 
