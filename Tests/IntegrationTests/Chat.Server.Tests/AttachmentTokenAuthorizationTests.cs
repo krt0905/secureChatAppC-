@@ -1181,6 +1181,11 @@ public class AttachmentTokenAuthorizationTests : IDisposable
 
             return Task.FromResult(AttachmentScope);
         }
+
+        public Task<bool> HideConversationAsync(
+            long conversationId, long accountId,
+            CancellationToken cancellationToken = default)
+            => Task.FromResult(true);
     }
 
     private sealed class FakeAuthGroupRepository : IGroupRepository
@@ -1240,6 +1245,10 @@ public class AttachmentTokenAuthorizationTests : IDisposable
             long conversationId, long adminId,
             CancellationToken cancellationToken = default)
             => throw new NotSupportedException();
+
+        public Task<IReadOnlyList<GroupSummary>> ListActiveGroupsAsync(
+            long accountId, CancellationToken cancellationToken = default)
+            => Task.FromResult<IReadOnlyList<GroupSummary>>([]);
     }
 
     private sealed class FakeAuthAccountRepository : IAccountRepository
