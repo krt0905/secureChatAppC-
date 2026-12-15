@@ -60,6 +60,17 @@ public partial class GroupCreationWindow : Window
         }
     }
 
+    /// <summary>POST-M6 Bug 4: Enter in the invite box submits the
+    /// invitation (parity with the group-name box).</summary>
+    private void InviteUsernameBox_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter)
+        {
+            e.Handled = true;
+            InviteButton_Click(InviteButton, new RoutedEventArgs());
+        }
+    }
+
     private async Task CreateGroupAsync()
     {
         string name = GroupNameBox.Text.Trim();
