@@ -442,6 +442,12 @@ internal sealed partial class Round3GroupFake : IGroupRepository
         long creatorAccountId, string name, CancellationToken cancellationToken = default)
         => throw new NotSupportedException();
 
+    public Task<(GroupCreationStatus, CreatedGroup?)> CreateGroupWithMembersAsync(
+        long creatorAccountId, string name,
+        IReadOnlyList<long> memberAccountIds,
+        CancellationToken cancellationToken = default)
+        => throw new NotSupportedException();
+
     public Task<CreatedGroup?> FindGroupByIdAsync(
         long conversationId, CancellationToken cancellationToken = default)
         => Task.FromResult(FindGroupResult);
