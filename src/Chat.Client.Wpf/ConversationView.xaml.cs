@@ -168,8 +168,9 @@ public partial class ConversationView : UserControl
         if (!_conversationId.HasValue)
         {
             _hasMoreHistory = false;
-            HistoryButton.Content = "Đã tải hết lịch sử";
-            HistoryButton.IsEnabled = false;
+            // Round 4 feature C: an exhausted history hides the button
+            // entirely — no disabled "Đã tải hết lịch sử" placeholder.
+            HistoryButton.Visibility = Visibility.Collapsed;
             return;
         }
 
@@ -179,6 +180,11 @@ public partial class ConversationView : UserControl
         int token = _conversationToken;
         _historyPending = true;
         HistoryButton.IsEnabled = false;
+
+        // Round 4 feature C: hide the button while a page is loading —
+        // this is the loading feedback AND the duplicate-request guard
+        // (a hidden button cannot be clicked again).
+        HistoryButton.Visibility = Visibility.Collapsed;
         StatusText.Text = "Đang tải tin nhắn…";
 
         try
@@ -250,6 +256,13 @@ public partial class ConversationView : UserControl
                 _historyPending = false;
                 HistoryButton.IsEnabled =
                     _hasMoreHistory && _connection.IsConnected;
+
+                // Round 4 feature C: the button reappears only when
+                // more history remains; an exhausted history keeps it
+                // hidden (no disabled placeholder).
+                HistoryButton.Visibility = _hasMoreHistory
+                    ? Visibility.Visible
+                    : Visibility.Collapsed;
             }
         }
     }
@@ -319,9 +332,15 @@ public partial class ConversationView : UserControl
         }
 
         _hasMoreHistory = page.Count > 0 && page.Count == 50;
-        HistoryButton.Content = _hasMoreHistory
-            ? "Tải tin nhắn cũ hơn"
-            : "Đã tải hết lịch sử";
+
+        // Round 4 feature C: when the keyset pagination is exhausted
+        // the button disappears instead of turning into a disabled
+        // "Đã tải hết lịch sử" placeholder. The button is also hidden
+        // while a load is in flight so a duplicate request cannot be
+        // issued by double-clicking.
+        HistoryButton.Visibility = _hasMoreHistory && !_historyPending
+            ? Visibility.Visible
+            : Visibility.Collapsed;
     }
 
     private void HistoryButton_Click(object sender, RoutedEventArgs e)
