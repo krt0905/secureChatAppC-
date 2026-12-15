@@ -242,6 +242,16 @@ public interface IChatTransport : IAsyncDisposable
         CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Sends groups.members and awaits the correlated
+    /// groups.members_result (15 s timeout). Round 4 UI: lists the
+    /// ACTIVE members of one live GROUP (public data only). Only an
+    /// ACTIVE member of that group may list them.
+    /// </summary>
+    Task<Contracts.GroupsMembersResult> ListGroupMembersAsync(
+        long conversationId,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Sends groups.invite and awaits the correlated
     /// groups.invitation_result (15 s timeout). M5-T2. An ACTIVE
     /// group member (ADMIN or MEMBER) invites a user by username
