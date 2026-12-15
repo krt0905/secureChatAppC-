@@ -188,6 +188,25 @@ public sealed class MessageReactionEntity
 }
 
 /// <summary>
+/// Per-user conversation hiding (Round 3 UI). One row per
+/// (conversation, user) who hid the conversation from their own
+/// sidebar; the conversation row, its members and its message
+/// history are never touched. The hidden row stops matching the
+/// conversation list until a NEW message arrives in the
+/// conversation (hidden_at &lt; newest message created_at), which
+/// makes the conversation reappear naturally.
+/// </summary>
+public sealed class ConversationHideEntity
+{
+    public long ConversationId { get; set; }
+    public long UserId { get; set; }
+    public DateTimeOffset HiddenAt { get; set; }
+
+    public ConversationEntity Conversation { get; set; } = null!;
+    public AccountEntity User { get; set; } = null!;
+}
+
+/// <summary>
 /// Conversation header (M2-T2). Type is PRIVATE or GROUP.
 /// Private conversations carry no display name; groups may.
 /// Soft delete (deleted_at) is reserved for a later milestone.
@@ -353,6 +372,7 @@ public sealed class ChatDbContext : DbContext
     public DbSet<GroupJoinRequestEntity> GroupJoinRequests => Set<GroupJoinRequestEntity>();
     public DbSet<UserProfileEntity> UserProfiles => Set<UserProfileEntity>();
     public DbSet<UserSettingsEntity> UserSettings => Set<UserSettingsEntity>();
+    public DbSet<ConversationHideEntity> ConversationHides => Set<ConversationHideEntity>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -1136,6 +1156,43 @@ public sealed class ChatDbContext : DbContext
             entity.ToTable(t => t.HasCheckConstraint(
                 "CK_user_settings_friend_request_visibility",
                 "friend_request_visibility IN ('EVERYONE', 'FRIENDS', 'NOBODY')"));
+        });
+
+        // Round 3 UI: per-user conversation hiding. Composite PK
+        // (conversation_id, user_id); both FKs cascade so removing a
+        // conversation or account cleans up its hide rows. The hide
+        // never touches messages, memberships or the conversation row.
+        modelBuilder.Entity<ConversationHideEntity>(entity =>
+        {
+            entity.ToTable("conversation_hides", "public");
+            entity.HasKey(h => new { h.ConversationId, h.UserId });
+
+            entity.Property(h => h.ConversationId)
+                .HasColumnName("conversation_id")
+                .HasColumnType("bigint")
+                .IsRequired();
+
+            entity.Property(h => h.UserId)
+                .HasColumnName("user_id")
+                .HasColumnType("bigint")
+                .IsRequired();
+
+            entity.Property(h => h.HiddenAt)
+                .HasColumnName("hidden_at")
+                .HasColumnType("timestamptz")
+                .IsRequired();
+
+            entity.HasOne(h => h.Conversation)
+                .WithMany()
+                .HasForeignKey(h => h.ConversationId)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            entity.HasOne(h => h.User)
+                .WithMany()
+                .HasForeignKey(h => h.UserId)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            entity.HasIndex(h => h.UserId);
         });
     }
 }
