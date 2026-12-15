@@ -111,8 +111,22 @@
                  x:Name="MessagesList"
                  Padding="12"
                  ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                 DisplayMemberPath="Text"
-                 AutomationProperties.AutomationId="PrivateMessagesList"/>
+                 AutomationProperties.AutomationId="PrivateMessagesList">
+            <ListBox.ItemTemplate>
+                <DataTemplate>
+                    <StackPanel>
+                        <TextBlock Text="{Binding Text}"
+                                   TextWrapping="Wrap"
+                                   Foreground="{DynamicResource PrimaryTextBrush}"/>
+                        <!-- Post-M6 round 2: inline media preview for
+                             attachment messages (image thumbnail /
+                             video / audio / file card). -->
+                        <ContentControl Content="{Binding AttachmentCard}"
+                                        IsTabStop="False"/>
+                    </StackPanel>
+                </DataTemplate>
+            </ListBox.ItemTemplate>
+        </ListBox>
 
         <Button Grid.Row="3"
                 x:Name="HistoryButton"
