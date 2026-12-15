@@ -635,6 +635,35 @@ public static class Contracts
     }
 
     // ------------------------------------------------------------------
+    // Active member listing (Round 4 UI — View Members window)
+    // ------------------------------------------------------------------
+
+    /// <summary>Payload for "groups.members" — list the ACTIVE
+    /// members of one live GROUP. Only an ACTIVE member of that group
+    /// may list them; the caller resolves from the authenticated
+    /// identity.</summary>
+    public sealed record GroupsMembersRequest(long ConversationId);
+
+    /// <summary>One ACTIVE member inside "groups.members_result".
+    /// Public data only: username, display name, role and the online
+    /// flag. Never account ids, emails or membership metadata.</summary>
+    public sealed record GroupMemberItem(
+        string Username,
+        string DisplayName,
+        string Role,
+        bool Online);
+
+    /// <summary>Payload for "groups.members_result". Success=false
+    /// carries an ErrorCode (see GroupAddMemberStatus — the same code
+    /// family as the direct-add path) and an empty list.</summary>
+    public sealed record GroupsMembersResult(
+        bool Success,
+        string ErrorCode,
+        string Message,
+        string GroupName,
+        IReadOnlyList<GroupMemberItem> Members);
+
+    // ------------------------------------------------------------------
     // Group invitations (M5-T2, P0 GROUP-01 workflow)
     // ------------------------------------------------------------------
 
