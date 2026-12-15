@@ -239,6 +239,27 @@ public interface IGroupRepository
     Task<IReadOnlyList<GroupSummary>> ListActiveGroupsAsync(
         long accountId,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// DIRECT member addition (Round 4 policy — no invitation, no
+    /// admin approval): adds <paramref name="targetAccountId"/> to
+    /// the live GROUP as an ACTIVE MEMBER. The caller
+    /// (<paramref name="callerAccountId"/>) must be an ACTIVE member
+    /// (ADMIN or MEMBER — the creator is an ADMIN); the target must
+    /// exist, must not be the caller and must not already be an
+    /// ACTIVE member. Max <see cref="GroupRules.MaxMembers"/> ACTIVE
+    /// members is enforced under the conversation-row lock (the same
+    /// serialization point as every membership-mutating operation).
+    /// A former member rejoins with a NEW membership interval — old
+    /// rows are never reactivated. history_access_from follows the
+    /// history policy: the group's created_at when the group shares
+    /// all history, otherwise the new membership's joined_at.
+    /// </summary>
+    Task<GroupManagementOutcome> AddMemberAsync(
+        long conversationId,
+        long callerAccountId,
+        long targetAccountId,
+        CancellationToken cancellationToken = default);
 }
 
 /// <summary>Outcome of an M5-T6 group-management operation
