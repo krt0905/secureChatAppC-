@@ -501,8 +501,17 @@ public static class Contracts
     /// conversation. The creator ALWAYS resolves from the
     /// authenticated identity (never a client-supplied field); only
     /// the creator is added as an active ADMIN member — no other
-    /// members are added automatically (M5-T1 rule 10).</summary>
-    public sealed record GroupsCreateRequest(string Name);
+    /// members are added automatically (M5-T1 rule 10).
+    ///
+    /// Round 5 (additive, backward compatible): Members optionally
+    /// carries the usernames selected in the "Tạo nhóm" form. Null or
+    /// empty keeps the M5-T1 creator-only behavior; a non-empty list
+    /// adds every resolved user as an ACTIVE MEMBER in the SAME
+    /// transaction (no invitation, no approval). MaxMembers (50)
+    /// includes the creator.</summary>
+    public sealed record GroupsCreateRequest(
+        string Name,
+        IReadOnlyList<string>? Members = null);
 
     /// <summary>Payload for "groups.create_result". Success=true
     /// carries the new conversation id, the stored (trimmed) group
@@ -533,6 +542,17 @@ public static class Contracts
         /// <summary>Malformed request: the name field was missing
         /// from the payload.</summary>
         public const string InvalidRequest = "invalid_request";
+
+        /// <summary>Round 5: one of the selected member usernames does
+        /// not resolve to an existing account. Nothing was persisted
+        /// (the whole creation rolled back).</summary>
+        public const string MemberNotFound = "member_not_found";
+
+        /// <summary>Round 5: the selected member list contains
+        /// duplicates, the creator themselves, or exceeds
+        /// GroupRules.MaxMembers (50, including the creator). Nothing
+        /// was persisted.</summary>
+        public const string InvalidMembers = "invalid_members";
 
         /// <summary>Transient storage failure (the creation was
         /// rolled back — no orphan conversation or membership).</summary>
