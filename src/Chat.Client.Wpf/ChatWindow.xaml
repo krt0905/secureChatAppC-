@@ -199,22 +199,10 @@
                                 Click="CreateGroupButton_Click">
                             <Path Style="{StaticResource SidebarIconStyle}" Data="M4,5 L16,5 L16,14 L8,14 L4,17 Z M20,7 L20,13 M17,10 L23,10"/>
                         </Button>
-                        <Button x:Name="GroupInvitationsButton"
-                                Style="{StaticResource SidebarIconButtonStyle}"
-                                ToolTip="Lời mời vào nhóm"
-                                AutomationProperties.Name="Lời mời vào nhóm"
-                                AutomationProperties.AutomationId="GroupInvitationsButton"
-                                Click="GroupInvitationsButton_Click">
-                            <Path Style="{StaticResource SidebarIconStyle}" Data="M3,6 L17,6 L17,15 L9,15 L3,19 Z M20,4 L20,10 M17,7 L23,7"/>
-                        </Button>
-                        <Button x:Name="GroupApprovalsButton"
-                                Style="{StaticResource SidebarIconButtonStyle}"
-                                ToolTip="Phê duyệt thành viên"
-                                AutomationProperties.Name="Phê duyệt thành viên"
-                                AutomationProperties.AutomationId="GroupApprovalsButton"
-                                Click="GroupApprovalsButton_Click">
-                            <Path Style="{StaticResource SidebarIconStyle}" Data="M3,6 L17,6 L17,15 L9,15 L3,19 Z M18,17 L20.5,19.5 L25,14"/>
-                        </Button>
+                        <!-- Round 4: the invitation/approval buttons were
+                             removed — members are added DIRECTLY from the
+                             View Members window (groups.add_member). The
+                             legacy server endpoints remain registered. -->
                     </WrapPanel>
 
                     <Button x:Name="LogoutButton"
