@@ -437,6 +437,10 @@ public class GroupEventPublisherTests
             long conversationId, long adminId,
             CancellationToken cancellationToken = default)
             => Task.FromResult(GroupManagementOutcome.Success);
+
+        public Task<IReadOnlyList<GroupSummary>> ListActiveGroupsAsync(
+            long accountId, CancellationToken cancellationToken = default)
+            => Task.FromResult<IReadOnlyList<GroupSummary>>([]);
     }
 
     /// <summary>Dictionary-backed IAccountRepository fake.</summary>
