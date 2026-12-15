@@ -89,6 +89,10 @@ public partial class ConversationView : UserControl
     /// empty state.</summary>
     public event EventHandler? ConversationHidden;
 
+    /// <summary>Round 4 feature D: the collapsible right sidebar
+    /// (Ảnh / Tệp / Liên kết), hosted in SidebarHost.</summary>
+    private readonly ConversationSidebar _sidebar;
+
     public ConversationView(IChatTransport connection)
     {
         InitializeComponent();
@@ -96,6 +100,12 @@ public partial class ConversationView : UserControl
         _connection = connection;
         MessagesList.ItemsSource = _messages;
         MessagesList.MouseDoubleClick += MessagesList_MouseDoubleClick;
+
+        // Round 4 feature D: the collapsible right sidebar (Ảnh / Tệp /
+        // Liên kết). Instantiated in code-behind because it needs the
+        // authorized attachment downloader; hosted in SidebarHost.
+        _sidebar = new ConversationSidebar(DownloadAttachmentToTempFileAsync);
+        SidebarHost.Child = _sidebar;
     }
 
     /// <summary>Configures the control for one conversation. Private
@@ -125,6 +135,11 @@ public partial class ConversationView : UserControl
         _oldestMessageId = null;
         _hasMoreHistory = true;
         _historyPending = false;
+
+        // Round 4 feature D: clear stale sidebar data on every
+        // conversation switch — the previous chat's images, files and
+        // links must never leak into the new one.
+        _sidebar.Clear();
 
         TitleText.Text = title;
 
@@ -340,6 +355,10 @@ public partial class ConversationView : UserControl
 
         _hasMoreHistory = page.Count > 0 && page.Count == 50;
 
+        // Round 4 feature D: refresh the right sidebar from the
+        // already-loaded lines (no extra history fetches).
+        _sidebar.Populate(_messages);
+
         // Round 4 feature C: when the keyset pagination is exhausted
         // the button disappears instead of turning into a disabled
         // "Đã tải hết lịch sử" placeholder. The button is also hidden
@@ -391,6 +410,10 @@ public partial class ConversationView : UserControl
                 ? CreateAttachmentCard(messageId, text)
                 : null,
         });
+
+        // Round 4 feature D: keep the right sidebar in sync with live
+        // pushes (new images/files/links appear immediately).
+        _sidebar.Populate(_messages);
 
         MessagesList.ScrollIntoView(_messages[^1]);
     }
@@ -511,6 +534,16 @@ public partial class ConversationView : UserControl
             SendButton.IsEnabled = _connection.IsConnected;
             MessageTextBox.Focus();
         }
+    }
+
+    /// <summary>Round 4 feature D: toggles the collapsible right
+    /// sidebar (Ảnh / Tệp / Liên kết).</summary>
+    private void SidebarToggleButton_Click(object sender, RoutedEventArgs e)
+    {
+        SidebarHost.Visibility =
+            SidebarHost.Visibility == Visibility.Visible
+                ? Visibility.Collapsed
+                : Visibility.Visible;
     }
 
     // ------------------------------------------------------------------
