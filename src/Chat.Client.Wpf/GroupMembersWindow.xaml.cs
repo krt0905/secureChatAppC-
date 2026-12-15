@@ -1,0 +1,184 @@
+using System;
+using System.Collections.ObjectModel;
+using System.IO;
+using System.Linq;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Media;
+using Chat.Client.Core;
+using Chat.Protocol;
+
+namespace Chat.Client.Wpf;
+
+/// <summary>Row model for the ACTIVE member list (Round 4 View
+/// Members window): avatar initial, online dot, display name, role
+/// badge and the username detail line.</summary>
+public sealed record GroupMemberRow(
+    string Username,
+    string DisplayName,
+    string Role,
+    bool Online)
+{
+    public string Initial =>
+        string.IsNullOrEmpty(Username) ? "?" : Username[..1].ToUpperInvariant();
+
+    public string DetailLine => Online
+        ? $"{Username} · Đang hoạt động"
+        : $"{Username} · Ngoại tuyến";
+
+    public string RoleText => Role == "ADMIN" ? "ADMIN" : "Thành viên";
+
+    /// <summary>Presence dot color: green when online, gray when
+    /// offline (frozen brushes — independent of the theme).</summary>
+    public Brush PresenceBrush => Online
+        ? FrozenSuccessBrush()
+        : FrozenMutedBrush();
+
+    private static Brush FrozenSuccessBrush()
+    {
+        var brush = new SolidColorBrush(Color.FromRgb(0x2E, 0xCC, 0x71));
+        brush.Freeze();
+        return brush;
+    }
+
+    private static Brush FrozenMutedBrush()
+    {
+        var brush = new SolidColorBrush(Color.FromRgb(0x8A, 0x8A, 0x8A));
+        brush.Freeze();
+        return brush;
+    }
+}
+
+/// <summary>
+/// Round 4: the "Thành viên nhóm" window. Shows the group name at the
+/// top, a scrollable ACTIVE member list (username, display name,
+/// avatar placeholder, role, online flag) and a bottom "+" button
+/// (tooltip "Thêm thành viên") that opens the direct Add Member
+/// window. Data comes from groups.members — only an ACTIVE member of
+/// the group may list it (server-enforced).
+/// </summary>
+public partial class GroupMembersWindow : Window
+{
+    private readonly IChatTransport _connection;
+    private readonly long _conversationId;
+    private readonly string _myUsername;
+
+    private readonly ObservableCollection<GroupMemberRow> _members = new();
+
+    /// <summary>Raised after a member was added so the host can
+    /// refresh its sidebar.</summary>
+    public event EventHandler? MembersChanged;
+
+    public GroupMembersWindow(
+        IChatTransport connection,
+        long conversationId,
+        string groupName,
+        string myUsername)
+    {
+        InitializeComponent();
+
+        _connection = connection;
+        _conversationId = conversationId;
+        _myUsername = myUsername;
+
+        GroupTitleText.Text = string.IsNullOrWhiteSpace(groupName)
+            ? "Thành viên nhóm"
+            : $"Nhóm: {groupName}";
+
+        MembersList.ItemsSource = _members;
+
+        Loaded += async (_, _) => await LoadMembersAsync();
+    }
+
+    private async Task LoadMembersAsync()
+    {
+        StatusText.Visibility = Visibility.Collapsed;
+        AddMemberButton.IsEnabled = false;
+
+        try
+        {
+            Contracts.GroupsMembersResult result =
+                await _connection.ListGroupMembersAsync(_conversationId);
+
+            if (!result.Success)
+            {
+                _members.Clear();
+                ShowStatus(MemberErrorToVietnamese(
+                    result.ErrorCode, result.Message));
+                return;
+            }
+
+            _members.Clear();
+
+            foreach (Contracts.GroupMemberItem m in result.Members)
+            {
+                _members.Add(new GroupMemberRow(
+                    m.Username,
+                    string.IsNullOrWhiteSpace(m.DisplayName)
+                        ? m.Username
+                        : m.DisplayName,
+                    m.Role,
+                    m.Online));
+            }
+
+            if (_members.Count == 0)
+            {
+                ShowStatus("Nhóm chưa có thành viên nào.");
+            }
+        }
+        catch (Exception ex) when (
+            ex is IOException ||
+            ex is InvalidOperationException ||
+            ex is TimeoutException ||
+            ex is ObjectDisposedException)
+        {
+            ShowStatus("Không tải được danh sách thành viên. Vui lòng thử lại.");
+        }
+        finally
+        {
+            AddMemberButton.IsEnabled = _connection.IsConnected;
+        }
+    }
+
+    private void AddMemberButton_Click(object sender, RoutedEventArgs e)
+    {
+        var window = new AddGroupMemberWindow(
+            _connection, _conversationId, _myUsername)
+        {
+            Owner = this
+        };
+
+        bool? dialogResult = window.ShowDialog();
+
+        if (dialogResult == true && window.MemberAdded)
+        {
+            // Refresh the list so the new member appears immediately;
+            // notify the host so the sidebar stays in sync.
+            _ = LoadMembersAsync();
+            MembersChanged?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    private void ShowStatus(string text)
+    {
+        StatusText.Text = text;
+        StatusText.Visibility = Visibility.Visible;
+    }
+
+    /// <summary>Maps groups.members error codes to Vietnamese.</summary>
+    private static string MemberErrorToVietnamese(
+        string errorCode, string serverMessage) => errorCode switch
+    {
+        Contracts.GroupAddMemberStatus.Unauthorized =>
+            "Phiên đăng nhập đã hết. Vui lòng đăng nhập lại.",
+        Contracts.GroupAddMemberStatus.GroupNotFound =>
+            "Nhóm không còn tồn tại.",
+        Contracts.GroupAddMemberStatus.NotMember =>
+            "Bạn không phải thành viên đang hoạt động của nhóm này.",
+        Contracts.GroupAddMemberStatus.InvalidRequest =>
+            "Yêu cầu không hợp lệ.",
+        Contracts.GroupAddMemberStatus.Unavailable =>
+            "Máy chủ tạm thời không phản hồi. Vui lòng thử lại.",
+        _ => serverMessage
+    };
+}
