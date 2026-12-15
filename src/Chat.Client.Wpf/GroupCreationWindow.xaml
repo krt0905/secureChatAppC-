@@ -119,7 +119,11 @@
                     AutomationProperties.AutomationId="CloseGroupCreationButton"/>
         </StackPanel>
 
-        <!-- Invite member section: hidden until a group is created. -->
+        <!-- Invite member section: hidden until a group is created.
+             POST-M6 feature: the invite box now supports PARTIAL search —
+             typing a fragment and pressing "Tìm" (or Enter) queries the
+             server's users.search endpoint and shows matching users in
+             a list; clicking a result fills the exact username. -->
         <StackPanel Grid.Row="4"
                     Margin="0,16,0,0"
                     x:Name="InvitePanel"
@@ -134,12 +138,77 @@
                        Foreground="{DynamicResource SecondaryTextBrush}"
                        Margin="0,0,0,4"/>
 
-            <TextBox x:Name="InviteUsernameBox"
-                     MaxLength="32"
-                     HorizontalAlignment="Stretch"
-                     KeyDown="InviteUsernameBox_KeyDown"
-                     ToolTip="Nhập tên đăng nhập của người dùng cần mời"
-                     AutomationProperties.AutomationId="InviteUsernameBox"/>
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+
+                <TextBox x:Name="InviteUsernameBox"
+                         Grid.Column="0"
+                         MaxLength="32"
+                         VerticalContentAlignment="Center"
+                         KeyDown="InviteUsernameBox_KeyDown"
+                         TextChanged="InviteUsernameBox_TextChanged"
+                         ToolTip="Nhập một phần tên đăng nhập hoặc tên hiển thị, rồi nhấn Tìm"
+                         AutomationProperties.AutomationId="InviteUsernameBox"/>
+
+                <Button x:Name="SearchUsersButton"
+                        Grid.Column="1"
+                        Content="Tìm"
+                        Margin="8,0,0,0"
+                        Padding="14,6"
+                        Style="{StaticResource SecondaryButtonStyle}"
+                        Click="SearchUsersButton_Click"
+                        ToolTip="Tìm người dùng theo tên (khớp một phần)"
+                        AutomationProperties.AutomationId="InviteSearchUsersButton"/>
+            </Grid>
+
+            <TextBlock x:Name="SearchStatusText"
+                       Foreground="{DynamicResource SecondaryTextBrush}"
+                       TextWrapping="Wrap"
+                       Margin="0,6,0,0"
+                       Visibility="Collapsed"
+                       AutomationProperties.AutomationId="InviteSearchStatus"/>
+
+            <ListBox x:Name="SearchResultsList"
+                     MaxHeight="120"
+                     Margin="0,6,0,0"
+                     Padding="4"
+                     Visibility="Collapsed"
+                     ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                     SelectionChanged="SearchResultsList_SelectionChanged"
+                     ToolTip="Nhấp vào một người dùng để chọn tên chính xác"
+                     AutomationProperties.AutomationId="InviteSearchResults">
+                <ListBox.ItemTemplate>
+                    <DataTemplate>
+                        <StackPanel Orientation="Horizontal" Margin="2">
+                            <Border Width="28"
+                                    Height="28"
+                                    CornerRadius="5"
+                                    Background="{DynamicResource AvatarPlaceholderBrush}"
+                                    BorderBrush="{DynamicResource AvatarPlaceholderBorderBrush}"
+                                    BorderThickness="1">
+                                <TextBlock Text="{Binding Initial}"
+                                           FontWeight="Bold"
+                                           FontSize="13"
+                                           HorizontalAlignment="Center"
+                                           VerticalAlignment="Center"
+                                           Foreground="{DynamicResource PrimaryTextBrush}"/>
+                            </Border>
+                            <StackPanel Margin="8,0,0,0"
+                                        VerticalAlignment="Center">
+                                <TextBlock Text="{Binding Username}"
+                                           FontWeight="SemiBold"
+                                           Foreground="{DynamicResource PrimaryTextBrush}"/>
+                                <TextBlock Text="{Binding DisplayName}"
+                                           FontSize="11"
+                                           Foreground="{DynamicResource SecondaryTextBrush}"/>
+                            </StackPanel>
+                        </StackPanel>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
 
             <Button x:Name="InviteButton"
                     Content="Mời vào nhóm"
