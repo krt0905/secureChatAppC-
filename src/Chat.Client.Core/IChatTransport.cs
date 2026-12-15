@@ -220,6 +220,19 @@ public interface IChatTransport : IAsyncDisposable
         CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Round 5: sends groups.create with the usernames selected in the
+    /// "Tạo nhóm" form. The server resolves every username, validates
+    /// the list (no duplicates, no self, MaxMembers=50 including the
+    /// creator) and inserts the conversation + ALL memberships in ONE
+    /// transaction — no invitation, no approval. A creator-only group
+    /// (empty list) remains valid.
+    /// </summary>
+    Task<Contracts.GroupsCreateResult> CreateGroupWithMembersAsync(
+        string name,
+        IReadOnlyList<string> memberUsernames,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Sends groups.list and awaits the correlated
     /// groups.list_result (15 s timeout). Round 3 UI. Returns every
     /// live GROUP conversation in which the caller is an ACTIVE
