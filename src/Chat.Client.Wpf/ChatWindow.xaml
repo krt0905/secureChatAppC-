@@ -249,7 +249,9 @@
                                  Foreground="White"
                                  BorderThickness="0"
                                  Padding="0"
+                                 MaxHeight="220"
                                  ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                 ScrollViewer.VerticalScrollBarVisibility="Auto"
                                  SelectionMode="Single"
                                  PreviewMouseLeftButtonUp="FriendsList_Click"
                                  ToolTip="Nhấp để trò chuyện riêng">
@@ -308,7 +310,9 @@
                                  Foreground="White"
                                  BorderThickness="0"
                                  Padding="0"
+                                 MaxHeight="220"
                                  ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                 ScrollViewer.VerticalScrollBarVisibility="Auto"
                                  SelectionMode="Single"
                                  PreviewMouseLeftButtonUp="GroupsList_Click"
                                  ToolTip="Nhấp để mở chat nhóm">
