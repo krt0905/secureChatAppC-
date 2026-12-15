@@ -948,6 +948,67 @@ internal sealed class FakeChatTransport : IChatTransport
             true, "ok", "Groups loaded.", GroupListResult));
     }
 
+    // Round 4 UI: direct member-add fake. Records the request and
+    // returns the configured result (or an unauthorized failure when
+    // FailPrivateRequests is set).
+    public Contracts.GroupsAddMemberResult? GroupAddMemberResult { get; set; }
+
+    public List<(long ConversationId, string TargetUsername)> AddMemberCalls { get; } =
+        new();
+
+    public Task<Contracts.GroupsAddMemberResult> AddGroupMemberAsync(
+        long conversationId,
+        string targetUsername,
+        CancellationToken cancellationToken = default)
+    {
+        ChatMessage request = ChatPayload.Create(
+            MessageTypes.GroupsAddMember,
+            new Contracts.GroupsAddMemberRequest(conversationId, targetUsername));
+
+        Sent.Add(request);
+
+        AddMemberCalls.Add((conversationId, targetUsername));
+
+        if (FailPrivateRequests)
+        {
+            return Task.FromResult(new Contracts.GroupsAddMemberResult(
+                false, "unauthorized", "Authentication required.", 0, ""));
+        }
+
+        return Task.FromResult(GroupAddMemberResult ??
+            new Contracts.GroupsAddMemberResult(
+                true, "ok", "Member added.", conversationId, targetUsername));
+    }
+
+    // Round 4 UI: active member listing fake. Returns the configured
+    // rows (or an unauthorized failure when FailPrivateRequests is
+    // set) and records the outgoing frame in Sent.
+    public List<Contracts.GroupMemberItem> GroupMembersResult { get; } = new();
+
+    public string GroupMembersGroupName { get; set; } = "Nhóm";
+
+    public bool FailGroupMembers { get; set; }
+
+    public Task<Contracts.GroupsMembersResult> ListGroupMembersAsync(
+        long conversationId,
+        CancellationToken cancellationToken = default)
+    {
+        ChatMessage request = ChatPayload.Create(
+            MessageTypes.GroupsMembers,
+            new Contracts.GroupsMembersRequest(conversationId));
+
+        Sent.Add(request);
+
+        if (FailPrivateRequests || FailGroupMembers)
+        {
+            return Task.FromResult(new Contracts.GroupsMembersResult(
+                false, "unauthorized", "Authentication required.", "", []));
+        }
+
+        return Task.FromResult(new Contracts.GroupsMembersResult(
+            true, "ok", "Members loaded.", GroupMembersGroupName, GroupMembersResult));
+    }
+
     // M5-T2: group invitation fake. Returns the configured result (or
     // an unauthorized failure when FailPrivateRequests is set) and
     // records the outgoing frame in Sent like the other methods.
