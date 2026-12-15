@@ -114,6 +114,11 @@ public static class ServerServiceConfig
         // be an ACTIVE member and the target becomes MEMBER at once.
         services.AddSingleton<GroupsAddMemberHandler>();
 
+        // Round 4 UI: ACTIVE member listing for the View Members
+        // window (one message type — groups.members). Only an ACTIVE
+        // member of the group may list; public data only.
+        services.AddSingleton<GroupsMembersHandler>();
+
         // M5-T2: group invitations (one message type each —
         // groups.invite, groups.list_invitations,
         // groups.respond_invitation).
@@ -213,6 +218,7 @@ public static class ServerServiceConfig
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<ConversationsHideHandler>());
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<GroupsListHandler>());
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<GroupsAddMemberHandler>());
+        services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<GroupsMembersHandler>());
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<GroupInviteHandler>());
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<GroupListInvitationsHandler>());
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<GroupRespondInvitationHandler>());
