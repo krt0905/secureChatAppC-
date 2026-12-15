@@ -2,8 +2,8 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Tạo nhóm"
-        Height="260" Width="440"
-        MinHeight="240" MinWidth="400"
+        Height="420" Width="520"
+        MinHeight="400" MinWidth="480"
         WindowStartupLocation="CenterOwner"
         ResizeMode="NoResize"
         Background="{DynamicResource WindowBackgroundBrush}">
@@ -78,6 +78,10 @@
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
+        <!-- POST-M6 Bug 4: the dialog is restructured into two labeled
+             sections (Create Group / Invite Member) so the invite input
+             gets full width instead of a cramped 200px box. All control
+             names, AutomationIds and handlers are unchanged. -->
         <TextBlock Grid.Row="0"
                    Text="Tạo nhóm"
                    FontSize="20"
@@ -106,15 +110,6 @@
                     Padding="14,6"
                     Click="CreateGroupButton_Click"
                     AutomationProperties.AutomationId="CreateGroupButton"/>
-            <Button x:Name="InviteButton"
-                    Content="Mời vào nhóm"
-                    Margin="8,0,0,0"
-                    Padding="14,6"
-                    Style="{StaticResource SecondaryButtonStyle}"
-                    IsEnabled="False"
-                    Click="InviteButton_Click"
-                    ToolTip="Mời người dùng vào nhóm vừa tạo"
-                    AutomationProperties.AutomationId="InviteToGroupButton"/>
             <Button Content="Đóng"
                     Margin="8,0,0,0"
                     Padding="14,6"
@@ -124,19 +119,38 @@
                     AutomationProperties.AutomationId="CloseGroupCreationButton"/>
         </StackPanel>
 
+        <!-- Invite member section: hidden until a group is created. -->
         <StackPanel Grid.Row="4"
-                    Orientation="Horizontal"
-                    Margin="0,12,0,0"
+                    Margin="0,16,0,0"
                     x:Name="InvitePanel"
                     Visibility="Collapsed">
-            <TextBlock Text="Mời người dùng:"
-                       VerticalAlignment="Center"
-                       Foreground="{DynamicResource SecondaryTextBrush}"/>
+            <TextBlock Text="Mời thành viên vào nhóm"
+                       FontSize="14"
+                       FontWeight="SemiBold"
+                       Foreground="{DynamicResource PrimaryTextBrush}"
+                       Margin="0,0,0,8"/>
+
+            <TextBlock Text="Tên đăng nhập cần mời"
+                       Foreground="{DynamicResource SecondaryTextBrush}"
+                       Margin="0,0,0,4"/>
+
             <TextBox x:Name="InviteUsernameBox"
-                     Width="200"
-                     Margin="8,0,0,0"
                      MaxLength="32"
+                     HorizontalAlignment="Stretch"
+                     KeyDown="InviteUsernameBox_KeyDown"
+                     ToolTip="Nhập tên đăng nhập của người dùng cần mời"
                      AutomationProperties.AutomationId="InviteUsernameBox"/>
+
+            <Button x:Name="InviteButton"
+                    Content="Mời vào nhóm"
+                    Margin="0,10,0,0"
+                    Padding="14,6"
+                    HorizontalAlignment="Left"
+                    Style="{StaticResource SecondaryButtonStyle}"
+                    IsEnabled="False"
+                    Click="InviteButton_Click"
+                    ToolTip="Mời người dùng vào nhóm vừa tạo"
+                    AutomationProperties.AutomationId="InviteToGroupButton"/>
         </StackPanel>
 
         <TextBlock Grid.Row="5"
