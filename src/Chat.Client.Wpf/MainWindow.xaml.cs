@@ -193,18 +193,21 @@ public partial class MainWindow : Window
         if (confirmed != true)
             return;
 
-        await RegisterAndLoginAsync(
+        await RegisterOnlyAsync(
             registerWindow.RegisteredUsername,
             registerWindow.RegisteredPassword);
     }
 
     /// <summary>
-    /// Registers a new account on the existing connection and, on
-    /// success, immediately logs in on the same connection (the server
-    /// allows a follow-up auth.login). On failure the connection is
-    /// reset so the next attempt starts from a clean TLS session.
+    /// ROUND 2 Feature 1: registers a new account WITHOUT logging in.
+    /// Registration and authentication are separate operations: after a
+    /// successful register the user returns to the login form and must
+    /// enter their credentials explicitly. The connection is reset after
+    /// registration so no authenticated session can leak into the next
+    /// login (the server never authenticates a register request, but the
+    /// reset also guarantees a clean TLS session for the login).
     /// </summary>
-    private async Task RegisterAndLoginAsync(
+    private async Task RegisterOnlyAsync(
         string username, string password)
     {
         SetBusy(true);
@@ -225,34 +228,15 @@ public partial class MainWindow : Window
                 return;
             }
 
+            // ROUND 2 Feature 1: success returns to the login form. No
+            // auto-login, no ChatWindow navigation, no retained
+            // credentials for automatic authentication.
+            await ResetConnectionAsync();
             ShowStatus(
-                "Đăng ký thành công! Đang đăng nhập...",
+                "Tạo tài khoản thành công. Vui lòng đăng nhập để tiếp tục.",
                 isError: false);
-
-            // Server cho phép đăng nhập tiếp trên cùng kết nối.
-            AuthResponse login = await connection.AuthenticateAsync(
-                "auth.login", username, password);
-
-            if (!login.Success)
-            {
-                ShowStatus(
-                    $"Đăng ký thành công nhưng đăng nhập thất bại: {login.Message}");
-                await ResetConnectionAsync();
-                return;
-            }
-
-            string authenticatedUsername = login.Username ?? username;
-
-            _connectionTransferred = true;
-            _connection = null;
-
-            var chatWindow = new ChatWindow(
-                connection, authenticatedUsername);
-
-            chatWindow.Closed += (_, _) => Close();
-
-            chatWindow.Show();
-            Hide();
+            PasswordInput.Clear();
+            UsernameTextBox.Focus();
         }
         catch (AuthenticationException)
         {
