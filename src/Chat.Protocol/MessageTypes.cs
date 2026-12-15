@@ -141,6 +141,15 @@ public static class MessageTypes
     public const string GroupsAddMember = "groups.add_member";
     public const string GroupsAddMemberResult = "groups.add_member_result";
 
+    // Round 4 UI: list the ACTIVE members of one live GROUP. Only an
+    // ACTIVE member of that group may list them (authorization is
+    // enforced server-side); the response carries public data only
+    // (username, display name, role, online flag).
+    // groups.members       — list ACTIVE members of one group.
+    // groups.members_result — response: the member list or an error.
+    public const string GroupsMembers = "groups.members";
+    public const string GroupsMembersResult = "groups.members_result";
+
     // Round 3 UI: list the caller's own ACTIVE groups (ACTIVE
     // membership in a live GROUP conversation). Resolved from the
     // authenticated identity — no client-supplied user id.
