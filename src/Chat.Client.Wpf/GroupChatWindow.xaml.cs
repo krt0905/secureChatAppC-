@@ -28,8 +28,13 @@ public partial class GroupChatWindow : Window
     /// <summary>IsAttachment (M6-T3 Phase D): true for ATTACHMENT
     /// messages — Text is the original filename and double-click
     /// downloads the file. Legacy payloads (no message-type field)
-    /// deserialize as TEXT.</summary>
-    public sealed record GroupLine(long Id, string Text, bool IsAttachment = false);
+    /// deserialize as TEXT. Post-M6 round 2: AttachmentCard carries
+    /// the inline media preview for image/video/audio attachments
+    /// (null for TEXT lines and plain file cards).</summary>
+    public sealed record GroupLine(long Id, string Text, bool IsAttachment = false)
+    {
+        public AttachmentPreviewCard? AttachmentCard { get; init; }
+    }
 
     /// <summary>M6-T2e: allowed attachment extensions (mirrors the
     /// server-side AttachmentTypePolicy allowlist).</summary>
@@ -103,7 +108,8 @@ public partial class GroupChatWindow : Window
                 ReadString(message.Payload, "messageType") ?? "TEXT";
 
             AddMessage(messageId, $"{sender}: {text}",
-                messageType == "ATTACHMENT");
+                messageType == "ATTACHMENT",
+                messageType == "ATTACHMENT" ? text : null);
         });
     }
 
@@ -186,7 +192,8 @@ public partial class GroupChatWindow : Window
         }
     }
 
-    private void AddMessage(long id, string text, bool isAttachment = false)
+    private void AddMessage(long id, string text, bool isAttachment = false,
+        string? attachmentName = null)
     {
         if (!_knownMessageIds.Add(id))
             return;
@@ -195,8 +202,63 @@ public partial class GroupChatWindow : Window
         // paperclip marker as history rows.
         string rendered = isAttachment ? $"📎 {text}" : text;
 
-        _messages.Add(new GroupLine(id, rendered, isAttachment));
+        _messages.Add(new GroupLine(id, rendered, isAttachment)
+        {
+            AttachmentCard = isAttachment
+                ? CreateAttachmentCard(id, attachmentName ?? text)
+                : null,
+        });
         MessagesList.ScrollIntoView(_messages[^1]);
+    }
+
+    /// <summary>Post-M6 round 2: builds the inline media preview card
+    /// for an attachment message. The download delegate reuses the
+    /// authorized token flow (same as double-click download) but
+    /// writes to a temp file instead of a save dialog.</summary>
+    private AttachmentPreviewCard CreateAttachmentCard(
+        long messageId, string fileName)
+    {
+        return new AttachmentPreviewCard(
+            messageId,
+            fileName,
+            DownloadAttachmentToTempFileAsync);
+    }
+
+    /// <summary>Downloads an attachment to a temp file for preview
+    /// rendering (authorized token flow, no save dialog).</summary>
+    private async Task<string?> DownloadAttachmentToTempFileAsync(
+        long messageId, string suggestedName)
+    {
+        Contracts.FileTokenResult token = await _connection
+            .RequestAttachmentDownloadTokenAsync(messageId);
+
+        if (!token.Success || token.TransferToken is null)
+            return null;
+
+        string tempDir = Path.Combine(
+            Path.GetTempPath(), "ChatAppPreview");
+        Directory.CreateDirectory(tempDir);
+
+        // The file name is display metadata; the temp path is built
+        // from the message id + a random token, never from user input.
+        string tempPath = Path.Combine(
+            tempDir,
+            $"{messageId}_{Guid.NewGuid():N}{Path.GetExtension(suggestedName)}");
+
+        await using (var targetStream = new FileStream(
+            tempPath, FileMode.Create, FileAccess.Write, FileShare.None))
+        {
+            var result = await _connection.DownloadAttachmentStreamAsync(
+                token.TransferToken,
+                token.Host,
+                token.Port ?? FileTransferLimits.DefaultTransferPort,
+                targetStream);
+
+            if (result is null || result.Value.BytesWritten <= 0)
+                return null;
+        }
+
+        return tempPath;
     }
 
     // ------------------------------------------------------------------
@@ -482,7 +544,12 @@ public partial class GroupChatWindow : Window
                     return new GroupLine(
                         m.MessageId,
                         $"[{m.CreatedAtUtc:dd/MM HH:mm}] {m.SenderUsername}: {rendered}",
-                        isAttachment);
+                        isAttachment)
+                    {
+                        AttachmentCard = isAttachment
+                            ? CreateAttachmentCard(m.MessageId, m.Text)
+                            : null,
+                    };
                 })
                 .ToList();
 
