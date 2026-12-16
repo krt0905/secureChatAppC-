@@ -970,17 +970,124 @@ public partial class ConversationView : UserControl
     /// The file is NOT opened or uploaded until Send; only metadata
     /// (name/size) is read at selection time. Round 6: carries its
     /// own operationId (assigned at first send attempt) so each file
-    /// retries idempotently and independently.</summary>
-    private sealed record PendingAttachment(
-        string FullPath,
-        string FileName,
-        long SizeBytes)
+    /// retries idempotently and independently.
+    /// <para>R7-02: now an observable ViewModel — each card tracks its
+    /// OWN byte-level progress (real bytes written to the network
+    /// stream), upload status and error message. Property-change
+    /// notifications are marshalled to the UI thread by the progress
+    /// callback (IProgress<T> posts to the captured sync context).</para></summary>
+    private sealed class PendingAttachment : System.ComponentModel.INotifyPropertyChanged
     {
+        private long _uploadedBytes;
+        private string _statusText = "Đang chờ";
+        private string? _errorMessage;
+
+        public PendingAttachment(string fullPath, string fileName, long sizeBytes)
+        {
+            FullPath = fullPath;
+            FileName = fileName;
+            SizeBytes = sizeBytes;
+        }
+
+        public string FullPath { get; }
+        public string FileName { get; }
+        public long SizeBytes { get; }
+
         public Guid? OperationId { get; set; }
+
+        /// <summary>Bytes actually written to the network stream so far
+        /// (real transfer activity — never simulated).</summary>
+        public long UploadedBytes
+        {
+            get => _uploadedBytes;
+            private set
+            {
+                // Clamp: progress must never exceed 100%.
+                _uploadedBytes = Math.Min(value, SizeBytes);
+                OnPropertyChanged();
+                OnPropertyChanged(nameof(ProgressPercent));
+                OnPropertyChanged(nameof(ProgressPercentText));
+            }
+        }
+
+        /// <summary>0–100, derived from real transferred bytes.</summary>
+        public double ProgressPercent => SizeBytes > 0
+            ? 100.0 * _uploadedBytes / SizeBytes
+            : 0.0;
+
+        public string ProgressPercentText => $"{ProgressPercent:0}%";
+
+        /// <summary>Human-readable upload status (Vietnamese).</summary>
+        public string StatusText
+        {
+            get => _statusText;
+            set { _statusText = value; OnPropertyChanged(); }
+        }
+
+        /// <summary>Set when the upload fails; shown on the card and
+        /// the file stays retryable.</summary>
+        public string? ErrorMessage
+        {
+            get => _errorMessage;
+            set
+            {
+                _errorMessage = value;
+                OnPropertyChanged();
+                OnPropertyChanged(nameof(ErrorVisibility));
+            }
+        }
+
+        public Visibility ErrorVisibility => string.IsNullOrEmpty(_errorMessage)
+            ? Visibility.Collapsed : Visibility.Visible;
 
         public string SizeText => FormatSize(SizeBytes);
 
         public string DisplayText => $"{FileName} · {FormatSize(SizeBytes)}";
+
+        /// <summary>Resets the card for a retry (operationId is
+        /// deliberately PRESERVED — idempotency across retries).</summary>
+        public void ResetForRetry()
+        {
+            UploadedBytes = 0;
+            ErrorMessage = null;
+            StatusText = "Đang chờ";
+        }
+
+        /// <summary>Called from the upload path with REAL cumulative
+        /// byte counts. IProgress<T> marshals to the UI thread.</summary>
+        public void ReportUploaded(long bytes)
+        {
+            UploadedBytes = bytes;
+            StatusText = "Đang tải lên";
+        }
+
+        /// <summary>All bytes sent; the server has not confirmed
+        /// persistence yet — NEVER show success at this point.</summary>
+        public void MarkConfirming()
+        {
+            UploadedBytes = SizeBytes;
+            StatusText = "Đang xác nhận";
+        }
+
+        public void MarkCompleted()
+        {
+            UploadedBytes = SizeBytes;
+            StatusText = "Hoàn tất";
+        }
+
+        public void MarkFailed(string message)
+        {
+            ErrorMessage = message;
+            StatusText = "Thất bại";
+        }
+
+        public event System.ComponentModel.PropertyChangedEventHandler? PropertyChanged;
+
+        private void OnPropertyChanged(
+            [System.Runtime.CompilerServices.CallerMemberName]
+            string? propertyName = null)
+            => PropertyChanged?.Invoke(
+                this, new System.ComponentModel.PropertyChangedEventArgs(propertyName!));
 
         internal static string FormatSize(long bytes)
         {
@@ -1243,18 +1350,25 @@ public partial class ConversationView : UserControl
         }
         catch (IOException)
         {
+            pending.MarkFailed("Không đọc được tệp.");
             return $"{pending.FileName}: không đọc được tệp.";
         }
 
         if (!info.Exists)
         {
+            pending.MarkFailed("Tệp không còn tồn tại.");
             return $"{pending.FileName}: tệp không còn tồn tại.";
         }
 
         if (info.Length < 1 || info.Length > FileTransferLimits.MaxAttachmentBytes)
         {
+            pending.MarkFailed("Kích thước không hợp lệ (1 B – 100 MB).");
             return $"{pending.FileName}: kích thước không hợp lệ (1 B – 100 MB).";
         }
+
+        // R7-02 (UP11): a retry reuses the SAME operationId — reset the
+        // visual state only, never the idempotency token.
+        pending.ResetForRetry();
 
         try
         {
@@ -1267,6 +1381,8 @@ public partial class ConversationView : UserControl
 
             if (!token.Success || token.TransferToken is null)
             {
+                pending.MarkFailed(FileTokenErrorToVietnamese(
+                    token.ErrorCode, token.Message));
                 return FileTokenErrorToVietnamese(token.ErrorCode, token.Message);
             }
 
@@ -1275,21 +1391,44 @@ public partial class ConversationView : UserControl
             await using var fileStream = new FileStream(
                 pending.FullPath, FileMode.Open, FileAccess.Read, FileShare.Read);
 
+            // R7-02: REAL byte-level progress. IProgress<long>.Report
+            // posts to the UI thread's sync context (captured here on
+            // the UI thread), so no manual Dispatcher call is needed.
+            // Throttled to ~10 updates/second so a 100 MB upload on a
+            // fast link does not flood the binding system.
+            long lastReported = -1;
+            var progress = new Progress<long>(bytes =>
+            {
+                // 64 KB chunks: report at most every ~640 KB.
+                if (bytes - lastReported >= 64 * 1024 * 10 ||
+                    bytes >= info.Length)
+                {
+                    lastReported = bytes;
+                    pending.ReportUploaded(bytes);
+                }
+            });
+
             bool stored = await _connection.UploadAttachmentStreamAsync(
                 token.TransferToken,
                 token.Host,
                 token.Port ?? FileTransferLimits.DefaultTransferPort,
                 fileStream,
-                info.Length);
+                info.Length,
+                cancellationToken: CancellationToken.None,
+                progress: progress);
 
             if (!stored)
             {
                 // The server rejected the upload AFTER the transfer —
                 // NOT a success. Keep the file (and its operationId)
                 // pending for retry.
+                pending.MarkFailed("Máy chủ từ chối tệp.");
                 return $"{pending.FileName}: máy chủ từ chối tệp.";
             }
 
+            // The server CONFIRMED storage + persistence — only now is
+            // the upload a success (bytes-sent alone never counts).
+            pending.MarkCompleted();
             return null;
         }
         catch (Exception ex) when (
@@ -1300,6 +1439,7 @@ public partial class ConversationView : UserControl
             ex is SocketException ||
             ex is EndOfStreamException)
         {
+            pending.MarkFailed("Lỗi kết nối khi tải lên.");
             return $"{pending.FileName}: lỗi kết nối khi tải lên.";
         }
     }
