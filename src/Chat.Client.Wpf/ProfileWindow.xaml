@@ -118,7 +118,12 @@
             </StackPanel>
         </StackPanel>
 
+        <!-- R7.2-02: the login username is shown ONLY on the user's
+             OWN profile. When viewing ANOTHER user the row is
+             collapsed — other users' usernames are never displayed
+             (label, field, tooltip or accessibility name). -->
         <TextBlock Grid.Row="2"
+                   x:Name="UsernameLabel"
                    Text="Tên đăng nhập (không thể thay đổi):"
                    Foreground="{DynamicResource SecondaryTextBrush}"
                    Margin="0,0,0,4"/>
