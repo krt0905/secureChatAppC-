@@ -126,6 +126,18 @@
                                 AutomationProperties.AutomationId="ViewFriendProfileButton"
                                 Click="ViewProfileButton_Click"
                                 Tag="{Binding}"/>
+                        <!-- Round 6 issue 6: "Nhắn tin" sits BETWEEN
+                             "Xem hồ sơ" and "Xóa kết bạn" (approved
+                             button order). Opens the PRIVATE
+                             conversation in the embedded MainWindow
+                             workspace — never a standalone window. -->
+                        <Button Content="Nhắn tin"
+                                Margin="8,0,0,0"
+                                Padding="10,4"
+                                VerticalAlignment="Center"
+                                AutomationProperties.AutomationId="ChatWithFriendButton"
+                                Click="ChatButton_Click"
+                                Tag="{Binding}"/>
                         <Button Content="Xóa kết bạn"
                                 Margin="8,0,0,0"
                                 Padding="10,4"
