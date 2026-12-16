@@ -15,6 +15,7 @@
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
         <TextBlock Grid.Row="0"
@@ -200,5 +201,49 @@
                            Foreground="{DynamicResource MutedTextBrush}"/>
             </StackPanel>
         </ScrollViewer>
+
+        <!-- Round 5 issue 5: conversation options — Block and Delete
+             moved OUT of the conversation header into the sidebar.
+             PRIVATE conversations only: the Block button is NEVER
+             shown for GROUP conversations. Both buttons are collapsed
+             by default and shown/hidden by the host through
+             ShowConversationOptions(bool). -->
+        <StackPanel Grid.Row="2"
+                    x:Name="OptionsSection"
+                    Visibility="Collapsed"
+                    Margin="0,10,0,0">
+            <TextBlock Text="TÙY CHỌN CUỘC TRÒ CHUYỆN"
+                       FontSize="11"
+                       FontWeight="Bold"
+                       Foreground="{DynamicResource SecondaryTextBrush}"
+                       Margin="0,0,0,6"/>
+            <Button x:Name="SidebarBlockButton"
+                    HorizontalAlignment="Stretch"
+                    Padding="8,6"
+                    Margin="0,0,0,6"
+                    Background="{DynamicResource SecondaryButtonBackgroundBrush}"
+                    Foreground="{DynamicResource SecondaryButtonForegroundBrush}"
+                    BorderBrush="{DynamicResource SecondaryButtonBorderBrush}"
+                    Cursor="Hand"
+                    ToolTip="Chặn người dùng này"
+                    AutomationProperties.Name="Chặn người dùng"
+                    AutomationProperties.AutomationId="SidebarBlockButton"
+                    Click="SidebarBlockButton_Click">
+                <TextBlock Text="Chặn người dùng"/>
+            </Button>
+            <Button x:Name="SidebarDeleteButton"
+                    HorizontalAlignment="Stretch"
+                    Padding="8,6"
+                    Background="{DynamicResource SecondaryButtonBackgroundBrush}"
+                    Foreground="{DynamicResource SecondaryButtonForegroundBrush}"
+                    BorderBrush="{DynamicResource SecondaryButtonBorderBrush}"
+                    Cursor="Hand"
+                    ToolTip="Xóa cuộc trò chuyện"
+                    AutomationProperties.Name="Xóa cuộc trò chuyện"
+                    AutomationProperties.AutomationId="SidebarDeleteButton"
+                    Click="SidebarDeleteButton_Click">
+                <TextBlock Text="Xóa cuộc trò chuyện"/>
+            </Button>
+        </StackPanel>
     </Grid>
 </UserControl>
