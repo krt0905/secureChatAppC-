@@ -896,14 +896,15 @@ public sealed class TlsChatConnection : IChatTransport
         int port,
         Stream source,
         long length,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        IProgress<long>? progress = null)
     {
         string resolvedHost = ResolveTransferHost(host);
 
         await using var transfer = new FileTransferClient(_pinnedFingerprint);
         await transfer.ConnectAsync(resolvedHost, port, cancellationToken);
         return await transfer.UploadStreamAsync(
-            transferToken, source, length, cancellationToken);
+            transferToken, source, length, cancellationToken, progress);
     }
 
     /// <summary>
