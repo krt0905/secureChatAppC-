@@ -46,6 +46,28 @@ public sealed class AttachmentAuthorizationService
         _logger = logger;
     }
 
+    /// <summary>
+    /// Round 7.4: per-user history deletion boundary check. When the
+    /// caller deleted (hid) the conversation's history, attachments
+    /// belonging to messages at or before the boundary are rejected
+    /// with NotMember (one generic code — no enumeration of hidden
+    /// content). Runs on FRESH state at BOTH authorization points
+    /// (token issuance and transfer-start recheck), so a token issued
+    /// before a deletion can never complete a download after the
+    /// boundary commits. Null boundary = no restriction.
+    /// </summary>
+    private async Task<bool> IsHiddenByDeletionBoundaryAsync(
+        long callerId,
+        long conversationId,
+        long messageId,
+        CancellationToken cancellationToken)
+    {
+        long? boundary = await _conversations.GetHideBoundaryAsync(
+            conversationId, callerId, cancellationToken);
+
+        return boundary.HasValue && messageId <= boundary.Value;
+    }
+
     /// <inheritdoc />
     public async Task<AttachmentAuthorizationStatus> AuthorizeUploadAsync(
         string callerUsername,
@@ -152,6 +174,16 @@ public sealed class AttachmentAuthorizationService
                     return (AttachmentAuthorizationStatus.NotMember, null);
                 }
 
+                // Round 7.4: the caller's per-user history deletion
+                // boundary — attachments on messages at or before the
+                // boundary are not authorized for this caller.
+                if (await IsHiddenByDeletionBoundaryAsync(
+                        caller.Id, scope.ConversationId, messageId,
+                        cancellationToken))
+                {
+                    return (AttachmentAuthorizationStatus.NotMember, null);
+                }
+
                 long otherId = scope.UserLowId == caller.Id
                     ? scope.UserHighId!.Value
                     : scope.UserLowId!.Value;
@@ -191,6 +223,16 @@ public sealed class AttachmentAuthorizationService
             {
                 // The attachment message predates the caller's current
                 // membership interval — not authorized (D2).
+                return (AttachmentAuthorizationStatus.NotMember, null);
+            }
+
+            // Round 7.4: the caller's per-user history deletion
+            // boundary — attachments on messages at or before the
+            // boundary are not authorized for this caller.
+            if (await IsHiddenByDeletionBoundaryAsync(
+                    caller.Id, scope.ConversationId, messageId,
+                    cancellationToken))
+            {
                 return (AttachmentAuthorizationStatus.NotMember, null);
             }
 
