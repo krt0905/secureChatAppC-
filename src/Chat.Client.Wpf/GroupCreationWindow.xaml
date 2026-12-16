@@ -177,14 +177,13 @@
 
                         <StackPanel Grid.Column="1"
                                     VerticalAlignment="Center">
-                            <TextBlock Text="{Binding Username}"
+                            <!-- R7.2-02: Display Name ONLY — the login
+                                 username is never shown in the invite
+                                 search results. -->
+                            <TextBlock Text="{Binding DisplayLabel}"
                                        FontWeight="SemiBold"
                                        TextTrimming="CharacterEllipsis"
                                        Foreground="{DynamicResource PrimaryTextBrush}"/>
-                            <TextBlock Text="{Binding DisplayName}"
-                                       FontSize="11"
-                                       TextTrimming="CharacterEllipsis"
-                                       Foreground="{DynamicResource SecondaryTextBrush}"/>
                         </StackPanel>
 
                         <Button Grid.Column="2"
@@ -224,7 +223,7 @@
                         </Grid.ColumnDefinitions>
 
                         <TextBlock Grid.Column="0"
-                                   Text="{Binding Username}"
+                                   Text="{Binding DisplayLabel}"
                                    VerticalAlignment="Center"
                                    TextTrimming="CharacterEllipsis"
                                    Foreground="{DynamicResource PrimaryTextBrush}"/>
