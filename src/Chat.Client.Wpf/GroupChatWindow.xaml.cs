@@ -50,6 +50,14 @@ public partial class GroupChatWindow : Window
 
     private readonly IChatTransport _connection;
     private readonly string _myUsername;
+
+    /// <summary>Username privacy (P0): presentation-only helper —
+    /// returns the display name when present, otherwise a neutral
+    /// placeholder. The login username is NEVER returned.</summary>
+    private static string ResolveDisplayName(string? displayName)
+        => string.IsNullOrWhiteSpace(displayName)
+            ? "Người dùng"
+            : displayName.Trim();
     private readonly ObservableCollection<GroupLine> _messages = new();
     private readonly HashSet<long> _knownMessageIds = new();
 
@@ -100,6 +108,8 @@ public partial class GroupChatWindow : Window
 
             long messageId = ReadLong(message.Payload, "messageId") ?? 0;
             string sender = ReadString(message.Payload, "senderUsername") ?? "?";
+            string senderDisplayName =
+                ReadString(message.Payload, "senderDisplayName") ?? "";
             string text = ReadString(message.Payload, "text") ?? "";
 
             // M6-T3 Phase D: legacy/missing message-type fields are
@@ -107,7 +117,10 @@ public partial class GroupChatWindow : Window
             string messageType =
                 ReadString(message.Payload, "messageType") ?? "TEXT";
 
-            AddMessage(messageId, $"{sender}: {text}",
+            // Username privacy (P0): the label shows the sender's
+            // DISPLAY NAME (neutral fallback) — never the login
+            // username.
+            AddMessage(messageId, $"{ResolveDisplayName(senderDisplayName)}: {text}",
                 messageType == "ATTACHMENT",
                 messageType == "ATTACHMENT" ? text : null);
         });
@@ -545,7 +558,7 @@ public partial class GroupChatWindow : Window
 
                     return new GroupLine(
                         m.MessageId,
-                        $"[{m.CreatedAtUtc:dd/MM HH:mm}] {m.SenderUsername}: {rendered}",
+                        $"[{m.CreatedAtUtc:dd/MM HH:mm}] {ResolveDisplayName(m.SenderDisplayName)}: {rendered}",
                         isAttachment)
                     {
                         AttachmentCard = isAttachment
