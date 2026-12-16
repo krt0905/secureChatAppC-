@@ -25,15 +25,31 @@ namespace Chat.Client.Wpf;
 /// </summary>
 public partial class SearchWindow : Window
 {
-    /// <summary>Row model for the results list.</summary>
+    /// <summary>Row model for the results list. Username is carried
+    /// for INTERNAL identity only (profile navigation, friend
+    /// requests, blocking) — it is never rendered, never placed in a
+    /// tooltip and never included in status/error text (R7.2-02).
+    /// Display Name is NOT unique; it is display-only.</summary>
     public sealed record SearchRow(
         string Username,
         string DisplayName,
         string? AvatarPath)
     {
-        /// <summary>First letter shown in the avatar placeholder.</summary>
+        /// <summary>First letter shown in the avatar placeholder —
+        /// derived from the DISPLAY NAME so the username never leaks
+        /// through the initial (R7.2-02).</summary>
         public string Initial =>
-            string.IsNullOrEmpty(Username) ? "?" : Username[..1].ToUpperInvariant();
+            string.IsNullOrWhiteSpace(DisplayName)
+                ? "?"
+                : DisplayName.Trim()[..1].ToUpperInvariant();
+
+        /// <summary>Safe display label: the Display Name, falling back
+        /// to a neutral placeholder when empty — NEVER the username
+        /// (approved product policy, R7.2-02).</summary>
+        public string DisplayLabel =>
+            string.IsNullOrWhiteSpace(DisplayName)
+                ? "(không có tên hiển thị)"
+                : DisplayName.Trim();
     }
 
     private readonly IChatTransport _connection;
@@ -164,7 +180,7 @@ public partial class SearchWindow : Window
         }
 
         button.IsEnabled = false;
-        StatusText.Text = $"Đang gửi lời mời kết bạn đến {row.Username}...";
+        StatusText.Text = $"Đang gửi lời mời kết bạn đến {row.DisplayLabel}...";
 
         try
         {
@@ -172,7 +188,7 @@ public partial class SearchWindow : Window
                 await _connection.SendFriendRequestAsync(row.Username);
 
             StatusText.Text = result.Success
-                ? $"Đã gửi lời mời kết bạn đến {row.Username}."
+                ? $"Đã gửi lời mời kết bạn đến {row.DisplayLabel}."
                 : FriendErrorToVietnamese(result.ErrorCode, result.Message);
         }
         catch (Exception ex) when (
@@ -207,9 +223,11 @@ public partial class SearchWindow : Window
         }
 
         // Explicit confirmation before blocking (M4-T4 requirement).
+        // R7.2-02: the confirmation text shows the DISPLAY NAME, never
+        // the login username.
         MessageBoxResult confirm = MessageBox.Show(
             this,
-            $"Bạn có chắc muốn chặn {row.Username}?\n" +
+            $"Bạn có chắc muốn chặn {row.DisplayLabel}?\n" +
             "Hai người sẽ không còn là bạn bè và lịch sử trò chuyện sẽ không bị xóa.",
             "Chặn người dùng",
             MessageBoxButton.YesNo,
@@ -221,7 +239,7 @@ public partial class SearchWindow : Window
         }
 
         button.IsEnabled = false;
-        StatusText.Text = $"Đang chặn {row.Username}...";
+        StatusText.Text = $"Đang chặn {row.DisplayLabel}...";
 
         try
         {
@@ -229,7 +247,7 @@ public partial class SearchWindow : Window
                 await _connection.BlockUserAsync(row.Username);
 
             StatusText.Text = result.Success
-                ? $"Đã chặn {row.Username}."
+                ? $"Đã chặn {row.DisplayLabel}."
                 : BlockErrorToVietnamese(result.ErrorCode, result.Message);
         }
         catch (Exception ex) when (
