@@ -202,3 +202,42 @@ These are Round 7 runs, not reused Round 6 counts.
 
 - That the user's "delete conversation" report covered the group path (the private path was already fixed in Round 6 and its tests still pass). Both paths now behave per D05/D06.
 - That `Progress<T>` captured on the UI thread in all upload entry points (composer paths construct it on the UI thread; legacy call sites pass `null`).
+
+---
+
+## 15. ROUND 7.1 — Final attachment UI design update
+
+**Commits:** `53be566` (`src/Chat.Client.Wpf/ConversationView.xaml`), `66aecd5` (`src/Chat.Client.Wpf/ConversationView.xaml.cs`). Final HEAD: `66aecd5`.
+
+### What was implemented
+
+1. **Two-column layout** — the pending-attachment `ItemsControl` now uses an `ItemsPanelTemplate` with `<UniformGrid Columns="2"/>`: exactly two items per row; the third wraps to row 2 column 1, the fourth takes row 2 column 2. The bar keeps `MaxHeight="160"` with a vertical `ScrollViewer` (`HorizontalScrollBarVisibility="Disabled"`) so many files scroll instead of clipping; items have `MinWidth="100"` and the filename trims with ellipsis on narrow windows.
+2. **Compact item** — Row 1: filename (+ compact ✕ remove). Row 2: thin progress line + percentage. No large cards.
+3. **Progress line** — custom `ProgressBar` template: 2 px high, solid `#1565C0` fill, square ends (`Fill` rectangle, no gradient, no rounded corners), transparent track (no thick background), `MaxWidth="180"` (half of the previous ~360 px bar length), percentage immediately to the right (`PendingAttachmentPercent`). Value binds to `ProgressPercent` — real transferred bytes from the R7-02 `IProgress<long>` chain (unchanged).
+4. **Success state** — after `MarkCompleted()` (server-confirmed storage only): progress line + percentage hidden, an 18 px green checkmark icon shown (green circular `Ellipse` outline `#2E7D32` + green check `Path`, transparent interior — clean vector, no asset/watermark), filename stays.
+5. **State rules** — `PendingAttachment` gained `IsCompleted` / `IsFailed` and three mutually exclusive visibilities: `ProgressVisibility` (pending/uploading/confirming — including 100% while `Đang xác nhận`, no checkmark), `CheckVisibility` (completed only), `FailedVisibility` (failed only, red "Thất bại" + error line, never a checkmark). `ResetForRetry` clears both flags (operationId preserved — idempotency intact).
+6. **Bug fix found during this round** — `PendingAttachmentsList.ItemsSource` was never assigned, so the pending attachment bar could not render its items at all; now bound to `_pendingAttachments` in the constructor.
+
+### Preserved (untouched)
+
+Multi-file selection, real byte-level progress, send-on-click, server-confirmed completion, retry + operationId idempotency, upload protocol, all other Round 7 issues.
+
+### Build / test evidence
+
+- `dotnet build ChatApp.sln -p:EnableWindowsTargeting=true` — **0 errors** (NU1900 NuGet network warnings only).
+- `dotnet test Tests/UnitTests/Chat.Client.Tests/Chat.Client.Tests.csproj` — **Passed: 103 / 103**.
+
+### GUI verification status: **NOT VERIFIED (automated)**
+
+The WPF GUI was not exercised (no interactive desktop session available to the agent). The required checklist below remains for manual verification:
+
+1. One attachment — single item, left column.
+2. Two attachments — one row, two columns.
+3. Three attachments — two rows (third on row 2, column 1).
+4. Four attachments — two rows of two.
+5. Progress line: 2 px, #1565C0, square ends, ≤ half previous length, percentage at its right.
+6. 100% transfer while `Đang xác nhận` — line + "100%" visible, NO checkmark.
+7. Successful upload — line/percentage hidden, green checkmark, filename kept.
+8. Failed upload — red "Thất bại" + error, never a checkmark.
+9. Small-window resize — no clipping (ellipsis + vertical scroll).
+10. PRIVATE and GROUP composers (both host the same `ConversationView`).
