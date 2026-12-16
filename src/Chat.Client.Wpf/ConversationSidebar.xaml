@@ -7,6 +7,10 @@
          Liên kết (http/https URLs extracted from TEXT messages).
          Populated by the host from the already-loaded conversation
          lines; no extra history fetches, no bulk image decoding. -->
+    <!-- Round 5 issue 4: the sidebar uses the SAME background family
+         as the conversation workspace (ListBackgroundBrush) instead
+         of the heavy dark panel background — lighter, cleaner and
+         theme-aware in both Dark and Light themes. -->
     <Grid>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
@@ -39,10 +43,39 @@
                                     Background="{DynamicResource PanelItemBackgroundBrush}"
                                     Padding="4"
                                     ToolTip="{Binding FileName}">
-                                <Image Source="{Binding Thumbnail}"
-                                       MaxHeight="90"
-                                       Stretch="Uniform"
-                                       HorizontalAlignment="Left"/>
+                                <Grid>
+                                    <Image Source="{Binding Thumbnail}"
+                                           MaxHeight="90"
+                                           Stretch="Uniform"
+                                           HorizontalAlignment="Left"/>
+                                    <!-- Round 5 issue 4: download overlay in
+                                         the TOP-RIGHT corner — small,
+                                         semi-transparent, keyboard-focusable,
+                                         Vietnamese tooltip. -->
+                                    <Button Grid.Column="0"
+                                            HorizontalAlignment="Right"
+                                            VerticalAlignment="Top"
+                                            Width="22" Height="22"
+                                            Padding="0"
+                                            Background="#9924293C"
+                                            BorderThickness="0"
+                                            Cursor="Hand"
+                                            Focusable="True"
+                                            ToolTip="Tải xuống"
+                                            AutomationProperties.Name="Tải xuống"
+                                            AutomationProperties.AutomationId="SidebarImageDownloadButton"
+                                            Tag="{Binding}"
+                                            Click="ImageDownloadButton_Click">
+                                        <Path Width="11" Height="11"
+                                              Stroke="White"
+                                              StrokeThickness="1.6"
+                                              StrokeStartLineCap="Round"
+                                              StrokeEndLineCap="Round"
+                                              StrokeLineJoin="Round"
+                                              Stretch="Uniform"
+                                              Data="M12,3 L12,15 M7,10 L12,15 L17,10 M4,20 L20,20"/>
+                                    </Button>
+                                </Grid>
                             </Border>
                         </DataTemplate>
                     </ItemsControl.ItemTemplate>
@@ -67,8 +100,14 @@
                                     CornerRadius="6"
                                     Background="{DynamicResource PanelItemBackgroundBrush}"
                                     Padding="6,4">
-                                <StackPanel Orientation="Horizontal">
-                                    <Path Width="14" Height="14"
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Path Grid.Column="0"
+                                          Width="14" Height="14"
                                           Stroke="{DynamicResource SecondaryTextBrush}"
                                           StrokeThickness="1.5"
                                           StrokeStartLineCap="Round"
@@ -77,14 +116,46 @@
                                           Stretch="Uniform"
                                           VerticalAlignment="Center"
                                           Data="M6,2 L13,2 L17,6 L17,18 L6,18 Z M13,2 L13,6 L17,6"/>
-                                    <TextBlock Text="{Binding FileName}"
-                                               FontSize="11"
-                                               Margin="6,0,0,0"
-                                               VerticalAlignment="Center"
-                                               TextTrimming="CharacterEllipsis"
-                                               MaxWidth="150"
-                                               Foreground="{DynamicResource PrimaryTextBrush}"/>
-                                </StackPanel>
+                                    <StackPanel Grid.Column="1"
+                                                VerticalAlignment="Center"
+                                                Margin="6,0,0,0">
+                                        <TextBlock Text="{Binding FileName}"
+                                                   FontSize="11"
+                                                   TextTrimming="CharacterEllipsis"
+                                                   Foreground="{DynamicResource PrimaryTextBrush}"/>
+                                        <!-- Round 5 issue 4: file size when
+                                             known (from the attachment). -->
+                                        <TextBlock Text="{Binding SizeText}"
+                                                   FontSize="10"
+                                                   Visibility="{Binding SizeVisibility}"
+                                                   Foreground="{DynamicResource MutedTextBrush}"/>
+                                    </StackPanel>
+                                    <!-- Round 5 issue 4: download icon aligned
+                                         to the right of every file row. -->
+                                    <Button Grid.Column="2"
+                                            Width="24" Height="24"
+                                            Padding="0"
+                                            Margin="6,0,0,0"
+                                            VerticalAlignment="Center"
+                                            Background="Transparent"
+                                            BorderThickness="0"
+                                            Cursor="Hand"
+                                            Focusable="True"
+                                            ToolTip="Tải xuống"
+                                            AutomationProperties.Name="Tải xuống"
+                                            AutomationProperties.AutomationId="SidebarFileDownloadButton"
+                                            Tag="{Binding}"
+                                            Click="FileDownloadButton_Click">
+                                        <Path Width="13" Height="13"
+                                              Stroke="{DynamicResource SecondaryTextBrush}"
+                                              StrokeThickness="1.6"
+                                              StrokeStartLineCap="Round"
+                                              StrokeEndLineCap="Round"
+                                              StrokeLineJoin="Round"
+                                              Stretch="Uniform"
+                                              Data="M12,3 L12,15 M7,10 L12,15 L17,10 M4,20 L20,20"/>
+                                    </Button>
+                                </Grid>
                             </Border>
                         </DataTemplate>
                     </ItemsControl.ItemTemplate>
