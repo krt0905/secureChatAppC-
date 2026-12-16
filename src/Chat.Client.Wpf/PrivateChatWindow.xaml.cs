@@ -61,7 +61,8 @@ public partial class PrivateChatWindow : Window
         IChatTransport connection,
         string myUsername,
         string recipientUsername,
-        long? conversationId = null)
+        long? conversationId = null,
+        string? displayName = null)
     {
         InitializeComponent();
 
@@ -70,7 +71,12 @@ public partial class PrivateChatWindow : Window
         _recipientUsername = recipientUsername;
         _conversationId = conversationId;
 
-        TitleText.Text = $"Trò chuyện với {recipientUsername}";
+        // R7.3-01: the title uses the DISPLAY NAME with a neutral
+        // fallback — the login username is never rendered.
+        string titleName = string.IsNullOrWhiteSpace(displayName)
+            ? "Người dùng"
+            : displayName.Trim();
+        TitleText.Text = $"Trò chuyện với {titleName}";
         MessagesList.ItemsSource = _messages;
 
         _connection.MessageReceived += OnMessageReceived;
