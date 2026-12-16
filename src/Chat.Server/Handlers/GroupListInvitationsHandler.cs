@@ -119,7 +119,8 @@ public class GroupListInvitationsHandler : MessageHandlerBase
                     i.GroupName,
                     i.InviterUsername,
                     i.CreatedAtUtc,
-                    i.Status))
+                    i.Status,
+                    i.InviterDisplayName))
                 .ToList());
     }
 
