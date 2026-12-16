@@ -3,6 +3,7 @@ using Chat.Protocol;
 using Chat.Server.Core;
 using Chat.Server.Core.Auth;
 using Chat.Server.Core.Friends;
+using Chat.Server.Core.Profiles;
 using Microsoft.Extensions.Logging;
 
 namespace Chat.Server.Handlers;
@@ -54,6 +55,7 @@ public class PrivateMessageHandler : MessageHandlerBase
     private readonly IMessageRepository _messages;
     private readonly IAccountRepository _accounts;
     private readonly IFriendRepository _friends;
+    private readonly IUserProfileRepository _profiles;
     private readonly SessionManager _sessions;
 
     public override string MessageType => MessageTypes.PrivateSend;
@@ -63,6 +65,7 @@ public class PrivateMessageHandler : MessageHandlerBase
         IMessageRepository messages,
         IAccountRepository accounts,
         IFriendRepository friends,
+        IUserProfileRepository profiles,
         SessionManager sessions,
         ILogger<PrivateMessageHandler> logger)
         : base(logger)
@@ -71,6 +74,7 @@ public class PrivateMessageHandler : MessageHandlerBase
         _messages = messages;
         _accounts = accounts;
         _friends = friends;
+        _profiles = profiles;
         _sessions = sessions;
     }
 
@@ -409,6 +413,27 @@ public class PrivateMessageHandler : MessageHandlerBase
 
             if (recipientSession is not null)
             {
+                // Username privacy (P0): resolve the sender's display
+                // name for the push event. A missing profile (or a
+                // transient read failure) degrades to an empty display
+                // name — the client falls back to a neutral label;
+                // delivery is never blocked by this lookup.
+                string senderDisplayName = "";
+
+                try
+                {
+                    senderDisplayName =
+                        (await _profiles.GetByUserIdAsync(
+                            sender.Id, context.CancellationToken))?.DisplayName ?? "";
+                }
+                catch (Exception ex) when (
+                    ex is InvalidOperationException or DbException)
+                {
+                    Logger.LogWarning(ex,
+                        "Could not resolve display name for sender {Username}.",
+                        context.AuthenticatedUsername);
+                }
+
                 recipientSession.TrySend(ChatMessageExtensions.Create(
                     MessageTypes.PrivateReceived,
                     string.Empty,
@@ -419,7 +444,8 @@ public class PrivateMessageHandler : MessageHandlerBase
                         context.AuthenticatedUsername!,
                         saved.Text,
                         saved.CreatedAt,
-                        "TEXT")));
+                        "TEXT",
+                        senderDisplayName)));
             }
         }
 
