@@ -109,6 +109,13 @@ public partial class ConversationView : UserControl
         _sidebar = new ConversationSidebar(
             DownloadAttachmentToTempFileAsync,
             DownloadAttachmentToDiskAsync);
+
+        // Round 5 issue 5: the sidebar's Block / Delete options relay
+        // to the existing confirmation + server-call flows. The
+        // sidebar itself never performs the actions.
+        _sidebar.BlockRequested += (_, _) => BlockButton_Click(this, new RoutedEventArgs());
+        _sidebar.DeleteRequested += (_, _) => DeleteConversationButton_Click(this, new RoutedEventArgs());
+
         SidebarHost.Child = _sidebar;
     }
 
@@ -154,7 +161,12 @@ public partial class ConversationView : UserControl
         TitleText.Text = title;
 
         bool isPrivate = mode == ConversationMode.Private;
-        BlockButton.Visibility = isPrivate ? Visibility.Visible : Visibility.Collapsed;
+
+        // Round 5 issue 5: Block and Delete moved into the sidebar's
+        // "TÙY CHỌN CUỘC TRÒ CHUYỆN" section. PRIVATE only — the
+        // section (and the Block action) is NEVER shown for groups.
+        _sidebar.ShowConversationOptions(isPrivate);
+
         ManagementRow.Visibility = isPrivate ? Visibility.Collapsed : Visibility.Visible;
 
         // Round 4: group header shows View Members + Leave Group icons;
@@ -591,7 +603,7 @@ public partial class ConversationView : UserControl
         if (choice != MessageBoxResult.Yes)
             return;
 
-        DeleteConversationButton.IsEnabled = false;
+        _sidebar.SetOptionsEnabled(false);
 
         try
         {
@@ -619,7 +631,7 @@ public partial class ConversationView : UserControl
         }
         finally
         {
-            DeleteConversationButton.IsEnabled = true;
+            _sidebar.SetOptionsEnabled(true);
         }
     }
 
@@ -651,7 +663,7 @@ public partial class ConversationView : UserControl
         if (choice != MessageBoxResult.Yes)
             return;
 
-        BlockButton.IsEnabled = false;
+        _sidebar.SetOptionsEnabled(false);
 
         try
         {
@@ -682,7 +694,7 @@ public partial class ConversationView : UserControl
         }
         finally
         {
-            BlockButton.IsEnabled = _connection.IsConnected;
+            _sidebar.SetOptionsEnabled(_connection.IsConnected);
         }
     }
 
