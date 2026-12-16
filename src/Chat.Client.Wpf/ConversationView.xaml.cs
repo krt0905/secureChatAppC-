@@ -120,6 +120,10 @@ public partial class ConversationView : UserControl
         _sidebar.BlockRequested += (_, _) => BlockButton_Click(this, new RoutedEventArgs());
         _sidebar.DeleteRequested += (_, _) => DeleteConversationButton_Click(this, new RoutedEventArgs());
 
+        // R7.3-03: the sidebar's Unblock option relays to the unblock
+        // flow (confirmation + server call).
+        _sidebar.UnblockRequested += (_, _) => UnblockButton_Click(this, new RoutedEventArgs());
+
         // Gallery fix: clicking a sidebar thumbnail scrolls the message
         // list to the underlying attachment message (whose inline
         // preview card shows the full image).
@@ -175,6 +179,15 @@ public partial class ConversationView : UserControl
         // "TÙY CHỌN CUỘC TRÒ CHUYỆN" section. PRIVATE only — the
         // section (and the Block action) is NEVER shown for groups.
         _sidebar.ShowConversationOptions(isPrivate);
+
+        // R7.3-03: refresh the blocked state for this conversation so
+        // the button shows "Chặn người dùng" or "Bỏ chặn" correctly.
+        // Reset to not-blocked first; the async lookup corrects it.
+        _sidebar.SetBlockedState(false);
+        if (isPrivate && !string.IsNullOrWhiteSpace(otherUsername))
+        {
+            _ = RefreshBlockedStateAsync(otherUsername);
+        }
 
         ManagementRow.Visibility = isPrivate ? Visibility.Collapsed : Visibility.Visible;
 
@@ -789,10 +802,14 @@ public partial class ConversationView : UserControl
             return;
         }
 
+        // R7.3-04: approved confirmation wording. WPF MessageBox
+        // cannot custom-label its buttons, so the standard Yes/No
+        // pair is used ("Yes" executes the hide, "No" cancels).
         MessageBoxResult choice = MessageBox.Show(
             Window.GetWindow(this),
-            "Bạn có chắc chắn muốn xóa cuộc trò chuyện này?",
-            "Xóa cuộc trò chuyện",
+            "Cuộc trò chuyện sẽ được ẩn khỏi danh sách của bạn. " +
+            "Lịch sử trò chuyện của người còn lại không bị ảnh hưởng.",
+            "Xóa cuộc trò chuyện?",
             MessageBoxButton.YesNo,
             MessageBoxImage.Question);
 
@@ -850,7 +867,7 @@ public partial class ConversationView : UserControl
     {
         MessageBoxResult choice = MessageBox.Show(
             Window.GetWindow(this),
-            $"Bạn có chắc muốn chặn {_otherUsername}? " +
+            "Bạn có chắc muốn chặn người dùng này? " +
             "Hai bên sẽ không thể nhắn tin cho nhau nữa.",
             "Xác nhận chặn người dùng",
             MessageBoxButton.YesNo,
@@ -871,8 +888,9 @@ public partial class ConversationView : UserControl
                 StatusText.SetResourceReference(
                     System.Windows.Controls.TextBlock.ForegroundProperty,
                     "SuccessAccentBrush");
-                StatusText.Text = $"Đã chặn {_otherUsername}. " +
+                StatusText.Text = "Đã chặn người dùng. " +
                     "Hai bên không thể nhắn tin cho nhau nữa.";
+                _sidebar.SetBlockedState(true);
             }
             else
             {
@@ -891,6 +909,88 @@ public partial class ConversationView : UserControl
         finally
         {
             _sidebar.SetOptionsEnabled(_connection.IsConnected);
+        }
+    }
+
+    /// <summary>R7.3-03: unblock flow — confirmation dialog with the
+    /// approved wording, then blocks.remove. On success the button
+    /// returns to "Chặn người dùng"; on failure the blocked state is
+    /// kept and the error is shown.</summary>
+    private async void UnblockButton_Click(object sender, RoutedEventArgs e)
+    {
+        MessageBoxResult choice = MessageBox.Show(
+            Window.GetWindow(this),
+            "Bạn có chắc chắn muốn bỏ chặn người dùng này?",
+            "Bỏ chặn người dùng?",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Question);
+
+        if (choice != MessageBoxResult.Yes)
+            return;
+
+        _sidebar.SetOptionsEnabled(false);
+
+        try
+        {
+            Contracts.BlocksResult result = await _connection.UnblockUserAsync(
+                _otherUsername);
+
+            if (result.Success)
+            {
+                StatusText.SetResourceReference(
+                    System.Windows.Controls.TextBlock.ForegroundProperty,
+                    "SuccessAccentBrush");
+                StatusText.Text = "Đã bỏ chặn người dùng. Hai bên có thể nhắn tin cho nhau trở lại.";
+                _sidebar.SetBlockedState(false);
+            }
+            else
+            {
+                // Keep the blocked state — the server still blocks.
+                _sidebar.SetBlockedState(true);
+                StatusText.Text = BlockErrorToVietnamese(
+                    result.ErrorCode, result.Message);
+            }
+        }
+        catch (Exception ex) when (
+            ex is IOException ||
+            ex is InvalidOperationException ||
+            ex is TimeoutException ||
+            ex is ObjectDisposedException)
+        {
+            _sidebar.SetBlockedState(true);
+            StatusText.Text = "Không bỏ chặn được người dùng. Vui lòng thử lại.";
+        }
+        finally
+        {
+            _sidebar.SetOptionsEnabled(_connection.IsConnected);
+        }
+    }
+
+    /// <summary>R7.3-03: resolves the current blocked state for the
+    /// given user from blocks.list and updates the sidebar button.
+    /// Non-fatal: a failed lookup simply leaves the default
+    /// "Chặn người dùng" label.</summary>
+    private async Task RefreshBlockedStateAsync(string otherUsername)
+    {
+        try
+        {
+            Contracts.BlocksResult result = await _connection.ListBlockedUsersAsync();
+
+            if (!result.Success)
+                return;
+
+            bool isBlocked = result.Blocked.Any(b => string.Equals(
+                b.Username, otherUsername, StringComparison.Ordinal));
+
+            _sidebar.SetBlockedState(isBlocked);
+        }
+        catch (Exception ex) when (
+            ex is IOException ||
+            ex is InvalidOperationException ||
+            ex is TimeoutException ||
+            ex is ObjectDisposedException)
+        {
+            // Non-fatal: the button keeps its default label.
         }
     }
 
