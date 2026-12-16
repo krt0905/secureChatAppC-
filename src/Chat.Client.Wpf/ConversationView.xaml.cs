@@ -120,6 +120,11 @@ public partial class ConversationView : UserControl
         _sidebar.BlockRequested += (_, _) => BlockButton_Click(this, new RoutedEventArgs());
         _sidebar.DeleteRequested += (_, _) => DeleteConversationButton_Click(this, new RoutedEventArgs());
 
+        // Gallery fix: clicking a sidebar thumbnail scrolls the message
+        // list to the underlying attachment message (whose inline
+        // preview card shows the full image).
+        _sidebar.ImagePreviewRequested += Sidebar_ImagePreviewRequested;
+
         SidebarHost.Child = _sidebar;
     }
 
@@ -259,7 +264,14 @@ public partial class ConversationView : UserControl
                                       Text: m.Text, Type: m.MessageType,
                                       Created: m.CreatedAtUtc))
                         .ToList(),
-                    older);
+                    older,
+                    result.HasMore);
+
+                // Gallery fix: after the FIRST (newest) page, walk the
+                // remaining pages in the background so the sidebar
+                // gallery covers the complete authorized history.
+                if (!older)
+                    _ = SweepHistoryForGalleryAsync(token);
             }
             else
             {
@@ -283,7 +295,12 @@ public partial class ConversationView : UserControl
                                       Text: m.Text, Type: m.MessageType,
                                       Created: m.CreatedAtUtc))
                         .ToList(),
-                    older);
+                    older,
+                    result.HasMore);
+
+                // Gallery fix: same sweep for group conversations.
+                if (!older)
+                    _ = SweepHistoryForGalleryAsync(token);
             }
 
             StatusText.Text = "";
@@ -317,10 +334,14 @@ public partial class ConversationView : UserControl
 
     /// <summary>Shared page merge for both modes: maps rows to bubble
     /// lines (feature C), dedups by message id and inserts older pages
-    /// at the top.</summary>
+    /// at the top. Gallery fix: takes the server's HasMore flag (from
+    /// the repository's limit+1 probe) instead of guessing from the
+    /// page size — an exactly-full final page is no longer misreported
+    /// as having more history.</summary>
     private void MergeHistoryPage(
         List<(long Id, string Sender, string Text, string Type, DateTimeOffset Created)> page,
-        bool older)
+        bool older,
+        bool serverHasMore)
     {
         var lines = page
             .Select(m =>
@@ -379,7 +400,7 @@ public partial class ConversationView : UserControl
             _oldestMessageId = pageOldestId.Value;
         }
 
-        _hasMoreHistory = page.Count > 0 && page.Count == 50;
+        _hasMoreHistory = serverHasMore && page.Count > 0;
 
         // Round 4 feature D: refresh the right sidebar from the
         // already-loaded lines (no extra history fetches).
@@ -398,6 +419,176 @@ public partial class ConversationView : UserControl
     private void HistoryButton_Click(object sender, RoutedEventArgs e)
     {
         _ = LoadHistoryAsync(older: true);
+    }
+
+    // ------------------------------------------------------------------
+    // Gallery fix: complete-history sweep for the image gallery
+    // ------------------------------------------------------------------
+
+    /// <summary>True while the background gallery sweep is walking
+    /// older history pages.</summary>
+    private bool _gallerySweepPending;
+
+    /// <summary>Hard cap on swept pages so a pathological history
+    /// cannot loop forever (50 messages per page → 40 pages = 2000
+    /// messages, far beyond any real conversation).</summary>
+    private const int MaxGallerySweepPages = 40;
+
+    /// <summary>After the newest page merges, walks the REMAINING
+    /// history pages in the background (existing keyset API, no new
+    /// protocol) so the sidebar gallery covers the COMPLETE authorized
+    /// image history — lazy loading must not permanently hide images
+    /// outside the first page. The message list itself is untouched:
+    /// only the sidebar is fed, so no scrolling or rendering change.
+    /// The sweep stops when the server reports HasMore=false, when the
+    /// conversation switches, or when the cap is hit.</summary>
+    private async Task SweepHistoryForGalleryAsync(int token)
+    {
+        if (_gallerySweepPending)
+            return;
+
+        _gallerySweepPending = true;
+
+        try
+        {
+            for (int pageIndex = 0; pageIndex < MaxGallerySweepPages; pageIndex++)
+            {
+                if (token != _conversationToken ||
+                    !_conversationId.HasValue ||
+                    !_hasMoreHistory ||
+                    !_oldestMessageId.HasValue)
+                {
+                    return;
+                }
+
+                long beforeId = _oldestMessageId.Value;
+
+                List<(long Id, string Sender, string Text, string Type,
+                    DateTimeOffset Created)> page;
+
+                if (_mode == ConversationMode.Private)
+                {
+                    Contracts.PrivateHistoryResult result =
+                        await _connection.GetPrivateHistoryAsync(
+                            _conversationId.Value, beforeId, limit: 50);
+
+                    if (token != _conversationToken)
+                        return;
+
+                    if (!result.Success)
+                        return;
+
+                    _hasMoreHistory = result.HasMore;
+
+                    page = result.Messages
+                        .Select(m => (Id: m.MessageId,
+                                      Sender: m.SenderUsername,
+                                      Text: m.Text,
+                                      Type: m.MessageType,
+                                      Created: m.CreatedAtUtc))
+                        .ToList();
+                }
+                else
+                {
+                    Contracts.GroupHistoryResult result =
+                        await _connection.GetGroupHistoryAsync(
+                            _conversationId.Value, beforeId, limit: 50);
+
+                    if (token != _conversationToken)
+                        return;
+
+                    if (!result.Success)
+                        return;
+
+                    _hasMoreHistory = result.HasMore;
+
+                    page = result.Messages
+                        .Select(m => (Id: m.MessageId,
+                                      Sender: m.SenderUsername,
+                                      Text: m.Text,
+                                      Type: m.MessageType,
+                                      Created: m.CreatedAtUtc))
+                        .ToList();
+                }
+
+                if (page.Count == 0)
+                {
+                    _hasMoreHistory = false;
+                    return;
+                }
+
+                // Gallery-only merge: dedup against known ids, update
+                // the keyset cursor, and refresh ONLY the sidebar. The
+                // message list and its scroll position are untouched.
+                foreach ((long Id, string Sender, string Text, string Type,
+                    DateTimeOffset Created) row in page)
+                {
+                    _knownMessageIds.Add(row.Id);
+                }
+
+                long? pageOldestId = page.Min(m => m.Id);
+
+                if (!_oldestMessageId.HasValue ||
+                    pageOldestId.Value < _oldestMessageId.Value)
+                {
+                    _oldestMessageId = pageOldestId.Value;
+                }
+
+                _sidebar.Populate(BuildGalleryLines(page));
+
+                if (!_hasMoreHistory)
+                    return;
+            }
+        }
+        catch (Exception ex) when (
+            ex is IOException ||
+            ex is InvalidOperationException ||
+            ex is TimeoutException ||
+            ex is ObjectDisposedException)
+        {
+            // The gallery keeps whatever pages were already merged;
+            // the manual "Tải tin nhắn cũ hơn" button still works.
+        }
+        finally
+        {
+            _gallerySweepPending = false;
+        }
+    }
+
+    /// <summary>Builds sidebar rows for one swept history page WITHOUT
+    /// touching the rendered message list. Attachment rows become
+    /// attachment lines (so the sidebar classifies images/files); text
+    /// rows become plain lines (so the sidebar extracts links).</summary>
+    private List<ConversationLine> BuildGalleryLines(
+        List<(long Id, string Sender, string Text, string Type,
+            DateTimeOffset Created)> page)
+    {
+        return page
+            .Select(m =>
+            {
+                bool isAttachment = m.Type == "ATTACHMENT";
+                string rendered = isAttachment ? $"📎 {m.Text}" : m.Text;
+                string header = $"{m.Sender} · {m.Created.ToLocalTime():HH:mm}";
+
+                return new ConversationLine(
+                    m.Id, rendered, IsOwn: false, isAttachment, header);
+            })
+            .ToList();
+    }
+
+    /// <summary>Gallery fix: clicking a sidebar thumbnail scrolls the
+    /// message list to the underlying attachment message. The inline
+    /// preview card on that bubble shows the full image.</summary>
+    private void Sidebar_ImagePreviewRequested(
+        object? sender, long messageId)
+    {
+        ConversationLine? line = _messages.FirstOrDefault(
+            m => m.Id == messageId);
+
+        if (line is not null)
+        {
+            MessagesList.ScrollIntoView(line);
+        }
     }
 
     // ------------------------------------------------------------------
