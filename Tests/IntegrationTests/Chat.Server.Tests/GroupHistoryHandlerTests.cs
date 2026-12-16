@@ -35,6 +35,11 @@ public class GroupHistoryHandlerTests : IDisposable
         services.AddSingleton<IGroupRepository>(_groups);
         services.AddSingleton<IMessageRepository>(_messages);
         services.AddSingleton<IAccountRepository>(_accounts);
+        // Round 7.4: the handler resolves the caller's per-user history
+        // deletion boundary through IConversationRepository. The fake
+        // always returns null (no boundary) — the hide-boundary
+        // behavior itself is covered by the integration tests.
+        services.AddSingleton<IConversationRepository>(new NullHideBoundaryConversationRepository());
         services.AddSingleton<GroupHistoryHandler>();
         // Mirror ServerServiceConfig: the dispatcher resolves
         // IEnumerable<IMessageHandler>, so the handler must also be
@@ -519,5 +524,57 @@ public class GroupHistoryHandlerTests : IDisposable
 
         Assert.True(handled);
         Assert.Equal(MessageTypes.GroupsHistoryResult, context.Sent[0].Type);
+    }
+
+    /// <summary>Round 7.4: minimal IConversationRepository fake whose
+    /// hide-boundary lookup always returns null (no deletion boundary).
+    /// Every other member throws — these handler tests never exercise
+    /// conversation persistence.</summary>
+    internal sealed class NullHideBoundaryConversationRepository
+        : IConversationRepository
+    {
+        public Task<long?> GetHideBoundaryAsync(
+            long conversationId, long accountId,
+            CancellationToken cancellationToken = default)
+            => Task.FromResult<long?>(null);
+
+        public Task<(PrivateConversationStatus, PrivateConversation?)>
+            FindOrCreatePrivateAsync(long userA, long userB,
+                CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+
+        public Task<PrivateConversation?> FindPrivateAsync(
+            long userA, long userB,
+            CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+
+        public Task<PrivateConversation?> FindPrivateByIdAsync(
+            long conversationId,
+            CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+
+        public Task<bool> IsParticipantAsync(
+            long conversationId, long accountId,
+            CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+
+        public Task<string?> GetOtherMemberUsernameAsync(
+            long conversationId, long accountId,
+            CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+
+        public Task<IReadOnlyList<ConversationSummary>>
+            ListPrivateConversationsAsync(long accountId,
+                CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+
+        public Task<AttachmentMessageScope?> FindAttachmentMessageScopeAsync(
+            long messageId, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+
+        public Task<bool> HideConversationAsync(
+            long conversationId, long accountId,
+            CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
     }
 }
