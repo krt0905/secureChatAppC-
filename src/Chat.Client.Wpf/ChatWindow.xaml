@@ -79,8 +79,10 @@
         </Style>
 
         <Style x:Key="SidebarGroupHeaderStyle" TargetType="TextBlock">
+            <!-- Round 6 issue 1: sidebar text must be WHITE for
+                 contrast; backgrounds are untouched. -->
             <Setter Property="Foreground"
-                    Value="{DynamicResource PanelMutedTextBrush}"/>
+                    Value="White"/>
             <Setter Property="FontSize" Value="11"/>
             <Setter Property="FontWeight" Value="Bold"/>
             <Setter Property="Margin" Value="0,10,0,6"/>
@@ -142,7 +144,7 @@
                                FontWeight="Bold"/>
 
                     <TextBlock x:Name="UsernameLabel"
-                               Foreground="{DynamicResource PanelMutedTextBrush}"
+                               Foreground="White"
                                Margin="0,4,0,12"/>
                 </StackPanel>
 
@@ -240,7 +242,7 @@
                                    Style="{StaticResource SidebarGroupHeaderStyle}"/>
 
                         <TextBlock Text="BẠN BÈ"
-                                   Foreground="{DynamicResource PanelSubTextBrush}"
+                                   Foreground="White"
                                    FontSize="11"
                                    Margin="0,2,0,4"/>
 
@@ -295,13 +297,13 @@
                         </ListBox>
 
                         <TextBlock x:Name="FriendsStatusText"
-                                   Foreground="{DynamicResource PanelMutedTextBrush}"
+                                   Foreground="White"
                                    FontSize="11"
                                    Margin="0,2,0,8"
                                    TextWrapping="Wrap"/>
 
                         <TextBlock Text="NHÓM CHAT"
-                                   Foreground="{DynamicResource PanelSubTextBrush}"
+                                   Foreground="White"
                                    FontSize="11"
                                    Margin="0,2,0,4"/>
 
@@ -356,7 +358,7 @@
                         </ListBox>
 
                         <TextBlock x:Name="GroupsStatusText"
-                                   Foreground="{DynamicResource PanelMutedTextBrush}"
+                                   Foreground="White"
                                    FontSize="11"
                                    Margin="0,2,0,4"
                                    TextWrapping="Wrap"/>
