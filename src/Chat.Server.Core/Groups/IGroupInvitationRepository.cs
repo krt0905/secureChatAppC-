@@ -72,7 +72,11 @@ public sealed record GroupInvitationSummary(
     string GroupName,
     string InviterUsername,
     DateTimeOffset CreatedAtUtc,
-    string Status);
+    string Status,
+    // Username privacy (P0): inviter display name resolved from
+    // user_profiles (empty when the profile has none). Presentation
+    // data only — identity/routing keeps using InviterUsername.
+    string InviterDisplayName = "");
 
 /// <summary>One pending admin approval (M5-T3). Public data
 /// only — group name, invited username, inviter username and
@@ -84,7 +88,12 @@ public sealed record GroupApprovalSummary(
     string GroupName,
     string InvitedUsername,
     string InviterUsername,
-    DateTimeOffset CreatedAtUtc);
+    DateTimeOffset CreatedAtUtc,
+    // Username privacy (P0): display names resolved from
+    // user_profiles (empty when the profile has none). Presentation
+    // data only — identity/routing keeps using the usernames.
+    string InvitedDisplayName = "",
+    string InviterDisplayName = "");
 
 /// <summary>Outcome of an admin approve/reject attempt
 /// (M5-T3). Only an ACTIVE ADMIN of the invitation's group may
