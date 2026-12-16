@@ -233,6 +233,8 @@ public partial class ChatWindow : Window
                         // the unread badge appears.
                         string sender =
                             ReadString(message.Payload, "senderUsername") ?? "?";
+                        string senderDisplayName =
+                            ReadString(message.Payload, "senderDisplayName") ?? "";
                         string text =
                             ReadString(message.Payload, "text") ?? "";
                         long? messageId =
@@ -248,7 +250,7 @@ public partial class ChatWindow : Window
                         {
                             Conversation.HandleLiveMessage(
                                 conversationId, messageId ?? 0,
-                                sender, text, messageType);
+                                sender, text, messageType, senderDisplayName);
                         }
                         else
                         {
@@ -266,6 +268,8 @@ public partial class ChatWindow : Window
                         // unread badge appears.
                         string sender =
                             ReadString(message.Payload, "senderUsername") ?? "?";
+                        string senderDisplayName =
+                            ReadString(message.Payload, "senderDisplayName") ?? "";
                         string text =
                             ReadString(message.Payload, "text") ?? "";
                         long? messageId =
@@ -281,7 +285,7 @@ public partial class ChatWindow : Window
                         {
                             Conversation.HandleLiveMessage(
                                 conversationId, messageId ?? 0,
-                                sender, text, messageType);
+                                sender, text, messageType, senderDisplayName);
                         }
                         else
                         {
