@@ -120,7 +120,7 @@
                                     <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Grid.Column="0"
-                                           Text="{Binding OtherUsername}"
+                                           Text="{Binding DisplayLabel}"
                                            FontWeight="SemiBold"
                                            Foreground="{DynamicResource PrimaryTextBrush}"
                                            TextTrimming="CharacterEllipsis"/>
@@ -130,9 +130,6 @@
                                            Margin="10,0,0,0"
                                            Foreground="{DynamicResource SecondaryTextBrush}"/>
                             </Grid>
-                            <TextBlock Text="{Binding DisplayName}"
-                                       FontSize="12"
-                                       Foreground="{DynamicResource SecondaryTextBrush}"/>
                             <TextBlock Text="{Binding PreviewText}"
                                        FontSize="12"
                                        Margin="0,2,0,0"
