@@ -120,7 +120,9 @@ public class GroupListApprovalsHandler : MessageHandlerBase
                     a.GroupName,
                     a.InvitedUsername,
                     a.InviterUsername,
-                    a.CreatedAtUtc))
+                    a.CreatedAtUtc,
+                    a.InvitedDisplayName,
+                    a.InviterDisplayName))
                 .ToList());
     }
 
