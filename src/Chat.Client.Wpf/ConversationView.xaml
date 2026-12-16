@@ -241,25 +241,26 @@
              the second column. Each item: filename on top, then a
              2 px #1565C0 progress line with the percentage to its
              right — or a green checkmark once the server CONFIRMS
-             storage, or a failure line (never a checkmark). -->
+             storage, or a failure line (never a checkmark).
+             R7.2-01: NO MaxHeight/ScrollViewer here — the composer
+             must not grow its own vertical scrollbar; the bar simply
+             takes the height it needs (the window itself constrains
+             the workspace). -->
         <Border Grid.Row="5"
                 x:Name="PendingAttachmentBar"
                 Visibility="Collapsed"
                 Margin="0,0,0,8"
                 Padding="8,5"
                 CornerRadius="6"
-                Background="{DynamicResource PanelItemBackgroundBrush}"
-                MaxHeight="160">
-            <ScrollViewer VerticalScrollBarVisibility="Auto"
-                          HorizontalScrollBarVisibility="Disabled">
-                <ItemsControl x:Name="PendingAttachmentsList"
-                              AutomationProperties.AutomationId="PendingAttachmentsList">
-                    <ItemsControl.ItemsPanel>
-                        <ItemsPanelTemplate>
-                            <!-- Exactly TWO attachment items per row. -->
-                            <UniformGrid Columns="2"/>
-                        </ItemsPanelTemplate>
-                    </ItemsControl.ItemsPanel>
+                Background="{DynamicResource PanelItemBackgroundBrush}">
+            <ItemsControl x:Name="PendingAttachmentsList"
+                          AutomationProperties.AutomationId="PendingAttachmentsList">
+                <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <!-- Exactly TWO attachment items per row. -->
+                        <UniformGrid Columns="2"/>
+                    </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
                     <ItemsControl.ItemTemplate>
                         <DataTemplate>
                             <Grid Margin="0,2,10,2"
@@ -386,8 +387,7 @@
                             </Grid>
                         </DataTemplate>
                     </ItemsControl.ItemTemplate>
-                </ItemsControl>
-            </ScrollViewer>
+            </ItemsControl>
         </Border>
 
         <!-- Composer -->
@@ -430,10 +430,22 @@
         <!-- Round 4 feature D: the collapsible right sidebar column.
              The toggle button sits above the sidebar; the sidebar
              itself is instantiated in code-behind (it needs the
-             authorized attachment downloader). -->
-        <StackPanel Grid.Column="1"
-                    Margin="10,0,0,0">
-            <Button x:Name="SidebarToggleButton"
+             authorized attachment downloader).
+             R7.2-01: the column is a Grid with a star row (NOT a
+             StackPanel) so SidebarHost is BOUND to the available
+             height — the sidebar's own ScrollViewer only activates
+             when its content actually overflows. A StackPanel gave
+             the host unbounded height, so the inner scrollbar never
+             appeared and long image/file lists were unreachable. -->
+        <Grid Grid.Column="1"
+              Margin="10,0,0,0">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+            </Grid.RowDefinitions>
+
+            <Button Grid.Row="0"
+                    x:Name="SidebarToggleButton"
                     HorizontalAlignment="Right"
                     Padding="8,5"
                     ToolTip="Hiện/ẩn bảng chi tiết (ảnh, tệp, liên kết)"
@@ -450,13 +462,14 @@
                       Data="M3,5 L21,5 M3,12 L21,12 M3,19 L21,19 M9,5 L9,19"/>
             </Button>
 
-            <Border x:Name="SidebarHost"
+            <Border Grid.Row="1"
+                    x:Name="SidebarHost"
                     Width="220"
                     Margin="0,8,0,0"
                     Padding="10"
                     CornerRadius="8"
                     Background="{DynamicResource PanelBackgroundBrush}"
                     Visibility="Collapsed"/>
-        </StackPanel>
+        </Grid>
     </Grid>
 </UserControl>
