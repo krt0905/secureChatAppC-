@@ -382,16 +382,29 @@ public partial class ChatWindow : Window
     }
 
     /// <summary>Round 4 feature B: reloads the sidebar and opens the
-    /// group that was just created in the embedded workspace.</summary>
+    /// group that was just created in the embedded workspace.
+    /// Round 6 P0 fix: the previous version SILENTLY did nothing when
+    /// the refreshed groups.list did not contain the new id (stale
+    /// response, server lag or a transient failure) — the user saw a
+    /// "success" dialog and then NO group anywhere. Now: retry the
+    /// list once, and if the group is still missing show a visible
+    /// error instead of swallowing the failure.</summary>
     private async Task OpenCreatedGroupAsync(long conversationId)
     {
         await RefreshSidebarAsync();
 
-        // The refreshed list is authoritative: only open the group
-        // when it really belongs to this account (it always should —
-        // the creator is an ACTIVE ADMIN by construction).
         GroupEntry? entry = _groups.FirstOrDefault(
             g => g.ConversationId == conversationId);
+
+        if (entry is null)
+        {
+            // One retry: the first groups.list may have raced the
+            // creation commit on a different connection.
+            await Task.Delay(500);
+            await LoadGroupsAsync();
+            entry = _groups.FirstOrDefault(
+                g => g.ConversationId == conversationId);
+        }
 
         if (entry is not null)
         {
@@ -400,6 +413,15 @@ public partial class ChatWindow : Window
                 ConversationView.ConversationMode.Group,
                 $"Nhóm: {entry.Name}",
                 groupName: entry.Name);
+        }
+        else
+        {
+            // The server committed the group (the ACK carried the id)
+            // but the list still does not show it — never hide this
+            // from the user.
+            GroupsStatusText.Text =
+                $"Đã tạo nhóm nhưng chưa hiện trong danh sách. " +
+                "Vui lòng thử tải lại.";
         }
     }
 
