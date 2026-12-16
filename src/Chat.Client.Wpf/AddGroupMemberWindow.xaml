@@ -163,12 +163,13 @@
                         <StackPanel Grid.Column="1"
                                     Margin="8,0,0,0"
                                     VerticalAlignment="Center">
-                            <TextBlock Text="{Binding Username}"
+                            <!-- R7.2-02: Display Name ONLY — the login
+                                 username is never shown in the add-
+                                 member search results. -->
+                            <TextBlock Text="{Binding DisplayLabel}"
                                        FontWeight="SemiBold"
+                                       TextTrimming="CharacterEllipsis"
                                        Foreground="{DynamicResource PrimaryTextBrush}"/>
-                            <TextBlock Text="{Binding DisplayName}"
-                                       FontSize="11"
-                                       Foreground="{DynamicResource SecondaryTextBrush}"/>
                         </StackPanel>
 
                         <!-- Per-row Add button, far right. Row-specific
