@@ -327,7 +327,9 @@ public partial class SearchWindow : Window
 
         if (host is not null)
         {
-            host.OpenPrivateChatFromSearch(row.Username);
+            // R7.3-01: carry the Display Name so the chat title never
+            // falls back to the login username.
+            host.OpenPrivateChatFromSearch(row.Username, row.DisplayName);
             Close();
             return;
         }
@@ -335,7 +337,7 @@ public partial class SearchWindow : Window
         string myUsername = host?.OwnedUsername ?? "";
 
         var window = new PrivateChatWindow(
-            _connection, myUsername, row.Username)
+            _connection, myUsername, row.Username, displayName: row.DisplayName)
         {
             Owner = this
         };
