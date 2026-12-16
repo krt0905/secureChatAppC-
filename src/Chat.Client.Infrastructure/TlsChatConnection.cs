@@ -242,6 +242,23 @@ public sealed class TlsChatConnection : IChatTransport
     }
 
     /// <summary>
+    /// Round 6 issue 2: sends friends.list_outgoing and awaits the
+    /// correlated friends.result (15 s timeout).
+    /// </summary>
+    public async Task<Contracts.FriendsResult> ListOutgoingFriendRequestsAsync(
+        CancellationToken cancellationToken = default)
+    {
+        ChatMessage response = await SendProfileRequestAsync(
+            MessageTypes.FriendsListOutgoing,
+            new Contracts.FriendsListOutgoingRequest(),
+            cancellationToken);
+
+        return response.GetPayload<Contracts.FriendsResult>()
+            ?? new Contracts.FriendsResult(
+                false, "unavailable", "Empty response from server.", []);
+    }
+
+    /// <summary>
     /// Sends friends.respond and awaits the correlated
     /// friends.result (15 s timeout). M4-T2.
     /// </summary>
