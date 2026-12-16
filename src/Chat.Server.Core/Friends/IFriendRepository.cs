@@ -146,6 +146,17 @@ public interface IFriendRepository
         CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Round 6 issue 2: returns the caller's PENDING outgoing (sent)
+    /// requests, oldest first, with public receiver data only. The
+    /// FriendRequestSummary.SenderUsername/SenderDisplayName fields
+    /// carry the OTHER party (the receiver here) — the row shape is
+    /// reused to avoid a protocol change.
+    /// </summary>
+    Task<IReadOnlyList<FriendRequestSummary>> ListOutgoingAsync(
+        long senderId,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Accepts a PENDING request inside a single database transaction:
     /// the request status becomes ACCEPTED (with reviewed_at) and the
     /// canonical friendship row is inserted; both commit atomically or
