@@ -120,12 +120,12 @@
 
                                     <StackPanel Grid.Column="0"
                                                 VerticalAlignment="Center">
-                                        <TextBlock Text="{Binding SenderUsername}"
+                                        <!-- Username privacy (P0): display
+                                             name only — never the login
+                                             username. -->
+                                        <TextBlock Text="{Binding DisplayLabel}"
                                                    FontWeight="SemiBold"
                                                    Foreground="{DynamicResource PrimaryTextBrush}"/>
-                                        <TextBlock Text="{Binding SenderDisplayName}"
-                                                   FontSize="12"
-                                                   Foreground="{DynamicResource SecondaryTextBrush}"/>
                                     </StackPanel>
 
                                     <Button Grid.Column="1"
@@ -181,29 +181,22 @@
 
                                     <StackPanel Grid.Column="0"
                                                 VerticalAlignment="Center">
-                                        <TextBlock Text="{Binding SenderUsername}"
+                                        <!-- Username privacy (P0): display
+                                             name only — never the login
+                                             username. Exactly one status
+                                             label (PR04). -->
+                                        <TextBlock Text="{Binding DisplayLabel}"
                                                    FontWeight="SemiBold"
                                                    Foreground="{DynamicResource PrimaryTextBrush}"/>
-                                        <StackPanel Orientation="Horizontal">
-                                            <TextBlock Text="{Binding SenderDisplayName}"
-                                                       FontSize="12"
-                                                       Foreground="{DynamicResource SecondaryTextBrush}"/>
-                                            <TextBlock Text="{Binding StatusText}"
-                                                       FontSize="12"
-                                                       Margin="8,0,0,0"
-                                                       Foreground="{DynamicResource AccentBrush}"/>
-                                        </StackPanel>
+                                        <TextBlock Text="{Binding StatusText}"
+                                                   FontSize="12"
+                                                   Foreground="{DynamicResource AccentBrush}"/>
                                     </StackPanel>
 
                                     <!-- Round 6 issue 2: NO cancel button —
                                          the server has no authorized
                                          cancel operation (FRIEND-05 cancel
                                          is P1 scope, not invented here). -->
-                                    <TextBlock Grid.Column="1"
-                                               Text="Đang chờ"
-                                               FontSize="12"
-                                               VerticalAlignment="Center"
-                                               Foreground="{DynamicResource MutedTextBrush}"/>
                                 </Grid>
                             </Border>
                         </DataTemplate>
