@@ -451,6 +451,7 @@ public sealed class EfMessageRepository : IMessageRepository
         long conversationId,
         long? beforeId,
         int limit,
+        long? afterMessageId = null,
         CancellationToken cancellationToken = default)
     {
         int fetchLimit = Math.Clamp(limit, 1, 50);
@@ -463,6 +464,11 @@ public sealed class EfMessageRepository : IMessageRepository
         // rows are excluded. The extra row is the hasMore probe
         // (M4-T5.1): an exactly-full final page must NOT report
         // hasMore=true.
+        //
+        // Round 7.4: afterMessageId is the CALLER's per-user history
+        // deletion boundary — only messages with Id > the boundary are
+        // returned, enforced IN the database query (never by
+        // client-side filtering). Null = no boundary.
         var query = context.Messages
             .AsNoTracking()
             .Join(
@@ -472,7 +478,8 @@ public sealed class EfMessageRepository : IMessageRepository
                 (m, a) => new { m.Id, m.SenderAccountId, m.ConversationId, a.Username, m.Content, m.CreatedAt, m.DeletedAt, m.MessageType })
             .Where(x => x.ConversationId == conversationId &&
                         x.DeletedAt == null &&
-                        (beforeId == null || x.Id < beforeId.Value))
+                        (beforeId == null || x.Id < beforeId.Value) &&
+                        (afterMessageId == null || x.Id > afterMessageId.Value))
             .OrderByDescending(x => x.Id)
             .Take(fetchLimit + 1)
             .OrderBy(x => x.Id);
@@ -507,6 +514,7 @@ public sealed class EfMessageRepository : IMessageRepository
         long? beforeId,
         int limit,
         DateTimeOffset? historyAccessFrom,
+        long? afterMessageId = null,
         CancellationToken cancellationToken = default)
     {
         int fetchLimit = Math.Clamp(limit, 1, 50);
@@ -527,6 +535,11 @@ public sealed class EfMessageRepository : IMessageRepository
         // PostgreSQL timestamptz has microsecond precision and EF Core
         // maps DateTimeOffset to timestamptz losslessly, so the
         // inclusive comparison is exact — no rounding leakage.
+        //
+        // Round 7.4: afterMessageId is the CALLER's per-user history
+        // deletion boundary — only messages with Id > the boundary are
+        // returned, enforced IN the database query. Applied IN
+        // ADDITION to historyAccessFrom (both must pass).
         var query = context.Messages
             .AsNoTracking()
             .Join(
@@ -538,7 +551,8 @@ public sealed class EfMessageRepository : IMessageRepository
                         x.DeletedAt == null &&
                         (beforeId == null || x.Id < beforeId.Value) &&
                         (historyAccessFrom == null ||
-                         x.CreatedAt >= historyAccessFrom.Value))
+                         x.CreatedAt >= historyAccessFrom.Value) &&
+                        (afterMessageId == null || x.Id > afterMessageId.Value))
             .OrderByDescending(x => x.Id)
             .Take(fetchLimit + 1)
             .OrderBy(x => x.Id);
