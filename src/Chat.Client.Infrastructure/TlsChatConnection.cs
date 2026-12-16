@@ -1157,7 +1157,14 @@ public sealed class TlsChatConnection : IChatTransport
                     // M6-T2d-1: file.token_result joins the same map
                     // (single response type for file.upload_token and
                     // file.download_token).
-                    message.Type == MessageTypes.FileTokenResult)
+                    message.Type == MessageTypes.FileTokenResult ||
+                    // DEL-fix: conversations.hide_result joins the same
+                    // map. Without this entry the server's success
+                    // response fell through to MessageReceived, the
+                    // pending waiter was never resolved and every hide
+                    // timed out client-side (15 s) even though the
+                    // server had already committed the hide row.
+                    message.Type == MessageTypes.ConversationsHideResult)
                 {
                     if (_pendingProfile.TryGetValue(
                             message.RequestId, out var profileWaiter))
