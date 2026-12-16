@@ -32,6 +32,15 @@ public partial class FriendRequestsWindow : Window
         DateTimeOffset CreatedAtUtc)
     {
         public string StatusText => "Đang chờ";
+
+        // Username privacy (P0): the login username is private and is
+        // never shown. Presentation uses the display name only, with a
+        // neutral fallback when the profile has no display name —
+        // never a fallback to the username.
+        public string DisplayLabel =>
+            string.IsNullOrWhiteSpace(SenderDisplayName)
+                ? "Người dùng"
+                : SenderDisplayName.Trim();
     }
 
     private readonly IChatTransport _connection;
@@ -160,8 +169,8 @@ public partial class FriendRequestsWindow : Window
 
         button.IsEnabled = false;
         StatusText.Text = action == Contracts.FriendRequestActions.Accept
-            ? $"Đang chấp nhận lời mời từ {row.SenderUsername}..."
-            : $"Đang từ chối lời mời từ {row.SenderUsername}...";
+            ? "Đang chấp nhận lời mời..."
+            : "Đang từ chối lời mời...";
 
         try
         {
@@ -173,8 +182,8 @@ public partial class FriendRequestsWindow : Window
             {
                 StatusText.Text =
                     action == Contracts.FriendRequestActions.Accept
-                        ? $"Đã chấp nhận. Bạn và {row.SenderUsername} giờ là bạn bè."
-                        : $"Đã từ chối lời mời từ {row.SenderUsername}.";
+                        ? $"Đã chấp nhận. Bạn và {row.DisplayLabel} giờ là bạn bè."
+                        : "Đã từ chối lời mời.";
 
                 // Refresh so the answered request disappears from the
                 // list (it is no longer PENDING server-side).
