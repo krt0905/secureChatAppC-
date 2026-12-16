@@ -496,7 +496,11 @@ public sealed record PrivateMessageRow(
     string SenderUsername,
     string Text,
     DateTimeOffset CreatedAt,
-    string MessageType = "TEXT");
+    string MessageType = "TEXT",
+    // Username privacy (P0): sender display name resolved from
+    // user_profiles (empty when the profile has none). Presentation
+    // data only — identity/routing keeps using SenderUsername.
+    string SenderDisplayName = "");
 
 /// <summary>
 /// One page of GROUP history plus an accurate has-more indicator
