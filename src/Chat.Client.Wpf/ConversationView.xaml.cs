@@ -101,6 +101,10 @@ public partial class ConversationView : UserControl
         MessagesList.ItemsSource = _messages;
         MessagesList.MouseDoubleClick += MessagesList_MouseDoubleClick;
 
+        // R7.1: the compact attachment grid was never rendered before —
+        // the ItemsControl had no ItemsSource.
+        PendingAttachmentsList.ItemsSource = _pendingAttachments;
+
         // Round 4 feature D: the collapsible right sidebar (Ảnh / Tệp /
         // Liên kết). Instantiated in code-behind because it needs the
         // authorized attachment downloader; hosted in SidebarHost.
@@ -1040,6 +1044,36 @@ public partial class ConversationView : UserControl
         public Visibility ErrorVisibility => string.IsNullOrEmpty(_errorMessage)
             ? Visibility.Collapsed : Visibility.Visible;
 
+        // ---- R7.1 state machine (mutually exclusive visuals) ----
+        // Pending / Uploading / Confirming: filename + progress line +
+        // percentage. Completed: filename + green checkmark ONLY.
+        // Failed: filename + failure indication, NEVER a checkmark.
+
+        /// <summary>True until the server confirms storage — the
+        /// progress line + percentage stay visible (at 100% while
+        /// awaiting confirmation, per the state rules).</summary>
+        public bool IsCompleted { get; private set; }
+
+        /// <summary>True only on failure — suppresses the progress
+        /// line and guarantees no green checkmark.</summary>
+        public bool IsFailed { get; private set; }
+
+        /// <summary>Progress line + percentage: visible while pending,
+        /// uploading or awaiting confirmation; hidden when completed
+        /// or failed.</summary>
+        public Visibility ProgressVisibility =>
+            IsCompleted || IsFailed ? Visibility.Collapsed : Visibility.Visible;
+
+        /// <summary>Green checkmark: ONLY after the server confirmed
+        /// storage. Never shown while uploading, confirming or
+        /// failed.</summary>
+        public Visibility CheckVisibility =>
+            IsCompleted ? Visibility.Visible : Visibility.Collapsed;
+
+        /// <summary>Failure indication: only on the failed path.</summary>
+        public Visibility FailedVisibility =>
+            IsFailed ? Visibility.Visible : Visibility.Collapsed;
+
         public string SizeText => FormatSize(SizeBytes);
 
         public string DisplayText => $"{FileName} · {FormatSize(SizeBytes)}";
@@ -1050,7 +1084,10 @@ public partial class ConversationView : UserControl
         {
             UploadedBytes = 0;
             ErrorMessage = null;
+            IsCompleted = false;
+            IsFailed = false;
             StatusText = "Đang chờ";
+            OnStateChanged();
         }
 
         /// <summary>Called from the upload path with REAL cumulative
@@ -1072,13 +1109,28 @@ public partial class ConversationView : UserControl
         public void MarkCompleted()
         {
             UploadedBytes = SizeBytes;
+            IsCompleted = true;
+            IsFailed = false;
             StatusText = "Hoàn tất";
+            OnStateChanged();
         }
 
         public void MarkFailed(string message)
         {
             ErrorMessage = message;
+            IsCompleted = false;
+            IsFailed = true;
             StatusText = "Thất bại";
+            OnStateChanged();
+        }
+
+        /// <summary>Notifies the visibility-state bindings after any
+        /// state-machine transition.</summary>
+        private void OnStateChanged()
+        {
+            OnPropertyChanged(nameof(ProgressVisibility));
+            OnPropertyChanged(nameof(CheckVisibility));
+            OnPropertyChanged(nameof(FailedVisibility));
         }
 
         public event System.ComponentModel.PropertyChangedEventHandler? PropertyChanged;
