@@ -20,8 +20,21 @@ public sealed class AddMemberRow
     public bool IsSelf { get; init; }
     public bool IsExistingMember { get; init; }
 
+    /// <summary>First letter shown in the avatar placeholder —
+    /// derived from the DISPLAY NAME so the username never leaks
+    /// through the initial (R7.2-02).</summary>
     public string Initial =>
-        string.IsNullOrEmpty(Username) ? "?" : Username[..1].ToUpperInvariant();
+        string.IsNullOrWhiteSpace(DisplayName)
+            ? "?"
+            : DisplayName.Trim()[..1].ToUpperInvariant();
+
+    /// <summary>Safe display label: the Display Name, falling back to
+    /// a neutral placeholder when empty — NEVER the username
+    /// (approved product policy, R7.2-02).</summary>
+    public string DisplayLabel =>
+        string.IsNullOrWhiteSpace(DisplayName)
+            ? "(không có tên hiển thị)"
+            : DisplayName.Trim();
 
     public bool CanAdd => !IsSelf && !IsExistingMember;
 
@@ -157,7 +170,7 @@ public partial class AddGroupMemberWindow : Window
         // Disable only the clicked row's button while the request is
         // pending so other rows stay usable.
         button.IsEnabled = false;
-        ShowStatus($"Đang thêm {row.Username} vào nhóm...");
+        ShowStatus($"Đang thêm {row.DisplayLabel} vào nhóm...");
 
         try
         {
@@ -168,7 +181,7 @@ public partial class AddGroupMemberWindow : Window
             if (result.Success)
             {
                 MemberAdded = true;
-                ShowStatus($"Đã thêm {row.Username} vào nhóm.");
+                ShowStatus($"Đã thêm {row.DisplayLabel} vào nhóm.");
 
                 // Row-specific feedback: the added row can no longer
                 // be added again.
