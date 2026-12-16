@@ -2,6 +2,7 @@ using System.Data.Common;
 using Chat.Protocol;
 using Chat.Server.Core;
 using Chat.Server.Core.Auth;
+using Chat.Server.Core.Profiles;
 using Microsoft.Extensions.Logging;
 
 namespace Chat.Server.Handlers;
@@ -56,6 +57,7 @@ public class GroupSendMessageHandler : MessageHandlerBase
     private readonly IGroupRepository _groups;
     private readonly IMessageRepository _messages;
     private readonly IAccountRepository _accounts;
+    private readonly IUserProfileRepository _profiles;
     private readonly SessionManager _sessions;
     private readonly IGroupDeliveryCoordinator _delivery;
 
@@ -65,6 +67,7 @@ public class GroupSendMessageHandler : MessageHandlerBase
         IGroupRepository groups,
         IMessageRepository messages,
         IAccountRepository accounts,
+        IUserProfileRepository profiles,
         SessionManager sessions,
         IGroupDeliveryCoordinator delivery,
         ILogger<GroupSendMessageHandler> logger)
@@ -73,6 +76,7 @@ public class GroupSendMessageHandler : MessageHandlerBase
         _groups = groups;
         _messages = messages;
         _accounts = accounts;
+        _profiles = profiles;
         _sessions = sessions;
         _delivery = delivery;
     }
@@ -273,6 +277,27 @@ public class GroupSendMessageHandler : MessageHandlerBase
 
                 string groupName = group.Name;
 
+                // Username privacy (P0): resolve the sender's display
+                // name for the push event. A missing profile (or a
+                // transient read failure) degrades to an empty display
+                // name — the client falls back to a neutral label;
+                // delivery is never blocked by this lookup.
+                string senderDisplayName = "";
+
+                try
+                {
+                    senderDisplayName =
+                        (await _profiles.GetByUserIdAsync(
+                            sender.Id, context.CancellationToken))?.DisplayName ?? "";
+                }
+                catch (Exception ex) when (
+                    ex is InvalidOperationException or DbException)
+                {
+                    Logger.LogWarning(ex,
+                        "Could not resolve display name for sender {Username}.",
+                        context.AuthenticatedUsername);
+                }
+
                 int delivered = await _delivery.WithDeliveryGateAsync(
                     request.ConversationId,
                     async () =>
@@ -293,7 +318,8 @@ public class GroupSendMessageHandler : MessageHandlerBase
                                 context.AuthenticatedUsername!,
                                 persisted.Text,
                                 persisted.CreatedAt,
-                                "TEXT"));
+                                "TEXT",
+                                senderDisplayName));
 
                         int count = 0;
 
