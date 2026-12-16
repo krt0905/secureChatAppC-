@@ -32,10 +32,16 @@ public partial class GroupInvitationsWindow : Window
         string GroupName,
         string InviterUsername,
         DateTimeOffset CreatedAtUtc,
-        string Status)
+        string Status,
+        string InviterDisplayName = "")
     {
-        /// <summary>Human-readable inviter line.</summary>
-        public string InviterText => $"Mời bởi: {InviterUsername}";
+        /// <summary>Username privacy (P0): the inviter line uses the
+        /// display name (neutral fallback) — never the login
+        /// username.</summary>
+        public string InviterText =>
+            $"Mời bởi: {(string.IsNullOrWhiteSpace(InviterDisplayName)
+                ? "Người dùng"
+                : InviterDisplayName.Trim())}";
 
         /// <summary>Human-readable creation timestamp.</summary>
         public string CreatedAtText =>
@@ -81,7 +87,8 @@ public partial class GroupInvitationsWindow : Window
                     i.GroupName,
                     i.InviterUsername,
                     i.CreatedAtUtc,
-                    i.Status))
+                    i.Status,
+                    i.InviterDisplayName))
                 .ToList();
 
             StatusText.Text = result.Items.Count == 0
