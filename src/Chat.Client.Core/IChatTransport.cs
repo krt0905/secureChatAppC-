@@ -480,6 +480,10 @@ public interface IChatTransport : IAsyncDisposable
     /// advertise a transfer host; the implementation then reuses the
     /// host of the authenticated chat connection.
     /// Returns true when the server accepted and stored the file.
+    /// <para>R7-02: <paramref name="progress"/> (optional) receives the
+    /// cumulative count of bytes written to the network stream — real
+    /// byte-level transfer progress. Bytes sent ≠ persisted; the
+    /// boolean result remains the ONLY success signal.</para>
     /// </summary>
     Task<bool> UploadAttachmentStreamAsync(
         string transferToken,
@@ -487,7 +491,8 @@ public interface IChatTransport : IAsyncDisposable
         int port,
         Stream source,
         long length,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default,
+        IProgress<long>? progress = null);
 
     /// <summary>
     /// Downloads attachment bytes into a stream over the dedicated
