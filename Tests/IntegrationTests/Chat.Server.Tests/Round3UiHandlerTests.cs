@@ -427,6 +427,10 @@ internal sealed class Round3ConversationFake : IConversationRepository
         HideCalls.Add((conversationId, accountId));
         return Task.FromResult(HideOutcome);
     }
+
+    public Task<long?> GetHideBoundaryAsync(
+        long conversationId, long accountId, CancellationToken cancellationToken = default)
+        => Task.FromResult<long?>(null);
 }
 
 /// <summary>IGroupRepository fake recording list calls.</summary>
