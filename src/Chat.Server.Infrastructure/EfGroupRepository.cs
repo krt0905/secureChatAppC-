@@ -1495,19 +1495,55 @@ public sealed class EfGroupRepository : IGroupRepository, IGroupInvitationReposi
                 g.LastMessageAtUtc))
             .ToList();
 
-        // Caller's hide rows: conversation id → hidden_at.
-        Dictionary<long, DateTimeOffset> hides = await context.ConversationHides
+        // Caller's hide rows: conversation id → (hidden_at, boundary).
+        // Round 7.4: the reappearance comparison uses the SAME
+        // per-user deletion boundary as history visibility (newest
+        // live message Id > last_hidden_message_id); legacy rows with
+        // a NULL boundary keep the Round 6 timestamp comparison.
+        Dictionary<long, (DateTimeOffset HiddenAt, long? Boundary)> hides =
+            await context.ConversationHides
             .AsNoTracking()
             .Where(h => h.UserId == accountId)
-            .Select(h => new { h.ConversationId, h.HiddenAt })
-            .ToDictionaryAsync(h => h.ConversationId, h => h.HiddenAt,
+            .Select(h => new { h.ConversationId, h.HiddenAt, h.LastHiddenMessageId })
+            .ToDictionaryAsync(
+                h => h.ConversationId,
+                h => (h.HiddenAt, h.LastHiddenMessageId),
+                cancellationToken);
+
+        // Newest live message id per hidden conversation (one query
+        // for all hide rows — avoids per-group subqueries). The
+        // conversation-id set is materialized first because a
+        // Dictionary.ContainsKey predicate is not translatable by the
+        // Npgsql provider.
+        List<long> hiddenConversationIds = hides.Keys.ToList();
+
+        Dictionary<long, long> newestIds = await context.Messages
+            .AsNoTracking()
+            .Where(m => m.ConversationId != null &&
+                        m.DeletedAt == null &&
+                        hiddenConversationIds.Contains(m.ConversationId.Value))
+            .GroupBy(m => m.ConversationId!.Value)
+            .Select(g => new { ConversationId = g.Key, NewestId = g.Max(m => m.Id) })
+            .ToDictionaryAsync(x => x.ConversationId, x => x.NewestId,
                 cancellationToken);
 
         return groups
             // D05/D06 policy: drop a hidden group only while NO live
-            // message arrived after the hide timestamp.
-            .Where(g => !hides.TryGetValue(g.ConversationId, out DateTimeOffset hiddenAt) ||
-                        (g.LastMessageAtUtc ?? DateTimeOffset.MinValue) > hiddenAt)
+            // message is newer than the caller's deletion boundary.
+            .Where(g =>
+            {
+                if (!hides.TryGetValue(g.ConversationId, out var hide))
+                    return true;
+
+                if (hide.Boundary.HasValue)
+                    return newestIds.TryGetValue(
+                        g.ConversationId, out long newestId) &&
+                        newestId > hide.Boundary.Value;
+
+                // Legacy row: timestamp comparison (Round 6 behavior).
+                return (g.LastMessageAtUtc ?? DateTimeOffset.MinValue) >
+                    hide.HiddenAt;
+            })
             .Select(g => new GroupSummary(
                 g.ConversationId,
                 g.Name ?? string.Empty,
