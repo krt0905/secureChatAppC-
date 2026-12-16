@@ -151,6 +151,12 @@ public static class Contracts
     /// there is no way to address another user's inbox.</summary>
     public sealed record FriendsListIncomingRequest();
 
+    /// <summary>Payload for "friends.list_outgoing" (Round 6 issue 2).
+    /// Empty — the server always returns the CALLER's pending SENT
+    /// requests; the sender id resolves from the authenticated
+    /// identity only.</summary>
+    public sealed record FriendsListOutgoingRequest();
+
     /// <summary>One pending incoming friend request inside
     /// "friends.result". Only public sender data is included.</summary>
     public sealed record FriendsRequestItem(
