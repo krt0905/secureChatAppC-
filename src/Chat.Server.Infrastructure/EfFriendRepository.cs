@@ -138,6 +138,37 @@ public sealed class EfFriendRepository : IFriendRepository
         return rows;
     }
 
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<FriendRequestSummary>> ListOutgoingAsync(
+        long senderId,
+        CancellationToken cancellationToken = default)
+    {
+        await using var context =
+            await _contextFactory.CreateDbContextAsync(cancellationToken);
+
+        // Round 6 issue 2: the caller's PENDING SENT requests, oldest
+        // first. The "Sender*" fields of FriendRequestSummary carry
+        // the OTHER party (the receiver) — same public-data-only
+        // shape as the incoming list.
+        List<FriendRequestSummary> rows = await context.FriendRequests
+            .AsNoTracking()
+            .Where(fr => fr.SenderId == senderId && fr.Status == StatusPending)
+            .OrderBy(fr => fr.CreatedAt)
+            .ThenBy(fr => fr.Id)
+            .Select(fr => new FriendRequestSummary(
+                fr.Id,
+                fr.ReceiverId,
+                fr.Receiver.Username,
+                context.UserProfiles
+                    .Where(p => p.UserId == fr.ReceiverId)
+                    .Select(p => p.DisplayName)
+                    .FirstOrDefault() ?? fr.Receiver.Username,
+                fr.CreatedAt))
+            .ToListAsync(cancellationToken);
+
+        return rows;
+    }
+
     public async Task<FriendRequestRespondStatus> AcceptRequestAsync(
         long requestId,
         long receiverId,
