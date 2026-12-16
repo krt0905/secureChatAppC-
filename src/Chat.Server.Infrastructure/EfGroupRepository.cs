@@ -1443,38 +1443,80 @@ public sealed class EfGroupRepository : IGroupRepository, IGroupInvitationReposi
         // (left_at IS NOT NULL) and soft-deleted groups are excluded.
         // ConversationEntity has no Messages navigation, so the
         // preview is correlated through the messages set directly.
-        List<GroupSummary> groups = await context.ConversationMembers
+        //
+        // R7-04 (D05/D06 parity): the per-user hide filter now applies
+        // to GROUP conversations exactly like the PRIVATE list — a
+        // conversation the caller hid stays out of THEIR list until a
+        // NEW live message arrives after the hide timestamp. Other
+        // members are never affected (the hide row is per
+        // (conversation, user)). Memberships and history are untouched.
+        //
+        // The hide filter is applied in two simple, fully translatable
+        // steps (a nested NOT-Any-over-Any inside the membership Where
+        // is not translatable by the Npgsql provider): first the
+        // newest live message timestamp per conversation, then the
+        // caller's hide rows — a hidden conversation stays hidden only
+        // while no live message is newer than hidden_at.
+        List<GroupSummary> groups = (await context.ConversationMembers
             .AsNoTracking()
             .Where(m =>
                 m.AccountId == accountId &&
                 m.LeftAt == null &&
                 m.Conversation!.Type == TypeGroup &&
                 m.Conversation!.DeletedAt == null)
-            .Select(m => new GroupSummary(
+            .Select(m => new
+            {
                 m.ConversationId,
-                m.Conversation!.Name ?? string.Empty,
                 m.Role,
-                context.Messages
-                    .Where(msg =>
-                        msg.ConversationId == m.ConversationId &&
-                        msg.DeletedAt == null)
-                    .OrderByDescending(msg => msg.CreatedAt)
-                    .ThenByDescending(msg => msg.Id)
-                    .Select(msg => msg.Content)
-                    .FirstOrDefault(),
-                context.Messages
+                m.Conversation!.Name,
+                LastMessageAtUtc = context.Messages
                     .Where(msg =>
                         msg.ConversationId == m.ConversationId &&
                         msg.DeletedAt == null)
                     .OrderByDescending(msg => msg.CreatedAt)
                     .ThenByDescending(msg => msg.Id)
                     .Select(msg => (DateTimeOffset?)msg.CreatedAt)
-                    .FirstOrDefault()))
+                    .FirstOrDefault(),
+                LastMessagePreview = context.Messages
+                    .Where(msg =>
+                        msg.ConversationId == m.ConversationId &&
+                        msg.DeletedAt == null)
+                    .OrderByDescending(msg => msg.CreatedAt)
+                    .ThenByDescending(msg => msg.Id)
+                    .Select(msg => msg.Content)
+                    .FirstOrDefault()
+            })
+            .ToListAsync(cancellationToken))
+            .Select(g => new GroupSummary(
+                g.ConversationId,
+                g.Name ?? string.Empty,
+                g.Role,
+                g.LastMessagePreview,
+                g.LastMessageAtUtc))
+            .ToList();
+
+        // Caller's hide rows: conversation id → hidden_at.
+        Dictionary<long, DateTimeOffset> hides = await context.ConversationHides
+            .AsNoTracking()
+            .Where(h => h.UserId == accountId)
+            .Select(h => new { h.ConversationId, h.HiddenAt })
+            .ToDictionaryAsync(h => h.ConversationId, h => h.HiddenAt,
+                cancellationToken);
+
+        return groups
+            // D05/D06 policy: drop a hidden group only while NO live
+            // message arrived after the hide timestamp.
+            .Where(g => !hides.TryGetValue(g.ConversationId, out DateTimeOffset hiddenAt) ||
+                        (g.LastMessageAtUtc ?? DateTimeOffset.MinValue) > hiddenAt)
+            .Select(g => new GroupSummary(
+                g.ConversationId,
+                g.Name ?? string.Empty,
+                g.Role,
+                g.LastMessagePreview,
+                g.LastMessageAtUtc))
             .OrderByDescending(g => g.LastMessageAtUtc)
             .ThenByDescending(g => g.ConversationId)
-            .ToListAsync(cancellationToken);
-
-        return groups;
+            .ToList();
     }
 
     // ------------------------------------------------------------------
