@@ -20,12 +20,19 @@ namespace Chat.Client.Wpf;
 /// </summary>
 public partial class FriendRequestsWindow : Window
 {
-    /// <summary>Row model for the requests list.</summary>
+    /// <summary>Row model for BOTH request lists. For the received
+    /// section the fields carry the sender; for the sent section they
+    /// carry the receiver (the other party). StatusText is the
+    /// display status of the request (always "Đang chờ" while
+    /// PENDING — the server only lists pending requests).</summary>
     public sealed record RequestRow(
         long RequestId,
         string SenderUsername,
         string SenderDisplayName,
-        DateTimeOffset CreatedAtUtc);
+        DateTimeOffset CreatedAtUtc)
+    {
+        public string StatusText => "Đang chờ";
+    }
 
     private readonly IChatTransport _connection;
 
@@ -44,30 +51,82 @@ public partial class FriendRequestsWindow : Window
 
     private async Task LoadRequestsAsync()
     {
-        RequestsList.ItemsSource = null;
+        ReceivedList.ItemsSource = null;
+        SentList.ItemsSource = null;
         StatusText.Text = "Đang tải lời mời kết bạn...";
 
         try
         {
-            Contracts.FriendsResult result =
-                await _connection.ListIncomingFriendRequestsAsync();
+            // Round 6 issue 2: load BOTH sections. A failure in one
+            // section leaves the other loaded.
+            Contracts.FriendsResult incoming;
+            Contracts.FriendsResult outgoing;
 
-            if (!result.Success)
+            try
+            {
+                incoming = await _connection.ListIncomingFriendRequestsAsync();
+            }
+            catch (Exception ex) when (
+                ex is IOException ||
+                ex is InvalidOperationException ||
+                ex is TimeoutException ||
+                ex is ObjectDisposedException)
+            {
+                incoming = new Contracts.FriendsResult(
+                    false, "unavailable", "network", []);
+            }
+
+            try
+            {
+                outgoing = await _connection.ListOutgoingFriendRequestsAsync();
+            }
+            catch (Exception ex) when (
+                ex is IOException ||
+                ex is InvalidOperationException ||
+                ex is TimeoutException ||
+                ex is ObjectDisposedException)
+            {
+                outgoing = new Contracts.FriendsResult(
+                    false, "unavailable", "network", []);
+            }
+
+            if (!incoming.Success && !outgoing.Success)
             {
                 StatusText.Text = FriendErrorToVietnamese(
-                    result.ErrorCode, result.Message);
+                    incoming.ErrorCode, incoming.Message);
                 return;
             }
 
-            RequestsList.ItemsSource = result.Items
-                .Select(i => new RequestRow(
-                    i.RequestId, i.SenderUsername,
-                    i.SenderDisplayName, i.CreatedAtUtc))
-                .ToList();
+            ReceivedList.ItemsSource = incoming.Success
+                ? incoming.Items
+                    .Select(i => new RequestRow(
+                        i.RequestId, i.SenderUsername,
+                        i.SenderDisplayName, i.CreatedAtUtc))
+                    .ToList()
+                : null;
 
-            StatusText.Text = result.Items.Count == 0
-                ? "Bạn không có lời mời kết bạn nào."
-                : $"Bạn có {result.Items.Count} lời mời kết bạn.";
+            // The outgoing list reuses the same row shape; the
+            // "Sender*" fields carry the RECEIVER (the other party).
+            SentList.ItemsSource = outgoing.Success
+                ? outgoing.Items
+                    .Select(i => new RequestRow(
+                        i.RequestId, i.SenderUsername,
+                        i.SenderDisplayName, i.CreatedAtUtc))
+                    .ToList()
+                : null;
+
+            ReceivedEmptyText.Visibility =
+                incoming.Success && incoming.Items.Count == 0
+                    ? Visibility.Visible : Visibility.Collapsed;
+            SentEmptyText.Visibility =
+                outgoing.Success && outgoing.Items.Count == 0
+                    ? Visibility.Visible : Visibility.Collapsed;
+
+            int receivedCount = incoming.Success ? incoming.Items.Count : 0;
+            int sentCount = outgoing.Success ? outgoing.Items.Count : 0;
+
+            StatusText.Text =
+                $"{receivedCount} lời mời đã nhận · {sentCount} lời mời đã gửi";
         }
         catch (Exception ex) when (
             ex is IOException ||
