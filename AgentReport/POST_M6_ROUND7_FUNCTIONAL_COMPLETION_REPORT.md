@@ -241,3 +241,32 @@ The WPF GUI was not exercised (no interactive desktop session available to the a
 8. Failed upload — red "Thất bại" + error, never a checkmark.
 9. Small-window resize — no clipping (ellipsis + vertical scroll).
 10. PRIVATE and GROUP composers (both host the same `ConversationView`).
+
+---
+
+## 16. ROUND 7.1 — Attachment filename color scope
+
+**Commit:** `402dbcf` (`src/Chat.Client.Wpf/ConversationView.xaml`). Final HEAD: `402dbcf`.
+
+### Location 1 — Conversation sidebar (`ConversationSidebar.xaml`)
+
+**Already white** since R7-01 (commit `f1bb924`): the `FilesList` item template's filename `TextBlock` (`{Binding FileName}`, line ~130) and size `TextBlock` both use `Foreground="White"`. No change was needed; icons, download buttons, backgrounds and layout are untouched.
+
+### Location 2 — Message composer (`ConversationView.xaml`)
+
+The pending-attachment filename (`PendingAttachmentText`, bound to `DisplayText`) changed from `{DynamicResource PrimaryTextBrush}` to `Foreground="White"`. Because it is a single-element foreground (no style, no shared brush), it applies to **all** composer states — Pending, Uploading, Confirming, Completed, Failed — while the item remains staged. The thin #1565C0 progress line, green checkmark, two-column UniformGrid layout and composer background (`PanelItemBackgroundBrush`) are unchanged.
+
+### Strict exclusion — sent messages (verified untouched)
+
+- Sent attachment cards render via `AttachmentCard` (`ContentControl`, line ~165) and message bubbles via their own templates — **no change**.
+- No global `TextBlock` style or shared brush was modified; the only edit is one element-level `Foreground` on the composer filename.
+
+### Verification checklist
+
+- [x] Sidebar attachment filenames are white (already, from R7-01).
+- [x] Composer attachment filenames are white (this commit).
+- [x] Sent attachment filenames remain unchanged (no template touched).
+- [x] No global text color changes (single element-level Foreground).
+- [x] Existing attachment functionality preserved (build 0 errors; behavior untouched).
+
+**GUI verification: NOT VERIFIED (automated)** — same constraint as §15; visual confirmation pending manual run.
