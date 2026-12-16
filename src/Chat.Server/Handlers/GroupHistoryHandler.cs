@@ -46,6 +46,7 @@ public class GroupHistoryHandler : MessageHandlerBase
     private readonly IGroupRepository _groups;
     private readonly IMessageRepository _messages;
     private readonly IAccountRepository _accounts;
+    private readonly IConversationRepository _conversations;
 
     public override string MessageType => MessageTypes.GroupsHistoryGet;
 
@@ -53,12 +54,14 @@ public class GroupHistoryHandler : MessageHandlerBase
         IGroupRepository groups,
         IMessageRepository messages,
         IAccountRepository accounts,
+        IConversationRepository conversations,
         ILogger<GroupHistoryHandler> logger)
         : base(logger)
     {
         _groups = groups;
         _messages = messages;
         _accounts = accounts;
+        _conversations = conversations;
     }
 
     public override async Task HandleAsync(
@@ -148,12 +151,21 @@ public class GroupHistoryHandler : MessageHandlerBase
                 return;
             }
 
+            // Round 7.4: the caller's per-user history deletion
+            // boundary (same semantics as the PRIVATE history —
+            // messages with Id <= the boundary are never returned to
+            // this caller). Applied IN ADDITION to the membership's
+            // history_access_from boundary.
+            long? hideBoundary = await _conversations.GetHideBoundaryAsync(
+                request.ConversationId, caller.Id, context.CancellationToken);
+
             historyPage = await _messages.GetGroupHistoryAsync(
                 request.ConversationId,
                 request.BeforeMessageId,
                 request.Limit ?? DefaultLimit,
                 historyAccessFrom,
-                context.CancellationToken);
+                afterMessageId: hideBoundary,
+                cancellationToken: context.CancellationToken);
         }
         catch (Exception ex) when (ex is InvalidOperationException or DbException)
         {
