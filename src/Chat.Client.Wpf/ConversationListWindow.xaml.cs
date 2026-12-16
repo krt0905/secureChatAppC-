@@ -36,9 +36,19 @@ public partial class ConversationListWindow : Window
         string? LastMessagePreview,
         DateTimeOffset? LastMessageAtUtc)
     {
-        /// <summary>First letter shown in the avatar placeholder.</summary>
+        /// <summary>First letter shown in the avatar placeholder.
+        /// Username privacy (P0): derived from the display name (with
+        /// a neutral fallback), never from the login username.</summary>
         public string Initial =>
-            string.IsNullOrEmpty(OtherUsername) ? "?" : OtherUsername[..1].ToUpperInvariant();
+            string.IsNullOrWhiteSpace(DisplayName) ? "?" : DisplayName.Trim()[..1].ToUpperInvariant();
+
+        /// <summary>Username privacy (P0): presentation label — the
+        /// display name with a neutral fallback, never the login
+        /// username.</summary>
+        public string DisplayLabel =>
+            string.IsNullOrWhiteSpace(DisplayName)
+                ? "Người dùng"
+                : DisplayName.Trim();
 
         /// <summary>Truncated last message preview (single line).</summary>
         public string PreviewText =>
