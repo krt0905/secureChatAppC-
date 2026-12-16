@@ -28,9 +28,21 @@ public partial class BlockedListWindow : Window
         string DisplayName,
         string? AvatarPath)
     {
-        /// <summary>First letter shown in the avatar placeholder.</summary>
+        /// <summary>First letter shown in the avatar placeholder —
+        /// derived from the DISPLAY NAME so the username never leaks
+        /// through the initial (R7.3-01).</summary>
         public string Initial =>
-            string.IsNullOrEmpty(Username) ? "?" : Username[..1].ToUpperInvariant();
+            string.IsNullOrWhiteSpace(DisplayName)
+                ? "?"
+                : DisplayName.Trim()[..1].ToUpperInvariant();
+
+        /// <summary>Safe display label: the Display Name, falling back
+        /// to a neutral placeholder when empty — NEVER the username
+        /// (R7.3-01).</summary>
+        public string DisplayLabel =>
+            string.IsNullOrWhiteSpace(DisplayName)
+                ? "(không có tên hiển thị)"
+                : DisplayName.Trim();
     }
 
     private readonly IChatTransport _connection;
@@ -94,10 +106,11 @@ public partial class BlockedListWindow : Window
             return;
         }
 
-        // Explicit confirmation before unblocking.
+        // Explicit confirmation before unblocking (R7.3-01: the
+        // message uses the Display Name, never the username).
         MessageBoxResult confirm = MessageBox.Show(
             this,
-            $"Bạn có chắc muốn bỏ chặn {row.Username}?",
+            "Bạn có chắc muốn bỏ chặn người dùng này?",
             "Bỏ chặn",
             MessageBoxButton.YesNo,
             MessageBoxImage.Question);
@@ -108,7 +121,7 @@ public partial class BlockedListWindow : Window
         }
 
         button.IsEnabled = false;
-        StatusText.Text = $"Đang bỏ chặn {row.Username}...";
+        StatusText.Text = "Đang bỏ chặn...";
 
         try
         {
@@ -117,7 +130,7 @@ public partial class BlockedListWindow : Window
 
             if (result.Success)
             {
-                StatusText.Text = $"Đã bỏ chặn {row.Username}.";
+                StatusText.Text = "Đã bỏ chặn người dùng.";
 
                 // Refresh so the unblocked user disappears from the list.
                 await LoadBlockedAsync();
