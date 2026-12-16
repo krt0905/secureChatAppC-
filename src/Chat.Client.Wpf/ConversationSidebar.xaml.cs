@@ -13,15 +13,50 @@ using Chat.Client.Core;
 namespace Chat.Client.Wpf;
 
 /// <summary>Row model for the Ảnh section: a decoded thumbnail (lazy,
-/// one image at a time — no bulk decode) plus the display name.</summary>
+/// one image at a time — no bulk decode) plus the display name.
+/// Round 5 issue 4: carries the attachment message id so the download
+/// overlay can request an authorized token.</summary>
 public sealed class SidebarImageItem
 {
+    public long MessageId { get; init; }
+
     public string FileName { get; init; } = "";
+
     public BitmapImage? Thumbnail { get; set; }
 }
 
-/// <summary>Row model for the Tệp section (non-image attachments).</summary>
-public sealed record SidebarFileItem(string FileName);
+/// <summary>Row model for the Tệp section (non-image attachments).
+/// Round 5 issue 4: carries the attachment message id and the file
+/// size for the download button and size display.</summary>
+public sealed class SidebarFileItem
+{
+    public SidebarFileItem(long messageId, string fileName, long? sizeBytes)
+    {
+        MessageId = messageId;
+        FileName = fileName;
+        SizeBytes = sizeBytes;
+    }
+
+    public long MessageId { get; }
+
+    public string FileName { get; }
+
+    public long? SizeBytes { get; }
+
+    public string SizeText => SizeBytes is long s ? FormatSize(s) : "";
+
+    public Visibility SizeVisibility => SizeBytes.HasValue
+        ? Visibility.Visible : Visibility.Collapsed;
+
+    internal static string FormatSize(long bytes)
+    {
+        if (bytes >= 1024 * 1024)
+            return $"{(bytes / (1024.0 * 1024.0)):0.#} MB";
+        if (bytes >= 1024)
+            return $"{(bytes / 1024.0):0.#} KB";
+        return $"{bytes} B";
+    }
+}
 
 /// <summary>Row model for the Liên kết section (URLs extracted from
 /// TEXT messages). Only http/https URLs are ever accepted.</summary>
@@ -52,15 +87,23 @@ public partial class ConversationSidebar : UserControl
     /// flow → temp file path, or null on failure).</summary>
     private readonly Func<long, string, Task<string?>> _downloadToTempFile;
 
+    /// <summary>Round 5 issue 4: authorized SAVE downloader provided
+    /// by the host (token → SaveFileDialog → TLS stream → file).
+    /// Raised by the file-row and image-overlay download buttons.</summary>
+    private readonly Func<long, string, Task> _downloadToDisk;
+
     /// <summary>Guards against stale thumbnail decodes after the
     /// sidebar was repopulated for a different conversation.</summary>
     private int _populateToken;
 
-    public ConversationSidebar(Func<long, string, Task<string?>> downloadToTempFile)
+    public ConversationSidebar(
+        Func<long, string, Task<string?>> downloadToTempFile,
+        Func<long, string, Task> downloadToDisk)
     {
         InitializeComponent();
 
         _downloadToTempFile = downloadToTempFile;
+        _downloadToDisk = downloadToDisk;
 
         ImagesList.ItemsSource = _images;
         FilesList.ItemsSource = _files;
@@ -95,7 +138,11 @@ public partial class ConversationSidebar : UserControl
 
                 if (ImageExtensions.Contains(extension))
                 {
-                    var item = new SidebarImageItem { FileName = fileName };
+                    var item = new SidebarImageItem
+                    {
+                        MessageId = line.Id,
+                        FileName = fileName
+                    };
                     _images.Add(item);
 
                     // Lazy thumbnail decode: one attachment at a time,
@@ -105,7 +152,7 @@ public partial class ConversationSidebar : UserControl
                 }
                 else
                 {
-                    _files.Add(new SidebarFileItem(fileName));
+                    _files.Add(new SidebarFileItem(line.Id, fileName, null));
                 }
             }
             else
@@ -146,6 +193,36 @@ public partial class ConversationSidebar : UserControl
             _files.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         LinksEmptyText.Visibility =
             _links.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    // ------------------------------------------------------------------
+    // Round 5 issue 4: authorized download actions
+    // ------------------------------------------------------------------
+
+    /// <summary>File-row download icon: resolves the attachment
+    /// message id and runs the host's authorized save flow (token →
+    /// SaveFileDialog → TLS stream). Server storage paths are never
+    /// exposed; authorization is never bypassed.</summary>
+    private async void FileDownloadButton_Click(
+        object sender, RoutedEventArgs e)
+    {
+        if (sender is System.Windows.Controls.Button button &&
+            button.Tag is SidebarFileItem file)
+        {
+            await _downloadToDisk(file.MessageId, file.FileName);
+        }
+    }
+
+    /// <summary>Image-overlay download icon (top-right corner of the
+    /// thumbnail): same authorized save flow.</summary>
+    private async void ImageDownloadButton_Click(
+        object sender, RoutedEventArgs e)
+    {
+        if (sender is System.Windows.Controls.Button button &&
+            button.Tag is SidebarImageItem image)
+        {
+            await _downloadToDisk(image.MessageId, image.FileName);
+        }
     }
 
     /// <summary>Decodes one image thumbnail through the authorized
