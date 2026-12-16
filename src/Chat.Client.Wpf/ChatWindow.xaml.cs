@@ -80,6 +80,12 @@ public partial class ChatWindow : Window
     private readonly Dictionary<string, long> _privateConversationIds =
         new(StringComparer.Ordinal);
 
+    /// <summary>R7.3-01: Display Name per other-username, resolved
+    /// from conversations.list / friends.list so the chat title never
+    /// falls back to the login username.</summary>
+    private readonly Dictionary<string, string> _privateDisplayNames =
+        new(StringComparer.Ordinal);
+
     /// <summary>The conversation currently rendered in the embedded
     /// view (null = empty state).</summary>
     private long? _activeConversationId;
@@ -544,9 +550,9 @@ public partial class ChatWindow : Window
             var friends = result.Friends
                 .Select(f => new FriendEntry(
                     f.Username,
-                    string.IsNullOrWhiteSpace(f.DisplayName)
-                        ? f.Username
-                        : f.DisplayName,
+                    // R7.3-01: neutral fallback — the login username
+                    // is never rendered as the friend's display name.
+                    ResolveDisplayName(f.DisplayName),
                     _onlineUsers.Contains(f.Username)))
                 .ToList();
 
@@ -583,11 +589,16 @@ public partial class ChatWindow : Window
                 return;
 
             _privateConversationIds.Clear();
+            _privateDisplayNames.Clear();
 
             foreach (Contracts.ConversationListItem c in result.Conversations)
             {
                 if (!string.IsNullOrWhiteSpace(c.OtherUsername))
+                {
                     _privateConversationIds[c.OtherUsername] = c.ConversationId;
+                    _privateDisplayNames[c.OtherUsername] =
+                        ResolveDisplayName(c.OtherDisplayName);
+                }
             }
         }
         catch (Exception ex) when (
@@ -760,7 +771,9 @@ public partial class ChatWindow : Window
             return;
         }
 
-        OpenPrivateChat(entry.Username);
+        // R7.3-01: the chat title shows the DISPLAY NAME (never the
+        // login username); the username is still used for routing.
+        OpenPrivateChat(entry.Username, entry.DisplayName);
     }
 
     private void GroupsList_Click(object sender, MouseButtonEventArgs e)
@@ -786,15 +799,27 @@ public partial class ChatWindow : Window
     /// conversation and enforces all authorization (friendship /
     /// blocking) rules — the client only sends the target username.
     /// </summary>
-    private void OpenPrivateChat(string username)
+    private void OpenPrivateChat(string username, string? displayName = null)
     {
         long? conversationId = _privateConversationIds.TryGetValue(
             username, out long id) ? id : null;
 
+        // R7.3-01: the title uses the DISPLAY NAME with a neutral
+        // fallback — the login username is never rendered. The
+        // username is still passed as otherUsername for routing.
+        // The display-name map (from conversations.list) wins over
+        // the caller-supplied value when present.
+        string resolvedName =
+            _privateDisplayNames.TryGetValue(username, out string? mapped)
+                && !string.IsNullOrWhiteSpace(mapped)
+                    ? mapped
+                    : ResolveDisplayName(displayName);
+        string title = $"Trò chuyện với {resolvedName}";
+
         ShowConversation(
             conversationId,
             ConversationView.ConversationMode.Private,
-            $"Trò chuyện với {username}",
+            title,
             otherUsername: username);
 
         if (conversationId.HasValue)
@@ -827,10 +852,20 @@ public partial class ChatWindow : Window
     /// result opens in the embedded workspace instead of a separate
     /// window. The conversation id is resolved lazily (the canonical
     /// PRIVATE conversation may not exist yet).</summary>
-    internal void OpenPrivateChatFromSearch(string username)
+    internal void OpenPrivateChatFromSearch(
+        string username, string? displayName = null)
     {
-        OpenPrivateChat(username);
+        OpenPrivateChat(username, displayName);
     }
+
+    /// <summary>R7.3-01: presentation-only helper — returns the
+    /// Display Name when present, otherwise a neutral placeholder.
+    /// The login username is NEVER returned (approved product
+    /// policy, consistent with R7.2-02).</summary>
+    internal static string ResolveDisplayName(string? displayName)
+        => string.IsNullOrWhiteSpace(displayName)
+            ? "Người dùng"
+            : displayName.Trim();
 
     /// <summary>Re-renders the BẠN BÈ rows with the current presence
     /// set (keeps unread badges intact).</summary>
