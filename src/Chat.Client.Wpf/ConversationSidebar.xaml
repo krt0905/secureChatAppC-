@@ -267,7 +267,9 @@
                     AutomationProperties.Name="Chặn người dùng"
                     AutomationProperties.AutomationId="SidebarBlockButton"
                     Click="SidebarBlockButton_Click">
-                <TextBlock Text="Chặn người dùng"/>
+                <!-- R7.3-03: label swaps between "Chặn người dùng" and
+                     "Bỏ chặn" via SetBlockedState(bool). -->
+                <TextBlock x:Name="BlockButtonText" Text="Chặn người dùng"/>
             </Button>
             <Button x:Name="SidebarDeleteButton"
                     HorizontalAlignment="Stretch"
