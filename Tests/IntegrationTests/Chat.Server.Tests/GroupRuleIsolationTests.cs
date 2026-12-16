@@ -4,6 +4,7 @@ using Chat.Server;
 using Chat.Server.Core;
 using Chat.Server.Core.Auth;
 using Chat.Server.Core.Friends;
+using Chat.Server.Core.Profiles;
 using Chat.Server.Handlers;
 using Chat.Server.Infrastructure;
 using Microsoft.EntityFrameworkCore;
@@ -50,6 +51,10 @@ public class GroupRuleHandlerTests : IDisposable
         services.AddSingleton<IMessageRepository>(_messages);
         services.AddSingleton<IAccountRepository>(_accounts);
         services.AddSingleton<IFriendRepository>(_friends);
+        // Username privacy (P0): the send handlers resolve the
+        // sender's display name for push events.
+        services.AddSingleton<IUserProfileRepository>(
+            new FakeUserProfileRepository());
         services.AddSingleton(_sessions);
         services.AddSingleton<IGroupDeliveryCoordinator, GroupDeliveryCoordinator>();
         services.AddSingleton<GroupSendMessageHandler>();
