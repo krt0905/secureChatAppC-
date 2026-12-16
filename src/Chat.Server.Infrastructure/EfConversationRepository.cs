@@ -227,7 +227,19 @@ public sealed class EfConversationRepository : IConversationRepository
                 c.Type == TypePrivate &&
                 c.DeletedAt == null &&
                 c.Members.Any(m =>
-                    m.AccountId == accountId && m.LeftAt == null))
+                    m.AccountId == accountId && m.LeftAt == null) &&
+                // Round 6 (D05/D06): per-user hide. A conversation the
+                // caller hid stays out of THEIR list until a NEW live
+                // message arrives after the hide timestamp — then it
+                // reappears naturally. Other participants are never
+                // affected (the hide row is per (conversation, user)).
+                !context.ConversationHides.Any(h =>
+                    h.UserId == accountId &&
+                    h.ConversationId == c.Id &&
+                    !context.Messages.Any(msg =>
+                        msg.ConversationId == c.Id &&
+                        msg.DeletedAt == null &&
+                        msg.CreatedAt > h.HiddenAt)))
             .Select(c => new ConversationSummary(
                 c.Id,
                 c.Members
