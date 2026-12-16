@@ -35,14 +35,14 @@ namespace Chat.Server.Infrastructure.Migrations
                         column: x => x.conversation_id,
                         principalSchema: "public",
                         principalTable: "conversations",
-                        principalColumn: "id",
+                        principalColumn: "Id",
                         onDelete: ReferentialAction.Cascade);
                     table.ForeignKey(
                         name: "FK_conversation_hides_accounts_user_id",
                         column: x => x.user_id,
                         principalSchema: "public",
                         principalTable: "accounts",
-                        principalColumn: "id",
+                        principalColumn: "Id",
                         onDelete: ReferentialAction.Cascade);
                 });
 
