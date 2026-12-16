@@ -48,6 +48,14 @@ public partial class PrivateChatWindow : Window
     private readonly IChatTransport _connection;
     private readonly string _myUsername;
     private readonly string _recipientUsername;
+
+    /// <summary>Username privacy (P0): presentation-only helper —
+    /// returns the display name when present, otherwise a neutral
+    /// placeholder. The login username is NEVER returned.</summary>
+    private static string ResolveDisplayName(string? displayName)
+        => string.IsNullOrWhiteSpace(displayName)
+            ? "Người dùng"
+            : displayName.Trim();
     private readonly ObservableCollection<PrivateLine> _messages = new();
     private readonly HashSet<long> _knownMessageIds = new();
 
@@ -104,6 +112,8 @@ public partial class PrivateChatWindow : Window
 
             long messageId = ReadLong(message.Payload, "messageId") ?? 0;
             string sender = ReadString(message.Payload, "senderUsername") ?? "?";
+            string senderDisplayName =
+                ReadString(message.Payload, "senderDisplayName") ?? "";
             string text = ReadString(message.Payload, "text") ?? "";
 
             // M6-T3 Phase D: legacy/missing message-type fields are
@@ -111,7 +121,10 @@ public partial class PrivateChatWindow : Window
             string messageType =
                 ReadString(message.Payload, "messageType") ?? "TEXT";
 
-            AddMessage(messageId, $"{sender}: {text}",
+            // Username privacy (P0): the label shows the sender's
+            // DISPLAY NAME (neutral fallback) — never the login
+            // username.
+            AddMessage(messageId, $"{ResolveDisplayName(senderDisplayName)}: {text}",
                 messageType == "ATTACHMENT",
                 messageType == "ATTACHMENT" ? text : null);
         });
@@ -210,7 +223,9 @@ public partial class PrivateChatWindow : Window
     {
         MessageBoxResult choice = MessageBox.Show(
             this,
-            $"Bạn có chắc muốn chặn {_recipientUsername}? " +
+            // Username privacy (P0): the confirm dialog never names the
+            // login username (same wording as ConversationView R7.3).
+            "Bạn có chắc muốn chặn người dùng này? " +
             "Hai bên sẽ không thể nhắn tin cho nhau nữa.",
             "Xác nhận chặn người dùng",
             MessageBoxButton.YesNo,
@@ -231,7 +246,7 @@ public partial class PrivateChatWindow : Window
                 StatusText.SetResourceReference(
                     System.Windows.Controls.TextBlock.ForegroundProperty,
                     "SuccessAccentBrush");
-                StatusText.Text = $"Đã chặn {_recipientUsername}. " +
+                StatusText.Text = "Đã chặn người dùng. " +
                     "Hai bên không thể nhắn tin cho nhau nữa.";
             }
             else
@@ -548,7 +563,7 @@ public partial class PrivateChatWindow : Window
 
                     return new PrivateLine(
                         m.MessageId,
-                        $"[{m.CreatedAtUtc:dd/MM HH:mm}] {m.SenderUsername}: {rendered}",
+                        $"[{m.CreatedAtUtc:dd/MM HH:mm}] {ResolveDisplayName(m.SenderDisplayName)}: {rendered}",
                         isAttachment)
                     {
                         AttachmentCard = isAttachment
