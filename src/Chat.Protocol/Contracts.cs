@@ -360,7 +360,12 @@ public static class Contracts
         string SenderUsername,
         string Text,
         DateTimeOffset CreatedAtUtc,
-        string MessageType = "TEXT");
+        string MessageType = "TEXT",
+        // Username privacy (P0): additive, wire-compatible display name
+        // of the sender (empty when the profile has none). Clients
+        // present this with a neutral fallback; SenderUsername stays
+        // for internal identity/routing only.
+        string SenderDisplayName = "");
 
     /// <summary>Payload for "private.history_get". Keyset pagination:
     /// beforeMessageId=null returns the NEWEST page; otherwise messages
@@ -379,7 +384,10 @@ public static class Contracts
         string SenderUsername,
         string Text,
         DateTimeOffset CreatedAtUtc,
-        string MessageType = "TEXT");
+        string MessageType = "TEXT",
+        // Username privacy (P0): additive, wire-compatible display name
+        // of the sender (empty when the profile has none).
+        string SenderDisplayName = "");
 
     /// <summary>Payload for "private.history_result". Messages are
     /// ordered oldest → newest within the page (same convention as
@@ -727,7 +735,10 @@ public static class Contracts
         string GroupName,
         string InviterUsername,
         DateTimeOffset CreatedAtUtc,
-        string Status);
+        string Status,
+        // Username privacy (P0): additive, wire-compatible display
+        // name of the inviter (empty when the profile has none).
+        string InviterDisplayName = "");
 
     /// <summary>Payload for "groups.invitation_result" — the single
     /// response type for groups.invite, groups.list_invitations and
@@ -823,7 +834,11 @@ public static class Contracts
         string GroupName,
         string InvitedUsername,
         string InviterUsername,
-        DateTimeOffset CreatedAtUtc);
+        DateTimeOffset CreatedAtUtc,
+        // Username privacy (P0): additive, wire-compatible display
+        // names (empty when the profile has none).
+        string InvitedDisplayName = "",
+        string InviterDisplayName = "");
 
     /// <summary>Payload for "groups.approval_result" — the single
     /// response type for groups.list_approvals and
@@ -918,7 +933,10 @@ public static class Contracts
         string SenderUsername,
         string Text,
         DateTimeOffset CreatedAtUtc,
-        string MessageType = "TEXT");
+        string MessageType = "TEXT",
+        // Username privacy (P0): additive, wire-compatible display name
+        // of the sender (empty when the profile has none).
+        string SenderDisplayName = "");
 
     /// <summary>Outcome codes for group messaging (M5-T4).</summary>
     public static class GroupMessageStatus
@@ -979,7 +997,10 @@ public static class Contracts
         string SenderUsername,
         string Text,
         DateTimeOffset CreatedAtUtc,
-        string MessageType = "TEXT");
+        string MessageType = "TEXT",
+        // Username privacy (P0): additive, wire-compatible display name
+        // of the sender (empty when the profile has none).
+        string SenderDisplayName = "");
 
     /// <summary>Payload for "groups.history_result". Messages are
     /// ordered oldest → newest within the page (same convention as
