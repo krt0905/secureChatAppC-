@@ -30,6 +30,12 @@ public class GroupsCreateHandlerTests : IDisposable
         services.AddLogging();
         services.AddSingleton<IGroupRepository>(_groups);
         services.AddSingleton<IAccountRepository>(_accounts);
+        // Round 5 issue 2: GroupsCreateHandler now publishes a single
+        // MemberAdded event after a successful create-with-members, so
+        // the publisher and its dependencies must be resolvable.
+        services.AddSingleton<SessionManager>();
+        services.AddSingleton<IGroupDeliveryCoordinator, GroupDeliveryCoordinator>();
+        services.AddSingleton<GroupEventPublisher>();
         services.AddSingleton<GroupsCreateHandler>();
         // Mirror ServerServiceConfig: the dispatcher resolves
         // IEnumerable<IMessageHandler>, so each handler must also be
