@@ -383,46 +383,40 @@ public partial class ChatWindow : Window
 
     /// <summary>Round 4 feature B: reloads the sidebar and opens the
     /// group that was just created in the embedded workspace.
-    /// Round 6 P0 fix: the previous version SILENTLY did nothing when
-    /// the refreshed groups.list did not contain the new id (stale
-    /// response, server lag or a transient failure) — the user saw a
-    /// "success" dialog and then NO group anywhere. Now: retry the
-    /// list once, and if the group is still missing show a visible
-    /// error instead of swallowing the failure.</summary>
+    /// R7-05 (G06/G07/G14): the server ACK already carries the created
+    /// conversation id, so the group is merged DIRECTLY into the list
+    /// (sorted to the top) and opened by id — no Task.Delay retry as
+    /// the primary mechanism. The generation guard in LoadGroupsAsync
+    /// prevents any concurrent refresh from clobbering the merge. If
+    /// the follow-up groups.list confirms the group, the merged entry
+    /// is replaced by the authoritative row; if it does not, the
+    /// merged entry REMAINS visible (the server committed the group —
+    /// the ACK is proof) and a visible note explains the refresh.</summary>
     private async Task OpenCreatedGroupAsync(long conversationId)
     {
-        await RefreshSidebarAsync();
+        int generation = ++_sidebarRefreshGeneration;
+        await LoadFriendsAsync(generation);
+        await LoadGroupsAsync(generation);
 
+        // The authoritative list may legitimately lag the creation
+        // commit on a different connection — merge the ACK-confirmed
+        // group so the user ALWAYS sees what the server created.
         GroupEntry? entry = _groups.FirstOrDefault(
             g => g.ConversationId == conversationId);
 
         if (entry is null)
         {
-            // One retry: the first groups.list may have raced the
-            // creation commit on a different connection.
-            await Task.Delay(500);
-            await LoadGroupsAsync();
-            entry = _groups.FirstOrDefault(
-                g => g.ConversationId == conversationId);
+            entry = new GroupEntry(conversationId, "Nhóm mới", "ADMIN");
+            _groups.Insert(0, entry);
+            GroupsStatusText.Text =
+                "Đã tạo nhóm. Danh sách sẽ cập nhật đầy đủ ở lần tải sau.";
         }
 
-        if (entry is not null)
-        {
-            ShowConversation(
-                entry.ConversationId,
-                ConversationView.ConversationMode.Group,
-                $"Nhóm: {entry.Name}",
-                groupName: entry.Name);
-        }
-        else
-        {
-            // The server committed the group (the ACK carried the id)
-            // but the list still does not show it — never hide this
-            // from the user.
-            GroupsStatusText.Text =
-                $"Đã tạo nhóm nhưng chưa hiện trong danh sách. " +
-                "Vui lòng thử tải lại.";
-        }
+        ShowConversation(
+            entry.ConversationId,
+            ConversationView.ConversationMode.Group,
+            $"Nhóm: {entry.Name}",
+            groupName: entry.Name);
     }
 
     // ------------------------------------------------------------------
@@ -507,13 +501,23 @@ public partial class ChatWindow : Window
     /// <summary>Reloads BẠN BÈ (friends + presence + unread badges)
     /// and NHÓM CHAT (groups.list). A failure in one section leaves
     /// the other section loaded.</summary>
+    /// <summary>R7-05 (G14): sidebar refresh generation counter.
+    /// Incremented when a refresh STARTS; a response captured an older
+    /// token is discarded instead of Clear()+rebuilding the lists.
+    /// Without this, a concurrent refresh (groups.received,
+    /// groups.event, private.received, MembersChanged — all
+    /// fire-and-forget) could interleave with OpenCreatedGroupAsync
+    /// and overwrite the just-created group with a stale response.</summary>
+    private int _sidebarRefreshGeneration;
+
     private async Task RefreshSidebarAsync()
     {
-        await LoadFriendsAsync();
-        await LoadGroupsAsync();
+        int generation = ++_sidebarRefreshGeneration;
+        await LoadFriendsAsync(generation);
+        await LoadGroupsAsync(generation);
     }
 
-    private async Task LoadFriendsAsync()
+    private async Task LoadFriendsAsync(int generation)
     {
         FriendsStatusText.Text = "";
 
@@ -521,6 +525,11 @@ public partial class ChatWindow : Window
         {
             Contracts.FriendsListResult result =
                 await _connection.ListFriendsAsync();
+
+            // R7-05: a response from an older refresh generation is
+            // stale — applying it would overwrite newer state.
+            if (generation != _sidebarRefreshGeneration)
+                return;
 
             if (!result.Success)
             {
@@ -591,7 +600,7 @@ public partial class ChatWindow : Window
         }
     }
 
-    private async Task LoadGroupsAsync()
+    private async Task LoadGroupsAsync(int generation)
     {
         GroupsStatusText.Text = "";
 
@@ -599,6 +608,10 @@ public partial class ChatWindow : Window
         {
             Contracts.GroupsListResult result =
                 await _connection.ListGroupsAsync();
+
+            // R7-05: stale response — discard, never Clear() the list.
+            if (generation != _sidebarRefreshGeneration)
+                return;
 
             if (!result.Success)
             {
