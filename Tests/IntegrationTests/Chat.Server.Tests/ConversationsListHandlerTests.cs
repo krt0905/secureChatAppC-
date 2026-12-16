@@ -353,6 +353,10 @@ public class ConversationsListHandlerTests : IDisposable
         public Task<bool> HideConversationAsync(
             long conversationId, long accountId, CancellationToken cancellationToken = default)
             => Task.FromResult(true);
+
+        public Task<long?> GetHideBoundaryAsync(
+            long conversationId, long accountId, CancellationToken cancellationToken = default)
+            => Task.FromResult<long?>(null);
     }
 
     /// <summary>Dictionary-backed IAccountRepository fake.</summary>
