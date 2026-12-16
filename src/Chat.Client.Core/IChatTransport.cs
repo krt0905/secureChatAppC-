@@ -102,6 +102,14 @@ public interface IChatTransport : IAsyncDisposable
         CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Round 6 issue 2: sends friends.list_outgoing and awaits the
+    /// correlated friends.result (15 s timeout). Returns the caller's
+    /// pending SENT requests (the item fields carry the receiver).
+    /// </summary>
+    Task<Contracts.FriendsResult> ListOutgoingFriendRequestsAsync(
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Sends friends.respond (accept or reject) and awaits the
     /// correlated friends.result (15 s timeout). M4-T2. Only the
     /// receiver of the request may respond; the server enforces this.
