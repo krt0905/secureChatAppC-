@@ -100,9 +100,11 @@
             </Button>
         </Grid>
 
-        <!-- Status / loading / error line (feature B) -->
+        <!-- Status / loading / error line (feature B). R7.3-02:
+             bold so notifications are clearly readable. -->
         <TextBlock Grid.Row="1"
                    x:Name="StatusText"
+                   FontWeight="Bold"
                    Foreground="{DynamicResource SecondaryTextBrush}"
                    TextWrapping="Wrap"
                    Margin="0,0,0,8"
