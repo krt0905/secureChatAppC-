@@ -653,10 +653,15 @@ internal sealed class FakeChatTransport : IChatTransport
         int port,
         Stream source,
         long length,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        IProgress<long>? progress = null)
     {
         if (FailAttachmentTransfer)
             return Task.FromResult(false);
+
+        // R7-02: report real byte activity so progress-driven UI logic
+        // is exercised against the fake too.
+        progress?.Report(length);
 
         return Task.FromResult(true);
     }
