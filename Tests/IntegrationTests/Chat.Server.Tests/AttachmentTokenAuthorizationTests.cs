@@ -1303,6 +1303,10 @@ public class AttachmentTokenAuthorizationTests : IDisposable
             long receiverId, CancellationToken cancellationToken = default)
             => throw new NotSupportedException();
 
+        public Task<IReadOnlyList<FriendRequestSummary>> ListOutgoingAsync(
+            long senderId, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+
         public Task<FriendRequestRespondStatus> AcceptRequestAsync(
             long requestId, long receiverId,
             CancellationToken cancellationToken = default)
