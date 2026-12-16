@@ -440,4 +440,216 @@ public class TypedContractTests
         Assert.Equal("presence.changed", MessageTypes.PresenceChanged);
         Assert.Equal("error", MessageTypes.Error);
     }
+
+    // ------------------------------------------------------------------
+    // Username privacy (P0): additive display-name fields are
+    // wire-compatible — legacy payloads without the new fields
+    // deserialize with an empty display name, and new payloads carry
+    // the display name alongside the (routing-only) username.
+    // ------------------------------------------------------------------
+
+    [Fact]
+    public void PrivateMessageItem_LegacyPayloadWithoutDisplayName_DeserializesEmpty()
+    {
+        var legacyPayload = JsonSerializer.SerializeToElement(new
+        {
+            success = true,
+            code = "ok",
+            message = "History loaded.",
+            messages = new[]
+            {
+                new
+                {
+                    messageId = 7L,
+                    senderAccountId = 3L,
+                    senderUsername = "alice",
+                    text = "hi",
+                    createdAtUtc = DateTimeOffset.UtcNow,
+                    messageType = "TEXT"
+                }
+            },
+            hasMore = false
+        });
+
+        var envelope = new ChatMessage
+        {
+            Type = MessageTypes.PrivateHistoryResult,
+            RequestId = "privacy-1",
+            Payload = legacyPayload
+        };
+
+        var dto = envelope.GetPayload<Contracts.PrivateHistoryResult>();
+
+        Assert.NotNull(dto);
+        Assert.Single(dto.Messages);
+        Assert.Equal("alice", dto.Messages[0].SenderUsername);
+        Assert.Equal(string.Empty, dto.Messages[0].SenderDisplayName);
+    }
+
+    [Fact]
+    public void PrivateMessageItem_WithDisplayName_RoundTrips()
+    {
+        var envelope = ChatMessageExtensions.Create(
+            MessageTypes.PrivateHistoryResult, "privacy-2",
+            new Contracts.PrivateHistoryResult(
+                true, "ok", "History loaded.",
+                new[]
+                {
+                    new Contracts.PrivateMessageItem(
+                        7, 3, "alice", "hi", DateTimeOffset.UtcNow,
+                        "TEXT", "Alice Display")
+                },
+                HasMore: false));
+
+        var dto = envelope.GetPayload<Contracts.PrivateHistoryResult>();
+
+        Assert.NotNull(dto);
+        Assert.Equal("Alice Display", dto.Messages[0].SenderDisplayName);
+        Assert.Equal("alice", dto.Messages[0].SenderUsername);
+    }
+
+    [Fact]
+    public void GroupMessageItem_LegacyPayloadWithoutDisplayName_DeserializesEmpty()
+    {
+        var legacyPayload = JsonSerializer.SerializeToElement(new
+        {
+            success = true,
+            code = "ok",
+            message = "History loaded.",
+            messages = new[]
+            {
+                new
+                {
+                    messageId = 9L,
+                    senderAccountId = 4L,
+                    senderUsername = "bob",
+                    text = "hello",
+                    createdAtUtc = DateTimeOffset.UtcNow,
+                    messageType = "TEXT"
+                }
+            },
+            hasMore = false
+        });
+
+        var envelope = new ChatMessage
+        {
+            Type = MessageTypes.GroupsHistoryResult,
+            RequestId = "privacy-3",
+            Payload = legacyPayload
+        };
+
+        var dto = envelope.GetPayload<Contracts.GroupHistoryResult>();
+
+        Assert.NotNull(dto);
+        Assert.Single(dto.Messages);
+        Assert.Equal("bob", dto.Messages[0].SenderUsername);
+        Assert.Equal(string.Empty, dto.Messages[0].SenderDisplayName);
+    }
+
+    [Fact]
+    public void PrivateReceivedEvent_LegacyPayloadWithoutDisplayName_DeserializesEmpty()
+    {
+        var legacyPayload = JsonSerializer.SerializeToElement(new
+        {
+            messageId = 11L,
+            conversationId = 5L,
+            senderAccountId = 3L,
+            senderUsername = "alice",
+            text = "push",
+            createdAtUtc = DateTimeOffset.UtcNow,
+            messageType = "TEXT"
+        });
+
+        var envelope = new ChatMessage
+        {
+            Type = MessageTypes.PrivateReceived,
+            RequestId = "",
+            Payload = legacyPayload
+        };
+
+        var dto = envelope.GetPayload<Contracts.PrivateReceivedEvent>();
+
+        Assert.NotNull(dto);
+        Assert.Equal("alice", dto.SenderUsername);
+        Assert.Equal(string.Empty, dto.SenderDisplayName);
+    }
+
+    [Fact]
+    public void GroupReceivedEvent_WithDisplayName_RoundTrips()
+    {
+        var envelope = ChatMessageExtensions.Create(
+            MessageTypes.GroupsReceived, "",
+            new Contracts.GroupReceivedEvent(
+                12, 6, "Nhóm test", 4, "bob", "hello",
+                DateTimeOffset.UtcNow, "TEXT", "Bob Display"));
+
+        var dto = envelope.GetPayload<Contracts.GroupReceivedEvent>();
+
+        Assert.NotNull(dto);
+        Assert.Equal("Bob Display", dto.SenderDisplayName);
+        Assert.Equal("bob", dto.SenderUsername);
+    }
+
+    [Fact]
+    public void GroupInvitationItem_LegacyPayloadWithoutDisplayName_DeserializesEmpty()
+    {
+        var legacyPayload = JsonSerializer.SerializeToElement(new
+        {
+            success = true,
+            code = "ok",
+            message = "You have 1 group invitation(s).",
+            items = new[]
+            {
+                new
+                {
+                    invitationId = 21L,
+                    conversationId = 8L,
+                    groupName = "Nhóm",
+                    inviterUsername = "carol",
+                    createdAtUtc = DateTimeOffset.UtcNow,
+                    status = "INVITED"
+                }
+            }
+        });
+
+        var envelope = new ChatMessage
+        {
+            Type = MessageTypes.GroupsInvitationResult,
+            RequestId = "privacy-4",
+            Payload = legacyPayload
+        };
+
+        var dto = envelope.GetPayload<Contracts.GroupsInvitationResult>();
+
+        Assert.NotNull(dto);
+        Assert.Single(dto.Items);
+        Assert.Equal("carol", dto.Items[0].InviterUsername);
+        Assert.Equal(string.Empty, dto.Items[0].InviterDisplayName);
+    }
+
+    [Fact]
+    public void GroupApprovalItem_WithDisplayNames_RoundTrips()
+    {
+        var envelope = ChatMessageExtensions.Create(
+            MessageTypes.GroupsApprovalResult, "privacy-5",
+            new Contracts.GroupsApprovalResult(
+                true, "ok", "You have 1 pending approval(s).",
+                new[]
+                {
+                    new Contracts.GroupApprovalItem(
+                        22, 8, "Nhóm", "dave", "carol",
+                        DateTimeOffset.UtcNow,
+                        "Dave Display", "Carol Display")
+                }));
+
+        var dto = envelope.GetPayload<Contracts.GroupsApprovalResult>();
+
+        Assert.NotNull(dto);
+        Assert.Single(dto.Items);
+        Assert.Equal("Dave Display", dto.Items[0].InvitedDisplayName);
+        Assert.Equal("Carol Display", dto.Items[0].InviterDisplayName);
+        // Usernames remain for identity/routing (never rendered).
+        Assert.Equal("dave", dto.Items[0].InvitedUsername);
+        Assert.Equal("carol", dto.Items[0].InviterUsername);
+    }
 }
