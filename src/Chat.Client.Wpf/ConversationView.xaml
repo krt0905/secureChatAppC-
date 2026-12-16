@@ -32,6 +32,7 @@
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
 
         <!-- Header: title + (private only) block button + (group only)
@@ -269,8 +270,47 @@
                     Click="DeleteGroupButton_Click"/>
         </Grid>
 
+        <!-- Round 5 issue 3: pending attachment chip (staged, NOT yet
+             uploaded). Selecting a file only stages it here; the actual
+             upload happens when the user clicks Gửi. -->
+        <Border Grid.Row="5"
+                x:Name="PendingAttachmentBar"
+                Visibility="Collapsed"
+                Margin="0,0,0,8"
+                Padding="8,5"
+                CornerRadius="6"
+                Background="{DynamicResource PanelItemBackgroundBrush}">
+            <StackPanel Orientation="Horizontal">
+                <Path Width="14" Height="14"
+                      Stroke="{DynamicResource SecondaryTextBrush}"
+                      StrokeThickness="1.5"
+                      StrokeStartLineCap="Round"
+                      StrokeEndLineCap="Round"
+                      StrokeLineJoin="Round"
+                      Stretch="Uniform"
+                      VerticalAlignment="Center"
+                      Data="M6,2 L13,2 L17,6 L17,18 L6,18 Z M13,2 L13,6 L17,6"/>
+                <TextBlock x:Name="PendingAttachmentText"
+                           Margin="8,0,0,0"
+                           VerticalAlignment="Center"
+                           TextTrimming="CharacterEllipsis"
+                           MaxWidth="360"
+                           Foreground="{DynamicResource PrimaryTextBrush}"
+                           AutomationProperties.AutomationId="PendingAttachmentText"/>
+                <Button x:Name="RemovePendingAttachmentButton"
+                        Content="✕"
+                        Margin="10,0,0,0"
+                        Padding="8,2"
+                        VerticalAlignment="Center"
+                        ToolTip="Xóa tệp đính kèm"
+                        AutomationProperties.Name="Xóa tệp đính kèm"
+                        AutomationProperties.AutomationId="RemovePendingAttachmentButton"
+                        Click="RemovePendingAttachmentButton_Click"/>
+            </StackPanel>
+        </Border>
+
         <!-- Composer -->
-        <Grid Grid.Row="5">
+        <Grid Grid.Row="6">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*"/>
                 <ColumnDefinition Width="Auto"/>
