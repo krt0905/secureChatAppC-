@@ -32,13 +32,28 @@ public partial class GroupApprovalsWindow : Window
         string GroupName,
         string InvitedUsername,
         string InviterUsername,
-        DateTimeOffset CreatedAtUtc)
+        DateTimeOffset CreatedAtUtc,
+        string InvitedDisplayName = "",
+        string InviterDisplayName = "")
     {
+        /// <summary>Username privacy (P0): presentation labels use the
+        /// display names (neutral fallback) — never the login
+        /// usernames.</summary>
+        private string InvitedLabel =>
+            string.IsNullOrWhiteSpace(InvitedDisplayName)
+                ? "Người dùng"
+                : InvitedDisplayName.Trim();
+
+        private string InviterLabel =>
+            string.IsNullOrWhiteSpace(InviterDisplayName)
+                ? "Người dùng"
+                : InviterDisplayName.Trim();
+
         /// <summary>Human-readable invited-user line.</summary>
-        public string InvitedText => $"Thành viên mới: {InvitedUsername}";
+        public string InvitedText => $"Thành viên mới: {InvitedLabel}";
 
         /// <summary>Human-readable inviter line.</summary>
-        public string InviterText => $"Mời bởi: {InviterUsername}";
+        public string InviterText => $"Mời bởi: {InviterLabel}";
 
         /// <summary>Human-readable creation timestamp.</summary>
         public string CreatedAtText =>
@@ -84,7 +99,9 @@ public partial class GroupApprovalsWindow : Window
                     a.GroupName,
                     a.InvitedUsername,
                     a.InviterUsername,
-                    a.CreatedAtUtc))
+                    a.CreatedAtUtc,
+                    a.InvitedDisplayName,
+                    a.InviterDisplayName))
                 .ToList();
 
             StatusText.Text = result.Items.Count == 0
@@ -140,8 +157,8 @@ public partial class GroupApprovalsWindow : Window
             }
 
             StatusText.Text = approve
-                ? $"Đã duyệt {row.InvitedUsername} vào nhóm {row.GroupName}."
-                : $"Đã từ chối lời mời của {row.InvitedUsername} vào nhóm {row.GroupName}.";
+                ? $"Đã duyệt thành viên mới vào nhóm {row.GroupName}."
+                : $"Đã từ chối lời mời vào nhóm {row.GroupName}.";
 
             // Reload so the reviewed row disappears from the queue.
             await LoadApprovalsAsync();
