@@ -90,6 +90,11 @@ public interface IMessageRepository
     /// Soft-deleted rows are excluded. Authorization (active
     /// membership) is the handler's responsibility.
     /// </summary>
+    /// <param name="afterMessageId">Round 7.4: the CALLER's per-user
+    /// history deletion boundary — only messages with Id &gt; this
+    /// value are returned (enforced IN the database query, never by
+    /// client-side filtering). Null = no boundary (legacy rows or a
+    /// caller who never deleted the history).</param>
     /// <remarks>
     /// <see cref="PrivateHistoryPage.HasMore"/> is computed with the
     /// limit+1 probe: the repository fetches limit+1 rows and reports
@@ -100,6 +105,7 @@ public interface IMessageRepository
         long conversationId,
         long? beforeId,
         int limit,
+        long? afterMessageId = null,
         CancellationToken cancellationToken = default);
 
     /// <summary>
@@ -113,6 +119,11 @@ public interface IMessageRepository
     /// rows are excluded. Authorization (active membership) is the
     /// handler's responsibility.
     /// </summary>
+    /// <param name="afterMessageId">Round 7.4: the CALLER's per-user
+    /// history deletion boundary — only messages with Id &gt; this
+    /// value are returned (enforced IN the database query). Null = no
+    /// boundary. Applied in addition to (not instead of)
+    /// <paramref name="historyAccessFrom"/>.</param>
     /// <remarks>
     /// <see cref="GroupHistoryPage.HasMore"/> is computed with the
     /// limit+1 probe (same convention as
@@ -126,6 +137,7 @@ public interface IMessageRepository
         long? beforeId,
         int limit,
         DateTimeOffset? historyAccessFrom,
+        long? afterMessageId = null,
         CancellationToken cancellationToken = default);
 
     // ------------------------------------------------------------------
