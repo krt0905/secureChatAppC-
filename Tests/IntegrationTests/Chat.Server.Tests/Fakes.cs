@@ -161,6 +161,7 @@ internal sealed class FakeMessageRepository : IMessageRepository
 
     public Task<PrivateHistoryPage> GetPrivateHistoryAsync(
         long conversationId, long? beforeId, int limit,
+        long? afterMessageId = null,
         CancellationToken cancellationToken = default)
     {
         if (ThrowOnGetPrivateHistory)
@@ -189,6 +190,7 @@ internal sealed class FakeMessageRepository : IMessageRepository
     public Task<GroupHistoryPage> GetGroupHistoryAsync(
         long conversationId, long? beforeId, int limit,
         DateTimeOffset? historyAccessFrom,
+        long? afterMessageId = null,
         CancellationToken cancellationToken = default)
     {
         if (ThrowOnGetGroupHistory)
