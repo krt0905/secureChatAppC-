@@ -5,6 +5,7 @@ using Chat.Protocol;
 using Chat.Server.Core;
 using Chat.Server.Core.Auth;
 using Chat.Server.Core.Files;
+using Chat.Server.Core.Profiles;
 using Chat.Server.Infrastructure;
 using Microsoft.Extensions.Logging;
 
@@ -105,6 +106,7 @@ public sealed class AttachmentTransferServer
     private readonly IGroupDeliveryCoordinator? _delivery;
     private readonly IGroupRepository? _groups;
     private readonly IConversationRepository? _conversations;
+    private readonly IUserProfileRepository? _profiles;
 
     /// <summary>
     /// INTERNAL TEST-ONLY seam (M6-T2d-1). The former public mutable
@@ -136,12 +138,13 @@ public sealed class AttachmentTransferServer
         SessionManager? sessions = null,
         IGroupDeliveryCoordinator? delivery = null,
         IGroupRepository? groups = null,
-        IConversationRepository? conversations = null)
+        IConversationRepository? conversations = null,
+        IUserProfileRepository? profiles = null)
     {
         return new AttachmentTransferServer(
             tokens, storage, logger, authorization, admission,
             storageRoot, timeouts, messages, accounts, sessions,
-            delivery, groups, conversations)
+            delivery, groups, conversations, profiles)
         {
             AllowPromotingUploadsForTests = true
         };
@@ -160,7 +163,8 @@ public sealed class AttachmentTransferServer
         SessionManager? sessions = null,
         IGroupDeliveryCoordinator? delivery = null,
         IGroupRepository? groups = null,
-        IConversationRepository? conversations = null)
+        IConversationRepository? conversations = null,
+        IUserProfileRepository? profiles = null)
     {
         _tokens = tokens;
         _storage = storage;
@@ -177,6 +181,7 @@ public sealed class AttachmentTransferServer
         _delivery = delivery;
         _groups = groups;
         _conversations = conversations;
+        _profiles = profiles;
     }
 
     /// <summary>
@@ -721,6 +726,34 @@ public sealed class AttachmentTransferServer
     }
 
     /// <summary>
+    /// Username privacy (P0): resolves the sender's display name from
+    /// the user profile (empty when the profile is absent or the
+    /// repository is unavailable — the client falls back to a neutral
+    /// label; delivery is never blocked by this lookup).
+    /// </summary>
+    private async Task<string> ResolveDisplayNameAsync(
+        long senderId,
+        CancellationToken cancellationToken)
+    {
+        if (_profiles is null)
+            return "";
+
+        try
+        {
+            return (await _profiles.GetByUserIdAsync(
+                senderId, cancellationToken))?.DisplayName ?? "";
+        }
+        catch (Exception ex) when (
+            ex is InvalidOperationException or IOException)
+        {
+            _logger.LogWarning(ex,
+                "Could not resolve display name for sender account {SenderId}.",
+                senderId);
+            return "";
+        }
+    }
+
+    /// <summary>
     /// Resolves whether the claims' conversation is a GROUP (as
     /// opposed to PRIVATE). Unlocked read is safe: the conversation
     /// type is immutable; the live/deleted and membership checks run
@@ -769,6 +802,12 @@ public sealed class AttachmentTransferServer
         if (recipientSession is null)
             return;
 
+        // Username privacy (P0): resolve the sender's display name for
+        // the push event (empty when unavailable — the client falls
+        // back to a neutral label; delivery is never blocked).
+        string senderDisplayName = await ResolveDisplayNameAsync(
+            sender.Id, cancellationToken);
+
         recipientSession.TrySend(ChatMessageExtensions.Create(
             MessageTypes.PrivateReceived,
             string.Empty,
@@ -779,7 +818,8 @@ public sealed class AttachmentTransferServer
                 ticket.Username,
                 persisted.FileName,
                 persisted.CreatedAt,
-                "ATTACHMENT")));
+                "ATTACHMENT",
+                senderDisplayName)));
 
         _logger.LogInformation(
             "Attachment message {MessageId} pushed to {Recipient}.",
@@ -835,7 +875,9 @@ public sealed class AttachmentTransferServer
                         ticket.Username,
                         persisted.FileName,
                         persisted.CreatedAt,
-                        "ATTACHMENT"));
+                        "ATTACHMENT",
+                        await ResolveDisplayNameAsync(
+                            sender.Id, cancellationToken)));
 
                 int count = 0;
 
