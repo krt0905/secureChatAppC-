@@ -120,16 +120,20 @@
                                     <StackPanel Grid.Column="1"
                                                 VerticalAlignment="Center"
                                                 Margin="6,0,0,0">
+                                        <!-- R7-01: file names must be WHITE
+                                             (readable on the sidebar
+                                             background); truncation for long
+                                             names is preserved. -->
                                         <TextBlock Text="{Binding FileName}"
                                                    FontSize="11"
                                                    TextTrimming="CharacterEllipsis"
-                                                   Foreground="{DynamicResource PrimaryTextBrush}"/>
+                                                   Foreground="White"/>
                                         <!-- Round 5 issue 4: file size when
                                              known (from the attachment). -->
                                         <TextBlock Text="{Binding SizeText}"
                                                    FontSize="10"
                                                    Visibility="{Binding SizeVisibility}"
-                                                   Foreground="{DynamicResource MutedTextBrush}"/>
+                                                   Foreground="White"/>
                                     </StackPanel>
                                     <!-- Round 5 issue 4: download icon aligned
                                          to the right of every file row. -->
@@ -187,9 +191,11 @@
                                                FontSize="11"
                                                TextTrimming="CharacterEllipsis"
                                                Foreground="{DynamicResource AccentBrush}"/>
+                                    <!-- R7-01: link detail line white too —
+                                         same readability rule as file names. -->
                                     <TextBlock Text="{Binding DetailLine}"
                                                FontSize="10"
-                                               Foreground="{DynamicResource MutedTextBrush}"/>
+                                               Foreground="White"/>
                                 </StackPanel>
                             </Border>
                         </DataTemplate>
