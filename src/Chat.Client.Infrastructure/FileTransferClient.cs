@@ -165,12 +165,18 @@ public sealed class FileTransferClient : IAsyncDisposable
     /// <see cref="EndOfStreamException"/> before the final status is
     /// read, so a truncated upload can never be reported as stored.
     /// Returns false when the server rejected the token or the file.
+    /// <para>R7-02: <paramref name="progress"/> receives the cumulative
+    /// count of bytes WRITTEN TO THE NETWORK STREAM after every chunk —
+    /// real transfer activity, not a timer. Bytes sent ≠ persisted:
+    /// the caller must still wait for the server's final status before
+    /// reporting success.</para>
     /// </summary>
     public async Task<bool> UploadStreamAsync(
         string transferToken,
         Stream source,
         long length,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        IProgress<long>? progress = null)
     {
         ArgumentNullException.ThrowIfNull(source);
         if (!source.CanRead)
@@ -196,7 +202,7 @@ public sealed class FileTransferClient : IAsyncDisposable
         }
 
         await FileTransferFraming.WriteFromStreamAsync(
-            stream, source, length, cancellationToken);
+            stream, source, length, cancellationToken, progress);
 
         // Server confirms storage + DB update.
         return await ReadStatusAsync(stream, cancellationToken);
