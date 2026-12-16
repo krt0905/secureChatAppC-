@@ -352,7 +352,9 @@ public partial class PrivateChatWindow : Window
                 token.Host,
                 token.Port ?? FileTransferLimits.DefaultTransferPort,
                 fileStream,
-                size);
+                size,
+                cancellationToken: CancellationToken.None,
+                progress: null);
 
             if (stored)
             {
