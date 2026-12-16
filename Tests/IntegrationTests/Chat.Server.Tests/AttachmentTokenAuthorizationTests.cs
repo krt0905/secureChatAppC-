@@ -1186,6 +1186,11 @@ public class AttachmentTokenAuthorizationTests : IDisposable
             long conversationId, long accountId,
             CancellationToken cancellationToken = default)
             => Task.FromResult(true);
+
+        public Task<long?> GetHideBoundaryAsync(
+            long conversationId, long accountId,
+            CancellationToken cancellationToken = default)
+            => Task.FromResult<long?>(null);
     }
 
     private sealed class FakeAuthGroupRepository : IGroupRepository
