@@ -836,6 +836,27 @@ namespace Chat.Server.Infrastructure.Migrations
                 {
                     b.Navigation("Attachments");
                 });
+
+            modelBuilder.Entity("Chat.Server.Infrastructure.ConversationHideEntity", b =>
+                {
+                    b.Property<long>("ConversationId")
+                        .HasColumnType("bigint");
+
+                    b.Property<DateTimeOffset>("HiddenAt")
+                        .HasColumnType("timestamptz");
+
+                    b.Property<long?>("LastHiddenMessageId")
+                        .HasColumnType("bigint");
+
+                    b.Property<long>("UserId")
+                        .HasColumnType("bigint");
+
+                    b.HasKey("ConversationId", "UserId");
+
+                    b.HasIndex("UserId");
+
+                    b.ToTable("conversation_hides", "public");
+                });
 #pragma warning restore 612, 618
         }
     }
