@@ -119,11 +119,20 @@ public class PrivateHistoryHandler : MessageHandlerBase
                 return;
             }
 
+            // Round 7.4: the caller's per-user history deletion
+            // boundary. Messages with Id <= the boundary are NEVER
+            // returned to this caller (server-side enforcement — the
+            // boundary is applied IN the database query). Null = the
+            // caller never deleted the history (or a legacy hide row).
+            long? hideBoundary = await _conversations.GetHideBoundaryAsync(
+                request.ConversationId, caller.Id, context.CancellationToken);
+
             historyPage = await _messages.GetPrivateHistoryAsync(
                 request.ConversationId,
                 request.BeforeMessageId,
                 request.Limit ?? DefaultLimit,
-                context.CancellationToken);
+                afterMessageId: hideBoundary,
+                cancellationToken: context.CancellationToken);
         }
         catch (Exception ex) when (ex is InvalidOperationException or DbException)
         {
