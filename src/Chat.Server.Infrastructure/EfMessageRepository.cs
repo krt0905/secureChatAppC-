@@ -476,22 +476,30 @@ public sealed class EfMessageRepository : IMessageRepository
                 m => m.SenderAccountId,
                 a => a.Id,
                 (m, a) => new { m.Id, m.SenderAccountId, m.ConversationId, a.Username, m.Content, m.CreatedAt, m.DeletedAt, m.MessageType })
-            .Where(x => x.ConversationId == conversationId &&
-                        x.DeletedAt == null &&
-                        (beforeId == null || x.Id < beforeId.Value) &&
-                        (afterMessageId == null || x.Id > afterMessageId.Value))
-            .OrderByDescending(x => x.Id)
+            // Username privacy (P0): resolve the sender's display name
+            // from user_profiles (left join — empty when absent).
+            .GroupJoin(
+                context.UserProfiles.AsNoTracking(),
+                x => x.SenderAccountId,
+                p => p.UserId,
+                (x, p) => new { x, DisplayName = p.Select(pp => pp.DisplayName).FirstOrDefault() })
+            .Where(y => y.x.ConversationId == conversationId &&
+                        y.x.DeletedAt == null &&
+                        (beforeId == null || y.x.Id < beforeId.Value) &&
+                        (afterMessageId == null || y.x.Id > afterMessageId.Value))
+            .OrderByDescending(y => y.x.Id)
             .Take(fetchLimit + 1)
-            .OrderBy(x => x.Id);
+            .OrderBy(y => y.x.Id);
 
         List<PrivateMessageRow> rows = await query
-            .Select(x => new PrivateMessageRow(
-                x.Id,
-                x.SenderAccountId,
-                x.Username,
-                x.Content,
-                x.CreatedAt,
-                x.MessageType))
+            .Select(y => new PrivateMessageRow(
+                y.x.Id,
+                y.x.SenderAccountId,
+                y.x.Username,
+                y.x.Content,
+                y.x.CreatedAt,
+                y.x.MessageType,
+                y.DisplayName ?? ""))
             .ToListAsync(cancellationToken);
 
         bool hasMore = rows.Count > fetchLimit;
@@ -547,24 +555,32 @@ public sealed class EfMessageRepository : IMessageRepository
                 m => m.SenderAccountId,
                 a => a.Id,
                 (m, a) => new { m.Id, m.SenderAccountId, m.ConversationId, a.Username, m.Content, m.CreatedAt, m.DeletedAt, m.MessageType })
-            .Where(x => x.ConversationId == conversationId &&
-                        x.DeletedAt == null &&
-                        (beforeId == null || x.Id < beforeId.Value) &&
+            // Username privacy (P0): resolve the sender's display name
+            // from user_profiles (left join — empty when absent).
+            .GroupJoin(
+                context.UserProfiles.AsNoTracking(),
+                x => x.SenderAccountId,
+                p => p.UserId,
+                (x, p) => new { x, DisplayName = p.Select(pp => pp.DisplayName).FirstOrDefault() })
+            .Where(y => y.x.ConversationId == conversationId &&
+                        y.x.DeletedAt == null &&
+                        (beforeId == null || y.x.Id < beforeId.Value) &&
                         (historyAccessFrom == null ||
-                         x.CreatedAt >= historyAccessFrom.Value) &&
-                        (afterMessageId == null || x.Id > afterMessageId.Value))
-            .OrderByDescending(x => x.Id)
+                         y.x.CreatedAt >= historyAccessFrom.Value) &&
+                        (afterMessageId == null || y.x.Id > afterMessageId.Value))
+            .OrderByDescending(y => y.x.Id)
             .Take(fetchLimit + 1)
-            .OrderBy(x => x.Id);
+            .OrderBy(y => y.x.Id);
 
         List<PrivateMessageRow> rows = await query
-            .Select(x => new PrivateMessageRow(
-                x.Id,
-                x.SenderAccountId,
-                x.Username,
-                x.Content,
-                x.CreatedAt,
-                x.MessageType))
+            .Select(y => new PrivateMessageRow(
+                y.x.Id,
+                y.x.SenderAccountId,
+                y.x.Username,
+                y.x.Content,
+                y.x.CreatedAt,
+                y.x.MessageType,
+                y.DisplayName ?? ""))
             .ToListAsync(cancellationToken);
 
         bool hasMore = rows.Count > fetchLimit;
