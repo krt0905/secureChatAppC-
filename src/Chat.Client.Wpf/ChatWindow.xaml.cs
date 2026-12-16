@@ -467,6 +467,12 @@ public partial class ChatWindow : Window
             Owner = this
         };
 
+        // Round 6 issue 6: "Nhắn tin" in the friend list opens the
+        // PRIVATE conversation in THIS window's embedded workspace.
+        // The event fires on the UI thread (button click), so
+        // OpenPrivateChat runs directly — no dispatcher hop needed.
+        window.ChatRequested += (_, username) => OpenPrivateChat(username);
+
         window.ShowDialog();
 
         // Round 5 issue 1: removing a friend must remove the row from
