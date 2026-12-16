@@ -43,6 +43,9 @@ public static class MessageTypes
     public const string FriendsListIncoming = "friends.list_incoming";
     public const string FriendsRespond = "friends.respond";
     public const string FriendsResult = "friends.result";
+    // Round 6 issue 2: list the caller's pending SENT (outgoing)
+    // requests — same FriendsResult row shape, receiver = caller.
+    public const string FriendsListOutgoing = "friends.list_outgoing";
 
     // Friend list & remove (M4-T3, P0 FRIEND-01/05).
     // friends.list       — list the caller's accepted friendships.
