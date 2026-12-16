@@ -230,16 +230,28 @@ public sealed class EfConversationRepository : IConversationRepository
                     m.AccountId == accountId && m.LeftAt == null) &&
                 // Round 6 (D05/D06): per-user hide. A conversation the
                 // caller hid stays out of THEIR list until a NEW live
-                // message arrives after the hide timestamp — then it
-                // reappears naturally. Other participants are never
-                // affected (the hide row is per (conversation, user)).
+                // message arrives — then it reappears naturally. Other
+                // participants are never affected (the hide row is per
+                // (conversation, user)).
+                //
+                // Round 7.4: the reappearance comparison uses the SAME
+                // deletion boundary as history visibility (newest live
+                // message Id > last_hidden_message_id) so a message can
+                // never cause reappearance while remaining invisible in
+                // history, or vice versa. Legacy rows (NULL boundary)
+                // keep the Round 6 timestamp comparison.
                 !context.ConversationHides.Any(h =>
                     h.UserId == accountId &&
                     h.ConversationId == c.Id &&
-                    !context.Messages.Any(msg =>
-                        msg.ConversationId == c.Id &&
-                        msg.DeletedAt == null &&
-                        msg.CreatedAt > h.HiddenAt)))
+                    (h.LastHiddenMessageId == null
+                        ? !context.Messages.Any(msg =>
+                            msg.ConversationId == c.Id &&
+                            msg.DeletedAt == null &&
+                            msg.CreatedAt > h.HiddenAt)
+                        : !context.Messages.Any(msg =>
+                            msg.ConversationId == c.Id &&
+                            msg.DeletedAt == null &&
+                            msg.Id > h.LastHiddenMessageId))))
             .Select(c => new ConversationSummary(
                 c.Id,
                 c.Members
@@ -360,11 +372,27 @@ public sealed class EfConversationRepository : IConversationRepository
 
         DateTimeOffset now = DateTimeOffset.UtcNow;
 
-        // Upsert: hiding an already-hidden conversation refreshes the
-        // timestamp (idempotent). The composite PK
-        // (conversation_id, user_id) makes the race between two
-        // concurrent hides of the same pair harmless — the loser
-        // retries the update path.
+        // Round 7.4: the deletion boundary is the id of the newest
+        // live message in the conversation AT HIDE TIME. Message.Id
+        // is a PostgreSQL IDENTITY assigned on INSERT inside the send
+        // transaction, so any message committed before this read has
+        // a strictly smaller Id — the boundary is a safe cut. A
+        // message whose INSERT commits AFTER this read (concurrent
+        // send) gets a LARGER Id and stays visible, which is the
+        // approved semantics (a message sent while deleting is "new").
+        long? newestMessageId = await context.Messages
+            .AsNoTracking()
+            .Where(m => m.ConversationId == conversationId &&
+                        m.DeletedAt == null)
+            .OrderByDescending(m => m.Id)
+            .Select(m => (long?)m.Id)
+            .FirstOrDefaultAsync(cancellationToken);
+
+        // Upsert: hiding an already-hidden conversation ADVANCES the
+        // boundary (never moves it backward — Round 7.4 H16). The
+        // composite PK (conversation_id, user_id) makes the race
+        // between two concurrent hides of the same pair harmless —
+        // the loser retries the update path.
         ConversationHideEntity? existing = await context.ConversationHides
             .FirstOrDefaultAsync(h =>
                 h.ConversationId == conversationId &&
@@ -374,6 +402,12 @@ public sealed class EfConversationRepository : IConversationRepository
         if (existing is not null)
         {
             existing.HiddenAt = now;
+            if (newestMessageId.HasValue &&
+                (!existing.LastHiddenMessageId.HasValue ||
+                 newestMessageId.Value > existing.LastHiddenMessageId.Value))
+            {
+                existing.LastHiddenMessageId = newestMessageId;
+            }
         }
         else
         {
@@ -381,7 +415,8 @@ public sealed class EfConversationRepository : IConversationRepository
             {
                 ConversationId = conversationId,
                 UserId = accountId,
-                HiddenAt = now
+                HiddenAt = now,
+                LastHiddenMessageId = newestMessageId
             });
         }
 
@@ -396,6 +431,26 @@ public sealed class EfConversationRepository : IConversationRepository
             // the row already exists, which is the desired end state.
             return true;
         }
+    }
+
+    /// <inheritdoc />
+    public async Task<long?> GetHideBoundaryAsync(
+        long conversationId,
+        long accountId,
+        CancellationToken cancellationToken = default)
+    {
+        await using var context =
+            await _contextFactory.CreateDbContextAsync(cancellationToken);
+
+        // NULL boundary = legacy row (pre-Round 7.4) or no hide row at
+        // all: no history filtering for this caller (safe default —
+        // never silently hides more than the legacy behavior).
+        return await context.ConversationHides
+            .AsNoTracking()
+            .Where(h => h.ConversationId == conversationId &&
+                        h.UserId == accountId)
+            .Select(h => h.LastHiddenMessageId)
+            .FirstOrDefaultAsync(cancellationToken);
     }
 
     /// <summary>
