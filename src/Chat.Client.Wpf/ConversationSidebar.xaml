@@ -44,11 +44,43 @@
                                     Background="{DynamicResource PanelItemBackgroundBrush}"
                                     Padding="4"
                                     ToolTip="{Binding FileName}">
-                                <Grid>
+                                <Grid MinHeight="24">
+                                    <!-- Gallery fix: three mutually
+                                         exclusive states — loaded
+                                         thumbnail, loading placeholder,
+                                         failed + retry. A failed image
+                                         never renders as a filename and
+                                         never stays silently blank. -->
                                     <Image Source="{Binding Thumbnail}"
+                                           Visibility="{Binding ImageVisibility}"
                                            MaxHeight="90"
                                            Stretch="Uniform"
-                                           HorizontalAlignment="Left"/>
+                                           HorizontalAlignment="Left"
+                                           Cursor="Hand"
+                                           MouseLeftButtonUp="ThumbnailImage_Click"/>
+                                    <TextBlock Text="Đang tải ảnh…"
+                                               FontSize="10"
+                                               Foreground="White"
+                                               Visibility="{Binding LoadingVisibility}"/>
+                                    <StackPanel Visibility="{Binding FailedVisibility}">
+                                        <TextBlock Text="Không tải được ảnh"
+                                                   FontSize="10"
+                                                   Foreground="White"/>
+                                        <Button Padding="4,2"
+                                                Margin="0,2,0,0"
+                                                HorizontalAlignment="Left"
+                                                Background="{DynamicResource SecondaryButtonBackgroundBrush}"
+                                                Foreground="{DynamicResource SecondaryButtonForegroundBrush}"
+                                                BorderBrush="{DynamicResource SecondaryButtonBorderBrush}"
+                                                Cursor="Hand"
+                                                ToolTip="Thử tải lại ảnh"
+                                                AutomationProperties.Name="Thử lại"
+                                                AutomationProperties.AutomationId="SidebarImageRetryButton"
+                                                Tag="{Binding}"
+                                                Click="RetryThumbnail_Click">
+                                            <TextBlock Text="Thử lại" FontSize="10"/>
+                                        </Button>
+                                    </StackPanel>
                                     <!-- Round 5 issue 4: download overlay in
                                          the TOP-RIGHT corner — small,
                                          semi-transparent, keyboard-focusable,
