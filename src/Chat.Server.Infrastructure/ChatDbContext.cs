@@ -195,12 +195,26 @@ public sealed class MessageReactionEntity
 /// conversation list until a NEW message arrives in the
 /// conversation (hidden_at &lt; newest message created_at), which
 /// makes the conversation reappear naturally.
+///
+/// Round 7.4: LastHiddenMessageId is the durable PER-USER history
+/// deletion boundary — the id of the newest live message in the
+/// conversation at the moment the user deleted (hid) it. History
+/// and attachment authorization for this user only return messages
+/// with Id &gt; LastHiddenMessageId. Nullable for legacy hide rows
+/// created before Round 7.4: a NULL boundary hides nothing (the
+/// legacy sidebar-only behavior), which is the safe default —
+/// existing rows never silently expose MORE than before.
 /// </summary>
 public sealed class ConversationHideEntity
 {
     public long ConversationId { get; set; }
     public long UserId { get; set; }
     public DateTimeOffset HiddenAt { get; set; }
+
+    /// <summary>Round 7.4: newest live message id at deletion time.
+    /// NULL = legacy row (no history boundary — sidebar hiding only).
+    /// </summary>
+    public long? LastHiddenMessageId { get; set; }
 
     public ConversationEntity Conversation { get; set; } = null!;
     public AccountEntity User { get; set; } = null!;
@@ -1181,6 +1195,13 @@ public sealed class ChatDbContext : DbContext
                 .HasColumnName("hidden_at")
                 .HasColumnType("timestamptz")
                 .IsRequired();
+
+            // Round 7.4: per-user history deletion boundary. Nullable:
+            // legacy hide rows (pre-7.4) keep NULL and behave exactly
+            // as before (sidebar hiding only, full history visible).
+            entity.Property(h => h.LastHiddenMessageId)
+                .HasColumnName("last_hidden_message_id")
+                .HasColumnType("bigint");
 
             entity.HasOne(h => h.Conversation)
                 .WithMany()
