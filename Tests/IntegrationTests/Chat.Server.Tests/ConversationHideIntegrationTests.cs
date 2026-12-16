@@ -29,9 +29,11 @@ public sealed class ConversationHideIntegrationTests : IAsyncLifetime
     private ConversationHideDbContextFactoryStub? _factory;
     private EfConversationRepository? _conversations;
     private EfMessageRepository? _messages;
+    private EfGroupRepository? _groups;
 
     private readonly string _tag = $"ch{Guid.NewGuid():N}"[..8];
     private readonly List<long> _accountIds = [];
+    private readonly List<long> _conversationIds = [];
 
     public Task InitializeAsync()
     {
@@ -40,6 +42,7 @@ public sealed class ConversationHideIntegrationTests : IAsyncLifetime
             _factory = new ConversationHideDbContextFactoryStub(_connectionString);
             _conversations = new EfConversationRepository(_factory);
             _messages = new EfMessageRepository(_factory);
+            _groups = new EfGroupRepository(_factory, new GroupDeliveryCoordinator());
         }
         return Task.CompletedTask;
     }
@@ -65,7 +68,8 @@ public sealed class ConversationHideIntegrationTests : IAsyncLifetime
                          conversationIds.Contains(m.ConversationId.Value)))
             .ExecuteDeleteAsync();
         await context.ConversationMembers
-            .Where(cm => accountIds.Contains(cm.AccountId))
+            .Where(cm => accountIds.Contains(cm.AccountId) ||
+                         conversationIds.Contains(cm.ConversationId))
             .ExecuteDeleteAsync();
         await context.Conversations
             .Where(c => conversationIds.Contains(c.Id))
@@ -110,6 +114,111 @@ public sealed class ConversationHideIntegrationTests : IAsyncLifetime
             conversationId, senderId, Guid.NewGuid(), text);
         Assert.NotNull(saved);
         return saved!.Id;
+    }
+
+    // ------------------------------------------------------------------
+    // R7-04: GROUP conversations obey the same per-user hide policy
+    // ------------------------------------------------------------------
+
+    [Fact]
+    public async Task DG01_MemberHidesGroup_GroupOmittedFromCallerList()
+    {
+        SkipIfNoDatabase();
+        long alice = await CreateAccountAsync("ga");
+        long bob = await CreateAccountAsync("gb");
+
+        var (status, group) = await _groups!.CreateGroupAsync(alice, "ghidden");
+        Assert.Equal(GroupCreationStatus.Created, status);
+        long conversationId = group!.ConversationId;
+        _conversationIds.Add(conversationId);
+
+        // Bob joins as MEMBER.
+        await using (var context = await _factory!.CreateDbContextAsync())
+        {
+            context.ConversationMembers.Add(new ConversationMemberEntity
+            {
+                ConversationId = conversationId,
+                AccountId = bob,
+                Role = "MEMBER",
+                JoinedAt = DateTimeOffset.UtcNow
+            });
+            await context.SaveChangesAsync();
+        }
+
+        // Alice hides the GROUP conversation (same conversations.hide
+        // path — the repository has no type restriction).
+        Assert.True(await _conversations!.HideConversationAsync(conversationId, alice));
+
+        // Alice no longer lists the group...
+        var aliceGroups = await _groups.ListActiveGroupsAsync(alice);
+        Assert.DoesNotContain(aliceGroups, g => g.ConversationId == conversationId);
+
+        // ...but Bob still does (per-user semantics).
+        var bobGroups = await _groups.ListActiveGroupsAsync(bob);
+        Assert.Contains(bobGroups, g => g.ConversationId == conversationId);
+    }
+
+    [Fact]
+    public async Task DG02_HiddenGroup_ReappearsOnNewMessage()
+    {
+        SkipIfNoDatabase();
+        long alice = await CreateAccountAsync("ha");
+
+        var (status, group) = await _groups!.CreateGroupAsync(alice, "greappear");
+        Assert.Equal(GroupCreationStatus.Created, status);
+        long conversationId = group!.ConversationId;
+        _conversationIds.Add(conversationId);
+
+        Assert.True(await _conversations!.HideConversationAsync(conversationId, alice));
+        var hidden = await _groups!.ListActiveGroupsAsync(alice);
+        Assert.DoesNotContain(hidden, g => g.ConversationId == conversationId);
+
+        // A NEW live message after the hide timestamp causes the group
+        // to reappear (approved D05/D06 policy, now group parity).
+        await Task.Delay(20);
+        await SaveMessageAsync(conversationId, alice, "ping after hide");
+
+        var reappeared = await _groups.ListActiveGroupsAsync(alice);
+        Assert.Contains(reappeared, g => g.ConversationId == conversationId);
+    }
+
+    [Fact]
+    public async Task DG03_HideGroup_NeverTouchesMembershipsOrHistory()
+    {
+        SkipIfNoDatabase();
+        long alice = await CreateAccountAsync("ia");
+        long bob = await CreateAccountAsync("ib");
+
+        var (status, group) = await _groups!.CreateGroupAsync(alice, "gintact");
+        Assert.Equal(GroupCreationStatus.Created, status);
+        long conversationId = group!.ConversationId;
+        _conversationIds.Add(conversationId);
+
+        await using (var context = await _factory!.CreateDbContextAsync())
+        {
+            context.ConversationMembers.Add(new ConversationMemberEntity
+            {
+                ConversationId = conversationId,
+                AccountId = bob,
+                Role = "MEMBER",
+                JoinedAt = DateTimeOffset.UtcNow
+            });
+            await context.SaveChangesAsync();
+        }
+
+        await SaveMessageAsync(conversationId, alice, "group history");
+        Assert.True(await _conversations!.HideConversationAsync(conversationId, alice));
+
+        // Memberships untouched: both still ACTIVE members.
+        Assert.Equal(2, await _groups!.CountActiveMembersAsync(conversationId));
+
+        // History untouched: the message is still readable.
+        var history = await _messages!.GetPrivateHistoryAsync(
+            conversationId, beforeId: null, limit: 50);
+        Assert.Contains(history.Page, m => m.Text == "group history");
+
+        // The conversation row is still a live GROUP.
+        Assert.NotNull(await _groups.FindGroupByIdAsync(conversationId));
     }
 
     // ------------------------------------------------------------------
