@@ -1002,6 +1002,12 @@ public sealed class EfGroupRepository : IGroupRepository, IGroupInvitationReposi
                 g.ConversationId,
                 GroupName = g.Conversation.Name,
                 InviterUsername = g.Requester.Username,
+                // Username privacy (P0): inviter display name from
+                // user_profiles (empty when the profile is absent).
+                InviterDisplayName = context.UserProfiles
+                    .Where(p => p.UserId == g.RequestedBy)
+                    .Select(p => p.DisplayName)
+                    .FirstOrDefault() ?? "",
                 g.CreatedAt,
                 g.Status
             })
@@ -1014,7 +1020,8 @@ public sealed class EfGroupRepository : IGroupRepository, IGroupInvitationReposi
                 r.GroupName ?? string.Empty,
                 r.InviterUsername,
                 r.CreatedAt,
-                r.Status))
+                r.Status,
+                r.InviterDisplayName))
             .ToList();
     }
 
@@ -1221,6 +1228,16 @@ public sealed class EfGroupRepository : IGroupRepository, IGroupInvitationReposi
                 GroupName = g.Conversation.Name,
                 InvitedUsername = g.TargetUser.Username,
                 InviterUsername = g.Requester.Username,
+                // Username privacy (P0): display names from
+                // user_profiles (empty when the profile is absent).
+                InvitedDisplayName = context.UserProfiles
+                    .Where(p => p.UserId == g.TargetUserId)
+                    .Select(p => p.DisplayName)
+                    .FirstOrDefault() ?? "",
+                InviterDisplayName = context.UserProfiles
+                    .Where(p => p.UserId == g.RequestedBy)
+                    .Select(p => p.DisplayName)
+                    .FirstOrDefault() ?? "",
                 g.CreatedAt
             })
             .ToListAsync(cancellationToken);
@@ -1232,7 +1249,9 @@ public sealed class EfGroupRepository : IGroupRepository, IGroupInvitationReposi
                 r.GroupName ?? string.Empty,
                 r.InvitedUsername,
                 r.InviterUsername,
-                r.CreatedAt))
+                r.CreatedAt,
+                r.InvitedDisplayName,
+                r.InviterDisplayName))
             .ToList();
     }
 
