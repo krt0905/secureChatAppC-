@@ -69,8 +69,10 @@ public static class ServerServiceConfig
 
         // M4-T2: friend-request handlers (one message type each —
         // friends.request, friends.list_incoming, friends.respond).
+        // Round 6 issue 2: friends.list_outgoing (pending SENT list).
         services.AddSingleton<FriendRequestMessageHandler>();
         services.AddSingleton<FriendListIncomingMessageHandler>();
+        services.AddSingleton<FriendListOutgoingMessageHandler>();
         services.AddSingleton<FriendRespondMessageHandler>();
 
         // M4-T3: friend list & remove (one message type each —
@@ -203,6 +205,7 @@ public static class ServerServiceConfig
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<UserSearchMessageHandler>());
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<FriendRequestMessageHandler>());
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<FriendListIncomingMessageHandler>());
+        services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<FriendListOutgoingMessageHandler>());
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<FriendRespondMessageHandler>());
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<FriendListMessageHandler>());
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<FriendRemoveMessageHandler>());
