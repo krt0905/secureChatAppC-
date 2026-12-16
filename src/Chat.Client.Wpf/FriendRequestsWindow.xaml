@@ -87,54 +87,136 @@
                    Margin="0,0,0,8"
                    AutomationProperties.AutomationId="FriendRequestsStatus"/>
 
-        <ListBox Grid.Row="2"
-                 x:Name="RequestsList"
-                 Margin="0,4,0,0"
-                 Padding="4"
-                 ScrollViewer.HorizontalScrollBarVisibility="Disabled">
-            <ListBox.ItemTemplate>
-                <DataTemplate>
-                    <Border Padding="4" Margin="2">
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*"/>
-                                <ColumnDefinition Width="Auto"/>
-                                <ColumnDefinition Width="Auto"/>
-                            </Grid.ColumnDefinitions>
+        <!-- Round 6 issue 2: TWO sections in a fixed order —
+             "Lời mời đã nhận" on TOP, "Lời mời đã gửi" BELOW. The two
+             lists are never mixed; each row carries its section so
+             the correct buttons render. -->
+        <ScrollViewer Grid.Row="2"
+                      VerticalScrollBarVisibility="Auto"
+                      HorizontalScrollBarVisibility="Disabled"
+                      Margin="0,4,0,0">
+            <StackPanel>
+                <!-- TOP: received -->
+                <TextBlock Text="Lời mời đã nhận"
+                           FontSize="14"
+                           FontWeight="Bold"
+                           Foreground="{DynamicResource PrimaryTextBrush}"
+                           Margin="0,4,0,6"
+                           AutomationProperties.AutomationId="ReceivedRequestsHeader"/>
+                <ListBox x:Name="ReceivedList"
+                         Padding="4"
+                         BorderThickness="1"
+                         ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                         AutomationProperties.AutomationId="ReceivedRequestsList">
+                    <ListBox.ItemTemplate>
+                        <DataTemplate>
+                            <Border Padding="4" Margin="2">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
 
-                            <StackPanel Grid.Column="0"
-                                        VerticalAlignment="Center">
-                                <TextBlock Text="{Binding SenderUsername}"
-                                           FontWeight="SemiBold"
-                                           Foreground="{DynamicResource PrimaryTextBrush}"/>
-                                <TextBlock Text="{Binding SenderDisplayName}"
-                                           FontSize="12"
-                                           Foreground="{DynamicResource SecondaryTextBrush}"/>
-                            </StackPanel>
+                                    <StackPanel Grid.Column="0"
+                                                VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding SenderUsername}"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource PrimaryTextBrush}"/>
+                                        <TextBlock Text="{Binding SenderDisplayName}"
+                                                   FontSize="12"
+                                                   Foreground="{DynamicResource SecondaryTextBrush}"/>
+                                    </StackPanel>
 
-                            <Button Grid.Column="1"
-                                    Content="Chấp nhận"
-                                    Margin="8,0,0,0"
-                                    Padding="10,4"
-                                    VerticalAlignment="Center"
-                                    AutomationProperties.AutomationId="AcceptRequestButton"
-                                    Click="AcceptButton_Click"
-                                    Tag="{Binding}"/>
+                                    <Button Grid.Column="1"
+                                            Content="Chấp nhận"
+                                            Margin="8,0,0,0"
+                                            Padding="10,4"
+                                            VerticalAlignment="Center"
+                                            AutomationProperties.AutomationId="AcceptRequestButton"
+                                            Click="AcceptButton_Click"
+                                            Tag="{Binding}"/>
 
-                            <Button Grid.Column="2"
-                                    Content="Từ chối"
-                                    Margin="8,0,0,0"
-                                    Padding="10,4"
-                                    VerticalAlignment="Center"
-                                    Style="{StaticResource SecondaryButtonStyle}"
-                                    AutomationProperties.AutomationId="RejectRequestButton"
-                                    Click="RejectButton_Click"
-                                    Tag="{Binding}"/>
-                        </Grid>
-                    </Border>
-                </DataTemplate>
-            </ListBox.ItemTemplate>
-        </ListBox>
+                                    <Button Grid.Column="2"
+                                            Content="Từ chối"
+                                            Margin="8,0,0,0"
+                                            Padding="10,4"
+                                            VerticalAlignment="Center"
+                                            Style="{StaticResource SecondaryButtonStyle}"
+                                            AutomationProperties.AutomationId="RejectRequestButton"
+                                            Click="RejectButton_Click"
+                                            Tag="{Binding}"/>
+                                </Grid>
+                            </Border>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+                <TextBlock x:Name="ReceivedEmptyText"
+                           Text="Không có lời mời nào."
+                           FontSize="12"
+                           Foreground="{DynamicResource MutedTextBrush}"
+                           Margin="4,2,0,8"
+                           AutomationProperties.AutomationId="ReceivedRequestsEmpty"/>
+
+                <!-- BOTTOM: sent -->
+                <TextBlock Text="Lời mời đã gửi"
+                           FontSize="14"
+                           FontWeight="Bold"
+                           Foreground="{DynamicResource PrimaryTextBrush}"
+                           Margin="0,8,0,6"
+                           AutomationProperties.AutomationId="SentRequestsHeader"/>
+                <ListBox x:Name="SentList"
+                         Padding="4"
+                         BorderThickness="1"
+                         ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                         AutomationProperties.AutomationId="SentRequestsList">
+                    <ListBox.ItemTemplate>
+                        <DataTemplate>
+                            <Border Padding="4" Margin="2">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+
+                                    <StackPanel Grid.Column="0"
+                                                VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding SenderUsername}"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource PrimaryTextBrush}"/>
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Text="{Binding SenderDisplayName}"
+                                                       FontSize="12"
+                                                       Foreground="{DynamicResource SecondaryTextBrush}"/>
+                                            <TextBlock Text="{Binding StatusText}"
+                                                       FontSize="12"
+                                                       Margin="8,0,0,0"
+                                                       Foreground="{DynamicResource AccentBrush}"/>
+                                        </StackPanel>
+                                    </StackPanel>
+
+                                    <!-- Round 6 issue 2: NO cancel button —
+                                         the server has no authorized
+                                         cancel operation (FRIEND-05 cancel
+                                         is P1 scope, not invented here). -->
+                                    <TextBlock Grid.Column="1"
+                                               Text="Đang chờ"
+                                               FontSize="12"
+                                               VerticalAlignment="Center"
+                                               Foreground="{DynamicResource MutedTextBrush}"/>
+                                </Grid>
+                            </Border>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+                <TextBlock x:Name="SentEmptyText"
+                           Text="Bạn chưa gửi lời mời nào."
+                           FontSize="12"
+                           Foreground="{DynamicResource MutedTextBrush}"
+                           Margin="4,2,0,4"
+                           AutomationProperties.AutomationId="SentRequestsEmpty"/>
+            </StackPanel>
+        </ScrollViewer>
 
         <Button Grid.Row="3"
                 Content="Đóng"
