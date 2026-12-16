@@ -376,6 +376,71 @@ public sealed class GroupCreationIntegrationTests : IAsyncLifetime
         Assert.Null(await _groups.FindGroupByIdAsync(long.MaxValue - 1));
     }
 
+    // ------------------------------------------------------------------
+    // R7-05 (G05/G10): the created group is returned by groups.list
+    // immediately after creation — the sidebar's data source.
+    // ------------------------------------------------------------------
+
+    [Fact]
+    public async Task CreatedGroup_AppearsInListActiveGroups_Immediately()
+    {
+        SkipIfNoDatabase();
+        long creator = await CreateAccountAsync("k");
+        long member = await CreateAccountAsync("k2");
+
+        var (status, group) = await _groups!.CreateGroupAsync(creator, "gvis");
+        Assert.Equal(GroupCreationStatus.Created, status);
+        _conversationIds.Add(group!.ConversationId);
+
+        // Creator sees the group in groups.list with the ADMIN role —
+        // immediately, with NO delay/retry.
+        var creatorGroups = await _groups.ListActiveGroupsAsync(creator);
+        var listed = creatorGroups.SingleOrDefault(
+            g => g.ConversationId == group.ConversationId);
+        Assert.NotNull(listed);
+        Assert.Equal("gvis", listed!.Name);
+        Assert.Equal("ADMIN", listed.Role);
+
+        // A selected member (added via the direct-add path) also sees
+        // it immediately (G09).
+        var add = await _groups.AddMemberAsync(
+            group.ConversationId, creator, member);
+        Assert.Equal(GroupManagementOutcome.Success, add);
+
+        var memberGroups = await _groups.ListActiveGroupsAsync(member);
+        Assert.Contains(memberGroups,
+            g => g.ConversationId == group.ConversationId);
+
+        // G10: a repeated refresh (list again) does NOT remove it.
+        var refreshed = await _groups.ListActiveGroupsAsync(creator);
+        Assert.Contains(refreshed,
+            g => g.ConversationId == group.ConversationId);
+    }
+
+    [Fact]
+    public async Task CreatedGroup_HiddenByUser_DisappearsFromList_UntilNewMessage()
+    {
+        SkipIfNoDatabase();
+        long creator = await CreateAccountAsync("l");
+
+        var (status, group) = await _groups!.CreateGroupAsync(creator, "ghide2");
+        Assert.Equal(GroupCreationStatus.Created, status);
+        _conversationIds.Add(group!.ConversationId);
+
+        // R7-04 parity: hiding the created group removes it from the
+        // caller's groups.list (the sidebar data source).
+        Assert.True(await _conversations!.HideConversationAsync(
+            group.ConversationId, creator));
+
+        var afterHide = await _groups.ListActiveGroupsAsync(creator);
+        Assert.DoesNotContain(afterHide,
+            g => g.ConversationId == group.ConversationId);
+
+        // The group itself is NOT deleted — memberships intact.
+        Assert.NotNull(await _groups.FindGroupByIdAsync(group.ConversationId));
+        Assert.Equal(1, await _groups.CountActiveMembersAsync(group.ConversationId));
+    }
+
     private sealed class GroupCreationSkipException : Exception
     {
         public GroupCreationSkipException(string reason) : base(reason) { }
