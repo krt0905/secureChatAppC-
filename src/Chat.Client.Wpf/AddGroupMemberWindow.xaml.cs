@@ -125,8 +125,10 @@ public partial class AddGroupMemberWindow : Window
                 _rows.Add(new AddMemberRow
                 {
                     Username = u.Username,
+                    // R7.3-01: neutral fallback — the login username is
+                    // never rendered as the display name.
                     DisplayName = string.IsNullOrWhiteSpace(u.DisplayName)
-                        ? u.Username
+                        ? "(không có tên hiển thị)"
                         : u.DisplayName,
                     IsSelf = string.Equals(
                         u.Username, _myUsername, StringComparison.Ordinal)
