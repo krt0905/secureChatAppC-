@@ -33,6 +33,12 @@ public partial class ProfileWindow : Window
     private readonly IChatTransport _connection;
     private readonly bool _isOwnProfile;
 
+    /// <summary>The target account's login username. INTERNAL ONLY:
+    /// it drives the profile/avatar server calls and is never shown
+    /// when viewing ANOTHER user (R7.2-02). Own profile keeps the
+    /// immutable-username display (existing approved behavior).</summary>
+    private readonly string _username;
+
     public ProfileWindow(
         IChatTransport connection,
         string username,
@@ -42,11 +48,24 @@ public partial class ProfileWindow : Window
 
         _connection = connection;
         _isOwnProfile = isOwnProfile;
+        _username = username;
 
+        // R7.2-02: the username field is visible ONLY on the owner's
+        // own profile. For other users it is collapsed entirely — the
+        // username is never rendered, never in a tooltip and never in
+        // an accessibility label.
         UsernameBox.Text = username;
+        UsernameBox.Visibility = isOwnProfile
+            ? Visibility.Visible : Visibility.Collapsed;
+        UsernameLabel.Visibility = isOwnProfile
+            ? Visibility.Visible : Visibility.Collapsed;
+
+        // R7.2-02: the window title shows the DISPLAY NAME for other
+        // users (filled after LoadAsync resolves it); the username is
+        // never used as a visible title.
         TitleText.Text = isOwnProfile
             ? "Hồ sơ của tôi"
-            : $"Hồ sơ: {username}";
+            : "Hồ sơ người dùng";
 
         if (!isOwnProfile)
         {
@@ -72,7 +91,7 @@ public partial class ProfileWindow : Window
         try
         {
             Contracts.UsersProfileResult result =
-                await _connection.GetProfileAsync(UsernameBox.Text);
+                await _connection.GetProfileAsync(_username);
 
             if (!result.Success)
             {
@@ -81,6 +100,18 @@ public partial class ProfileWindow : Window
             }
 
             DisplayNameBox.Text = result.DisplayName ?? "";
+
+            // R7.2-02: for ANOTHER user the title uses the DISPLAY
+            // NAME (never the username). Empty display names fall
+            // back to a neutral label — the username is never shown
+            // as a fallback.
+            if (!_isOwnProfile)
+            {
+                TitleText.Text = string.IsNullOrWhiteSpace(result.DisplayName)
+                    ? "Hồ sơ người dùng"
+                    : $"Hồ sơ: {result.DisplayName.Trim()}";
+            }
+
             await LoadAvatarAsync();
             return true;
         }
@@ -109,7 +140,7 @@ public partial class ProfileWindow : Window
         try
         {
             var token = await _connection.RequestAvatarDownloadTokenAsync(
-                UsernameBox.Text);
+                _username);
 
             if (!token.Success || token.TransferToken is null)
                 return; // No avatar (or unavailable): keep placeholder.
