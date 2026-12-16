@@ -247,12 +247,18 @@ public static class FileTransferFraming
     /// <paramref name="length"/> is the exact payload size; the source
     /// must provide exactly that many bytes. Memory use is bounded by
     /// <see cref="StreamCopyBufferSize"/>.
+    /// <para>R7-02: when <paramref name="progress"/> is provided it is
+    /// invoked after EVERY chunk written to the network stream with the
+    /// cumulative byte count — real transfer progress, never simulated.
+    /// The callback must be cheap (it runs on the upload path); the
+    /// caller is responsible for throttling UI updates.</para>
     /// </summary>
     public static async Task WriteFromStreamAsync(
         Stream stream,
         Stream source,
         long length,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        IProgress<long>? progress = null)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(length);
 
@@ -263,6 +269,7 @@ public static class FileTransferFraming
 
         byte[] buffer = new byte[StreamCopyBufferSize];
         long remaining = length;
+        long transferred = 0;
 
         while (remaining > 0)
         {
@@ -279,6 +286,8 @@ public static class FileTransferFraming
                 buffer.AsMemory(0, read), cancellationToken);
 
             remaining -= read;
+            transferred += read;
+            progress?.Report(transferred);
         }
 
         await stream.FlushAsync(cancellationToken);
