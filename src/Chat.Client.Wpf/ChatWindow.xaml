@@ -236,7 +236,15 @@
                      online/offline dot, click → embedded private chat,
                      unread badges) and NHÓM CHAT (all ACTIVE groups via
                      groups.list, click → embedded group chat). -->
-                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                <!-- R7-03: this is the sidebar's SINGLE bounded scroll
+                     region. DockPanel.Fill behavior gives it all
+                     remaining height between the top identity block and
+                     the bottom action block, so the bottommost controls
+                     (Đăng xuất) are never clipped and the last list row
+                     is always reachable by mouse wheel. -->
+                <ScrollViewer VerticalScrollBarVisibility="Auto"
+                              HorizontalScrollBarVisibility="Disabled"
+                              Padding="0,0,0,4">
                     <StackPanel>
                         <TextBlock Text="TRÒ CHUYỆN"
                                    Style="{StaticResource SidebarGroupHeaderStyle}"/>
@@ -246,14 +254,20 @@
                                    FontSize="11"
                                    Margin="0,2,0,4"/>
 
+                        <!-- R7-03: no MaxHeight + inner ScrollViewer
+                             here — nested scroll regions stole the
+                             mouse wheel and clipped the bottom of the
+                             list. The ListBox grows naturally and the
+                             OUTER sidebar ScrollViewer (below) is the
+                             single scroll region, so every row stays
+                             reachable at any window height. -->
                         <ListBox x:Name="FriendsList"
                                  Background="Transparent"
                                  Foreground="White"
                                  BorderThickness="0"
                                  Padding="0"
-                                 MaxHeight="220"
                                  ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                                 ScrollViewer.VerticalScrollBarVisibility="Auto"
+                                 ScrollViewer.VerticalScrollBarVisibility="Disabled"
                                  SelectionMode="Single"
                                  PreviewMouseLeftButtonUp="FriendsList_Click"
                                  ToolTip="Nhấp để trò chuyện riêng">
@@ -307,14 +321,15 @@
                                    FontSize="11"
                                    Margin="0,2,0,4"/>
 
+                        <!-- R7-03: same single-scroll-region rule as
+                             FriendsList — no inner ScrollViewer. -->
                         <ListBox x:Name="GroupsList"
                                  Background="Transparent"
                                  Foreground="White"
                                  BorderThickness="0"
                                  Padding="0"
-                                 MaxHeight="220"
                                  ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                                 ScrollViewer.VerticalScrollBarVisibility="Auto"
+                                 ScrollViewer.VerticalScrollBarVisibility="Disabled"
                                  SelectionMode="Single"
                                  PreviewMouseLeftButtonUp="GroupsList_Click"
                                  ToolTip="Nhấp để mở chat nhóm">
