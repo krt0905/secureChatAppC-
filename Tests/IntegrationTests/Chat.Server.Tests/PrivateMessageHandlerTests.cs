@@ -4,6 +4,7 @@ using Chat.Server;
 using Chat.Server.Core;
 using Chat.Server.Core.Auth;
 using Chat.Server.Core.Friends;
+using Chat.Server.Core.Profiles;
 using Chat.Server.Handlers;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
@@ -27,6 +28,7 @@ public class PrivateMessageHandlerTests : IDisposable
     private readonly FakeMessageRepository _messages = new();
     private readonly FakePrivateAccountRepository _accounts = new();
     private readonly FakePrivateFriendRepository _friends = new();
+    private readonly FakeUserProfileRepository _profiles = new();
     private readonly SessionManager _sessions = new();
 
     public PrivateMessageHandlerTests()
@@ -37,6 +39,9 @@ public class PrivateMessageHandlerTests : IDisposable
         services.AddSingleton<IMessageRepository>(_messages);
         services.AddSingleton<IAccountRepository>(_accounts);
         services.AddSingleton<IFriendRepository>(_friends);
+        // Username privacy (P0): the send handler resolves the
+        // sender's display name for push events.
+        services.AddSingleton<IUserProfileRepository>(_profiles);
         services.AddSingleton(_sessions);
         services.AddSingleton<PrivateMessageHandler>();
         services.AddSingleton<PrivateHistoryHandler>();
@@ -946,6 +951,81 @@ public class PrivateMessageHandlerTests : IDisposable
         Assert.True(result!.Success);
         Assert.Equal(2, result.Messages.Count);
         Assert.False(result.HasMore);
+    }
+
+    [Fact]
+    public async Task History_FlowsSenderDisplayNameIntoItems()
+    {
+        // Username privacy (P0): the repository-resolved display name
+        // flows into the wire items; the username stays for routing.
+        SeedSender();
+        _conversations.ParticipantResult = true;
+        _messages.PrivateHistoryResult =
+        [
+            new PrivateMessageRow(1, 1, "alice", "first",
+                DateTimeOffset.UtcNow, "TEXT", "Alice Display"),
+            new PrivateMessageRow(2, 2, "bob", "second",
+                DateTimeOffset.UtcNow, "TEXT", "")
+        ];
+
+        var context = new FakeMessageContext();
+        context.TrySetAuthenticated("alice");
+
+        bool handled = await Dispatcher.DispatchAsync(
+            context,
+            CreateEnvelope(MessageTypes.PrivateHistoryGet,
+                new Contracts.PrivateHistoryRequest(10, null, null)));
+
+        Assert.True(handled);
+
+        var result = ReadHistoryResult(context);
+        Assert.NotNull(result);
+        Assert.True(result!.Success);
+        Assert.Equal("Alice Display", result.Messages[0].SenderDisplayName);
+        Assert.Equal("alice", result.Messages[0].SenderUsername);
+        Assert.Equal(string.Empty, result.Messages[1].SenderDisplayName);
+        Assert.Equal("bob", result.Messages[1].SenderUsername);
+    }
+
+    [Fact]
+    public async Task Send_OnlineRecipient_PushCarriesSenderDisplayName()
+    {
+        // Username privacy (P0): the private.received push carries the
+        // sender's display name (resolved from the profile repository)
+        // alongside the routing username.
+        SeedSender();
+        _accounts.Accounts["bob"] = new AccountRecord(
+            2, "bob", "BOB", [], [], 600_000);
+
+        _conversations.FindOrCreateResult = (
+            PrivateConversationStatus.Found, new PrivateConversation(10, 1, 2));
+        _messages.SavedPrivateResult = new SavedPrivateMessage(
+            100, 10, 1, "hello", DateTimeOffset.UtcNow, WasDuplicate: false);
+
+        var recipientSession = new FakeChatSession("bob-session");
+        recipientSession.TrySetAuthenticated("bob");
+        _sessions.TryAdd(recipientSession, "bob");
+
+        _profiles.Profiles["alice"] = new UserProfileRecord(
+            1, "alice", "Alice Display", null, null);
+
+        var context = new FakeMessageContext();
+        context.TrySetAuthenticated("alice");
+
+        bool handled = await Dispatcher.DispatchAsync(
+            context,
+            CreateEnvelope(MessageTypes.PrivateSend,
+                new Contracts.PrivateSendRequest(null, "bob", Guid.NewGuid(), "hello")));
+
+        Assert.True(handled);
+
+        ChatMessage pushed = Assert.Single(recipientSession.Sent);
+        Assert.Equal(MessageTypes.PrivateReceived, pushed.Type);
+
+        var evt = pushed.GetPayload<Contracts.PrivateReceivedEvent>();
+        Assert.NotNull(evt);
+        Assert.Equal("alice", evt.SenderUsername);
+        Assert.Equal("Alice Display", evt.SenderDisplayName);
     }
 
     // ------------------------------------------------------------------
