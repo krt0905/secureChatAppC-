@@ -136,17 +136,35 @@ public interface IConversationRepository
         CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Hides ONE conversation for the CALLER only (Round 3 UI): the
-    /// conversation row, its members, its history and its attachments
-    /// are never touched; other participants are unaffected. The
-    /// hidden conversation stops appearing in
-    /// <see cref="ListPrivateConversationsAsync"/> until a NEW message
-    /// arrives (hidden_at &lt; newest message created_at). Idempotent:
-    /// hiding an already-hidden conversation refreshes the timestamp.
-    /// Returns false when the conversation does not exist, is
-    /// soft-deleted, or the caller is not an ACTIVE member.
+    /// Hides ONE conversation for the CALLER only (Round 3 UI) and
+    /// advances the caller's PER-USER HISTORY DELETION BOUNDARY
+    /// (Round 7.4): the boundary is persisted as the id of the newest
+    /// live message in the conversation at hide time; subsequent
+    /// history and attachment authorization for this user only return
+    /// messages with Id &gt; the boundary. The conversation row, its
+    /// members, its history and its attachments are never touched;
+    /// other participants are unaffected. The hidden conversation
+    /// stops appearing in <see cref="ListPrivateConversationsAsync"/>
+    /// until a NEW message arrives (newest live message id &gt;
+    /// boundary). Idempotent: a repeated hide ADVANCES the boundary
+    /// (never moves it backward). Returns false when the conversation
+    /// does not exist, is soft-deleted, or the caller is not an
+    /// ACTIVE member.
     /// </summary>
     Task<bool> HideConversationAsync(
+        long conversationId,
+        long accountId,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Returns the caller's per-user history deletion boundary for the
+    /// conversation (Round 7.4): the id of the newest live message at
+    /// the caller's last deletion, or null when the caller never
+    /// deleted the history (or the row predates Round 7.4). Messages
+    /// with Id &gt;= the returned value + 1 are visible; messages with
+    /// Id &lt;= the boundary are permanently hidden from this caller.
+    /// </summary>
+    Task<long?> GetHideBoundaryAsync(
         long conversationId,
         long accountId,
         CancellationToken cancellationToken = default);
