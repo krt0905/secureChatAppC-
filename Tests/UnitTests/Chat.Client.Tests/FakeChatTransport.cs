@@ -297,6 +297,21 @@ internal sealed class FakeChatTransport : IChatTransport
             $"You have {items.Count} pending request(s).", items));
     }
 
+    public Task<Contracts.FriendsResult> ListOutgoingFriendRequestsAsync(
+        CancellationToken cancellationToken = default)
+    {
+        if (FailFriendRequests)
+        {
+            return Task.FromResult(new Contracts.FriendsResult(
+                false, "unauthorized", "Authentication required.", []));
+        }
+
+        // The fake's pending map models the caller's INBOX; the
+        // outbox is empty unless a test populates it explicitly.
+        return Task.FromResult(new Contracts.FriendsResult(
+            true, "ok", "You have 0 pending sent request(s).", []));
+    }
+
     public Task<Contracts.FriendsResult> RespondToFriendRequestAsync(
         long requestId,
         string action,
