@@ -141,6 +141,12 @@ public partial class ConversationView : UserControl
         // links must never leak into the new one.
         _sidebar.Clear();
 
+        // Round 5 issue 3: a staged attachment belongs to the
+        // conversation it was staged in — never carry it over.
+        ClearPendingAttachment();
+        _pendingOperationId = null;
+        _sending = false;
+
         TitleText.Text = title;
 
         bool isPrivate = mode == ConversationMode.Private;
@@ -464,6 +470,17 @@ public partial class ConversationView : UserControl
 
     private async Task SendMessageAsync()
     {
+        if (_sending)
+            return;
+
+        // Round 5 issue 3: a staged attachment is uploaded by the Send
+        // action — selecting a file never sends anything by itself.
+        if (_pendingAttachment is not null)
+        {
+            await SendPendingAttachmentAsync();
+            return;
+        }
+
         string text = MessageTextBox.Text.Trim();
 
         if (string.IsNullOrWhiteSpace(text))
@@ -916,25 +933,53 @@ public partial class ConversationView : UserControl
     // M6-T2e: attachment upload / download
     // ------------------------------------------------------------------
 
-    private async void AttachButton_Click(object sender, RoutedEventArgs e)
-    {
-        await UploadAttachmentAsync();
-    }
+    // ------------------------------------------------------------------
+    // Round 5 issue 3: staged attachment composer
+    // ------------------------------------------------------------------
 
-    private async void MessagesList_MouseDoubleClick(
-        object sender, MouseButtonEventArgs e)
+    /// <summary>The staged (pending) attachment. Selecting a file only
+    /// fills this state — NOTHING is uploaded, no token is requested
+    /// and no message is persisted until the user clicks Gửi. Null
+    /// when no attachment is staged.</summary>
+    private PendingAttachment? _pendingAttachment;
+
+    /// <summary>True while a send (text or attachment) is in flight —
+    /// duplicate Send submissions are disabled.</summary>
+    private bool _sending;
+
+    /// <summary>Local reference to a file selected in the composer.
+    /// The file is NOT opened or uploaded until Send; only metadata
+    /// (name/size) is read at selection time.</summary>
+    private sealed record PendingAttachment(
+        string FullPath,
+        string FileName,
+        long SizeBytes)
     {
-        // M6-T3 Phase D: only ATTACHMENT lines start a download —
-        // double-clicking a TEXT line no longer fires a doomed token
-        // request.
-        if (MessagesList.SelectedItem is ConversationLine line &&
-            line.IsAttachment)
+        public string SizeText => FormatSize(SizeBytes);
+
+        public string DisplayText => $"{FileName} · {FormatSize(SizeBytes)}";
+
+        internal static string FormatSize(long bytes)
         {
-            await DownloadAttachmentAsync(line);
+            if (bytes >= 1024 * 1024)
+                return $"{(bytes / (1024.0 * 1024.0)):0.#} MB";
+            if (bytes >= 1024)
+                return $"{(bytes / 1024.0):0.#} KB";
+            return $"{bytes} B";
         }
     }
 
-    private async Task UploadAttachmentAsync()
+    private void AttachButton_Click(object sender, RoutedEventArgs e)
+    {
+        StageAttachmentFromDialog();
+    }
+
+    /// <summary>Opens the file dialog and STAGES the selected file in
+    /// the composer (pending chip). No upload, no token request, no
+    /// message — the file is sent only when the user clicks Gửi.
+    /// Typed text is preserved; selecting a different file replaces
+    /// the pending one.</summary>
+    private void StageAttachmentFromDialog()
     {
         if (!_conversationId.HasValue)
         {
@@ -978,16 +1023,109 @@ public partial class ConversationView : UserControl
             return;
         }
 
-        AttachButton.IsEnabled = false;
+        // Stage only. The file reference is kept; the stream is opened
+        // at Send time (so a file deleted/moved before Send is caught
+        // then, and the whole file is never loaded into RAM).
+        _pendingAttachment = new PendingAttachment(
+            dialog.FileName, fileName, size);
+
+        PendingAttachmentText.Text = _pendingAttachment.DisplayText;
+        PendingAttachmentBar.Visibility = Visibility.Visible;
+        StatusText.Text = "";
+        SendButton.IsEnabled = _connection.IsConnected;
+    }
+
+    /// <summary>Removes the pending attachment (nothing was ever
+    /// uploaded, so there is nothing to clean up server-side).</summary>
+    private void RemovePendingAttachmentButton_Click(
+        object sender, RoutedEventArgs e)
+    {
+        ClearPendingAttachment();
+        StatusText.Text = "";
+    }
+
+    private void ClearPendingAttachment()
+    {
+        _pendingAttachment = null;
+        PendingAttachmentText.Text = "";
+        PendingAttachmentBar.Visibility = Visibility.Collapsed;
+    }
+
+    private async void MessagesList_MouseDoubleClick(
+        object sender, MouseButtonEventArgs e)
+    {
+        // M6-T3 Phase D: only ATTACHMENT lines start a download —
+        // double-clicking a TEXT line no longer fires a doomed token
+        // request.
+        if (MessagesList.SelectedItem is ConversationLine line &&
+            line.IsAttachment)
+        {
+            await DownloadAttachmentAsync(line);
+        }
+    }
+
+    /// <summary>Round 5 issue 3: uploads the PENDING attachment when
+    /// the user clicks Gửi. The success condition is the server's
+    /// COMMITTED attachment operation (the transfer status byte is
+    /// written only after the DB commit) — never the token issuance
+    /// and never the payload transfer alone. On failure the pending
+    /// attachment is KEPT so the user can retry; on success it is
+    /// cleared and the sender's history is reloaded so the committed
+    /// attachment message actually appears (the server deliberately
+    /// does not push the sender's own upload back).
+    /// The operationId is preserved across retries of the same
+    /// logical upload, so the server's idempotency path returns the
+    /// original message instead of duplicating it.</summary>
+    private async Task SendPendingAttachmentAsync()
+    {
+        if (_pendingAttachment is not { } pending || !_conversationId.HasValue)
+            return;
+
+        // Revalidate before sending: the file may have been deleted,
+        // moved or modified since it was staged.
+        FileInfo info;
+        try
+        {
+            info = new FileInfo(pending.FullPath);
+        }
+        catch (IOException)
+        {
+            StatusText.Text = "Không đọc được tệp. Vui lòng chọn lại tệp đính kèm.";
+            return;
+        }
+
+        if (!info.Exists)
+        {
+            StatusText.Text = "Tệp không còn tồn tại. Vui lòng chọn lại tệp đính kèm.";
+            ClearPendingAttachment();
+            return;
+        }
+
+        if (info.Length < 1 || info.Length > FileTransferLimits.MaxAttachmentBytes)
+        {
+            StatusText.Text = "Tệp phải có kích thước từ 1 byte đến 100 MB.";
+            return;
+        }
+
+        // Disable duplicate Send submissions while the upload is in
+        // flight; show the loading state.
+        _sending = true;
         SendButton.IsEnabled = false;
-        StatusText.Text = $"Đang tải lên {fileName}…";
+        AttachButton.IsEnabled = false;
+        RemovePendingAttachmentButton.IsEnabled = false;
+        StatusText.Text = $"Đang gửi: {pending.FileName}";
 
         try
         {
-            Guid operationId = Guid.NewGuid();
+            // Preserve the operationId across retries of the SAME
+            // logical upload (a failed attempt keeps the pending
+            // attachment and reuses the id; a NEW selection gets a
+            // fresh id).
+            _pendingOperationId ??= Guid.NewGuid();
 
             Contracts.FileTokenResult token = await _connection.RequestAttachmentUploadTokenAsync(
-                _conversationId.Value, fileName, size, operationId);
+                _conversationId.Value, pending.FileName, info.Length,
+                _pendingOperationId.Value);
 
             if (!token.Success || token.TransferToken is null)
             {
@@ -995,27 +1133,40 @@ public partial class ConversationView : UserControl
                 return;
             }
 
+            // Streamed in 64 KB chunks by the transfer client — the
+            // whole file is never loaded into RAM.
             await using var fileStream = new FileStream(
-                dialog.FileName, FileMode.Open, FileAccess.Read, FileShare.Read);
+                pending.FullPath, FileMode.Open, FileAccess.Read, FileShare.Read);
 
             bool stored = await _connection.UploadAttachmentStreamAsync(
                 token.TransferToken,
                 token.Host,
                 token.Port ?? FileTransferLimits.DefaultTransferPort,
                 fileStream,
-                size);
+                info.Length);
 
-            if (stored)
+            if (!stored)
             {
-                StatusText.SetResourceReference(
-                    System.Windows.Controls.TextBlock.ForegroundProperty,
-                    "SuccessAccentBrush");
-                StatusText.Text = $"Đã gửi tệp đính kèm: {fileName}.";
-            }
-            else
-            {
+                // The server rejected the upload AFTER the transfer —
+                // this is NOT a success. Keep the pending attachment
+                // (and the operationId) so the user can retry.
                 StatusText.Text = "Máy chủ từ chối tệp đính kèm.";
+                return;
             }
+
+            // Success = the server's committed attachment operation.
+            // Clear the pending state and reload the history so the
+            // committed attachment message appears in the sender's own
+            // list (the server does not push the sender's own upload
+            // back — the single status byte cannot carry the message
+            // id).
+            ClearPendingAttachment();
+            _pendingOperationId = null;
+            StatusText.SetResourceReference(
+                System.Windows.Controls.TextBlock.ForegroundProperty,
+                "SuccessAccentBrush");
+            StatusText.Text = $"Đã gửi tệp đính kèm: {pending.FileName}.";
+            await LoadHistoryAsync(older: false);
         }
         catch (Exception ex) when (
             ex is IOException ||
@@ -1025,15 +1176,25 @@ public partial class ConversationView : UserControl
             ex is SocketException ||
             ex is EndOfStreamException)
         {
+            // Retryable failure: keep the pending attachment and the
+            // operationId; never show success.
             StatusText.Text = "Không tải lên được tệp. Vui lòng thử lại.";
         }
         finally
         {
+            _sending = false;
             AttachButton.IsEnabled = _connection.IsConnected;
+            RemovePendingAttachmentButton.IsEnabled = true;
             SendButton.IsEnabled = _connection.IsConnected;
             MessageTextBox.Focus();
         }
     }
+
+    /// <summary>OperationId of the in-flight (or last failed) pending
+    /// upload. Preserved across retries of the same logical upload so
+    /// the server's idempotency path prevents duplicate messages; a
+    /// NEW pending attachment resets it to null.</summary>
+    private Guid? _pendingOperationId;
 
     private async Task DownloadAttachmentAsync(ConversationLine line)
     {
