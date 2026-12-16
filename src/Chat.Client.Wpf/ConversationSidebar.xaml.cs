@@ -96,6 +96,46 @@ public partial class ConversationSidebar : UserControl
     /// sidebar was repopulated for a different conversation.</summary>
     private int _populateToken;
 
+    // ------------------------------------------------------------------
+    // Round 5 issue 5: conversation options (Block / Delete)
+    // ------------------------------------------------------------------
+
+    /// <summary>Raised when the user clicks "Chặn người dùng" in the
+    /// sidebar options section. The host relays to its existing block
+    /// flow (confirmation + server call) — the sidebar never performs
+    /// the action itself.</summary>
+    public event EventHandler? BlockRequested;
+
+    /// <summary>Raised when the user clicks "Xóa cuộc trò chuyện" in
+    /// the sidebar options section. The host relays to its existing
+    /// delete flow (confirmation + server call).</summary>
+    public event EventHandler? DeleteRequested;
+
+    /// <summary>Shows or hides the "TÙY CHỌN CUỘC TRÒ CHUYỆN" section.
+    /// PRIVATE conversations: both buttons visible. GROUP conversations:
+    /// the whole section is hidden — the Block action is NEVER offered
+    /// for a group.</summary>
+    public void ShowConversationOptions(bool isPrivate)
+    {
+        OptionsSection.Visibility = isPrivate
+            ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    /// <summary>Enables or disables the Block / Delete buttons while
+    /// the host runs the corresponding server call (prevents double
+    /// submits).</summary>
+    public void SetOptionsEnabled(bool enabled)
+    {
+        SidebarBlockButton.IsEnabled = enabled;
+        SidebarDeleteButton.IsEnabled = enabled;
+    }
+
+    private void SidebarBlockButton_Click(object sender, RoutedEventArgs e)
+        => BlockRequested?.Invoke(this, EventArgs.Empty);
+
+    private void SidebarDeleteButton_Click(object sender, RoutedEventArgs e)
+        => DeleteRequested?.Invoke(this, EventArgs.Empty);
+
     public ConversationSidebar(
         Func<long, string, Task<string?>> downloadToTempFile,
         Func<long, string, Task> downloadToDisk)
@@ -183,6 +223,10 @@ public partial class ConversationSidebar : UserControl
         _files.Clear();
         _links.Clear();
         UpdateEmptyStates();
+
+        // Round 5 issue 5: never leave stale Block/Delete options on
+        // screen when the workspace switches to the empty state.
+        OptionsSection.Visibility = Visibility.Collapsed;
     }
 
     private void UpdateEmptyStates()
