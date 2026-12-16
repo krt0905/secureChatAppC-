@@ -695,6 +695,13 @@ public class MessageDispatcherRoutingTests : IDisposable
             return Task.FromResult(rows);
         }
 
+        public Task<IReadOnlyList<FriendRequestSummary>> ListOutgoingAsync(
+            long senderId, CancellationToken cancellationToken = default)
+        {
+            IReadOnlyList<FriendRequestSummary> rows = Array.Empty<FriendRequestSummary>();
+            return Task.FromResult(rows);
+        }
+
         public Task<FriendRequestRespondStatus> AcceptRequestAsync(
             long requestId, long receiverId,
             CancellationToken cancellationToken = default)
