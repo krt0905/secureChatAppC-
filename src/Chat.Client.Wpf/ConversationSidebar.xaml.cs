@@ -7,22 +7,102 @@ using System.Linq;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media.Imaging;
 using Chat.Client.Core;
 
 namespace Chat.Client.Wpf;
 
 /// <summary>Row model for the Ảnh section: a decoded thumbnail (lazy,
-/// one image at a time — no bulk decode) plus the display name.
+/// bounded-concurrency decode) plus the display name.
 /// Round 5 issue 4: carries the attachment message id so the download
-/// overlay can request an authorized token.</summary>
-public sealed class SidebarImageItem
+/// overlay can request an authorized token.
+/// Gallery fix: the row is now an observable ViewModel with three
+/// mutually exclusive visual states — loading, loaded, failed — so a
+/// failed download shows a retry affordance instead of silently
+/// leaving the row blank.</summary>
+public sealed class SidebarImageItem : System.ComponentModel.INotifyPropertyChanged
 {
+    private BitmapImage? _thumbnail;
+    private bool _isLoading;
+    private bool _isFailed;
+
     public long MessageId { get; init; }
 
     public string FileName { get; init; } = "";
 
-    public BitmapImage? Thumbnail { get; set; }
+    public BitmapImage? Thumbnail
+    {
+        get => _thumbnail;
+        private set
+        {
+            _thumbnail = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(ImageVisibility));
+        }
+    }
+
+    public bool IsLoading
+    {
+        get => _isLoading;
+        private set
+        {
+            _isLoading = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(LoadingVisibility));
+        }
+    }
+
+    public bool IsFailed
+    {
+        get => _isFailed;
+        private set
+        {
+            _isFailed = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(FailedVisibility));
+        }
+    }
+
+    public Visibility ImageVisibility => Thumbnail is null
+        ? Visibility.Collapsed : Visibility.Visible;
+
+    public Visibility LoadingVisibility => IsLoading
+        ? Visibility.Visible : Visibility.Collapsed;
+
+    public Visibility FailedVisibility => IsFailed
+        ? Visibility.Visible : Visibility.Collapsed;
+
+    internal void BeginLoad()
+    {
+        IsLoading = true;
+        IsFailed = false;
+    }
+
+    internal void MarkLoaded(BitmapImage bitmap)
+    {
+        Thumbnail = bitmap;
+        IsLoading = false;
+        IsFailed = false;
+    }
+
+    internal void MarkFailed()
+    {
+        IsLoading = false;
+        IsFailed = true;
+    }
+
+    /// <summary>Prepares the row for a user-triggered retry.</summary>
+    internal void ResetForRetry() => BeginLoad();
+
+    public event System.ComponentModel.PropertyChangedEventHandler? PropertyChanged;
+
+    private void OnPropertyChanged(
+        [System.Runtime.CompilerServices.CallerMemberName]
+        string? propertyName = null)
+        => PropertyChanged?.Invoke(
+            this,
+            new System.ComponentModel.PropertyChangedEventArgs(propertyName ?? ""));
 }
 
 /// <summary>Row model for the Tệp section (non-image attachments).
@@ -97,6 +177,38 @@ public partial class ConversationSidebar : UserControl
     private int _populateToken;
 
     // ------------------------------------------------------------------
+    // Gallery thumbnail pipeline (bounded, cached, cancellable)
+    // ------------------------------------------------------------------
+
+    /// <summary>At most this many authorized thumbnail downloads run
+    /// concurrently; the rest queue. Unbounded parallel downloads made
+    /// large galleries time out wholesale — every row then showed no
+    /// image at all.</summary>
+    private const int MaxConcurrentThumbnailDownloads = 3;
+
+    /// <summary>Decoded thumbnails kept in memory, keyed by attachment
+    /// message id. Message ids are globally unique, so the cache is
+    /// safe across conversation switches. Frozen bitmaps are immutable
+    /// and thread-safe; the cache is private to this process and never
+    /// written to a shared location.</summary>
+    private readonly Dictionary<long, BitmapImage> _thumbnailCache = new();
+
+    /// <summary>FIFO cap on the thumbnail cache — a long conversation
+    /// cannot grow memory without bound. Evicted thumbnails are simply
+    /// re-downloaded (authorized) if they are needed again.</summary>
+    private const int MaxCachedThumbnails = 200;
+
+    /// <summary>Cancelled whenever the sidebar is repopulated or
+    /// cleared — queued thumbnail requests for the old generation
+    /// unqueue instead of piling onto the new conversation.</summary>
+    private CancellationTokenSource? _populateCts;
+
+    /// <summary>Bounded gate for the authorized download + decode
+    /// pipeline.</summary>
+    private readonly SemaphoreSlim _thumbnailGate =
+        new(MaxConcurrentThumbnailDownloads);
+
+    // ------------------------------------------------------------------
     // Round 5 issue 5: conversation options (Block / Delete)
     // ------------------------------------------------------------------
 
@@ -110,6 +222,13 @@ public partial class ConversationSidebar : UserControl
     /// the sidebar options section. The host relays to its existing
     /// delete flow (confirmation + server call).</summary>
     public event EventHandler? DeleteRequested;
+
+    /// <summary>Gallery fix: raised when the user clicks a loaded
+    /// thumbnail. The host scrolls the message list to the underlying
+    /// attachment message, whose inline preview card shows the full
+    /// image — click-to-preview without duplicating preview UI in the
+    /// sidebar.</summary>
+    public event EventHandler<long>? ImagePreviewRequested;
 
     /// <summary>Shows or hides the "TÙY CHỌN CUỘC TRÒ CHUYỆN" section.
     /// PRIVATE conversations: both buttons visible. GROUP conversations:
@@ -162,6 +281,13 @@ public partial class ConversationSidebar : UserControl
     {
         _populateToken++;
 
+        // Gallery fix: cancel queued thumbnail requests from the
+        // previous generation. The superseded source is intentionally
+        // not disposed — in-flight decodes still hold its token and
+        // the sidebar lives for the whole app session.
+        _populateCts?.Cancel();
+        _populateCts = new CancellationTokenSource();
+
         _images.Clear();
         _files.Clear();
         _links.Clear();
@@ -185,10 +311,19 @@ public partial class ConversationSidebar : UserControl
                     };
                     _images.Add(item);
 
-                    // Lazy thumbnail decode: one attachment at a time,
-                    // never blocking the UI thread, never bulk-decoding.
-                    _ = DecodeThumbnailAsync(line.Id, fileName, item,
-                        _populateToken);
+                    // Gallery fix: cached thumbnails render instantly;
+                    // uncached ones go through the bounded, cancellable
+                    // download + decode pipeline.
+                    if (_thumbnailCache.TryGetValue(line.Id, out BitmapImage? cached))
+                    {
+                        item.MarkLoaded(cached);
+                    }
+                    else
+                    {
+                        item.BeginLoad();
+                        _ = DecodeThumbnailAsync(item, _populateToken,
+                            _populateCts?.Token ?? CancellationToken.None);
+                    }
                 }
                 else
                 {
@@ -219,6 +354,8 @@ public partial class ConversationSidebar : UserControl
     public void Clear()
     {
         _populateToken++;
+        _populateCts?.Cancel();
+        _populateCts = new CancellationTokenSource();
         _images.Clear();
         _files.Clear();
         _links.Clear();
@@ -269,44 +406,109 @@ public partial class ConversationSidebar : UserControl
         }
     }
 
+    /// <summary>Click-to-preview on a loaded thumbnail: asks the host
+    /// to reveal the underlying message (and its inline preview).</summary>
+    private void ThumbnailImage_Click(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is System.Windows.Controls.Image image &&
+            image.DataContext is SidebarImageItem item)
+        {
+            ImagePreviewRequested?.Invoke(this, item.MessageId);
+        }
+    }
+
+    /// <summary>Retry button in the failed-thumbnail state: re-runs
+    /// the authorized download + decode for that one row.</summary>
+    private void RetryThumbnail_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is System.Windows.Controls.Button button &&
+            button.Tag is SidebarImageItem item)
+        {
+            item.ResetForRetry();
+            _ = DecodeThumbnailAsync(item, _populateToken,
+                _populateCts?.Token ?? CancellationToken.None);
+        }
+    }
+
     /// <summary>Decodes one image thumbnail through the authorized
-    /// download flow. The token check discards results for a stale
-    /// populate (the user switched conversations meanwhile).</summary>
+    /// download flow. Gallery fix: bounded concurrency (the gate),
+    /// in-memory caching per message id, cancellation for obsolete
+    /// populate generations, and a visible failure state with retry —
+    /// a failed thumbnail is never silently blank. The token check
+    /// discards results for a stale populate (the user switched
+    /// conversations meanwhile).</summary>
     private async Task DecodeThumbnailAsync(
-        long messageId,
-        string fileName,
         SidebarImageItem item,
-        int token)
+        int token,
+        CancellationToken cancellationToken)
     {
         try
         {
-            string? tempPath = await _downloadToTempFile(messageId, fileName);
+            // Bounded concurrency: at most
+            // MaxConcurrentThumbnailDownloads authorized downloads run
+            // at once; the rest queue here (and unqueue immediately
+            // when cancelled).
+            await _thumbnailGate.WaitAsync(cancellationToken);
 
-            if (tempPath is null || token != _populateToken)
-                return;
-
-            // Decode at thumbnail size — never the full image.
-            var bitmap = new BitmapImage();
-
-            bitmap.BeginInit();
-            bitmap.UriSource = new Uri(tempPath, UriKind.Absolute);
-            bitmap.DecodePixelWidth = 160;
-            bitmap.CacheOption = BitmapCacheOption.OnLoad;
-            bitmap.EndInit();
-            bitmap.Freeze();
-
-            if (token != _populateToken)
-                return;
-
-            item.Thumbnail = bitmap;
-
-            int index = _images.IndexOf(item);
-
-            if (index >= 0)
+            try
             {
-                // Re-set the row so the binding refreshes.
-                _images[index] = item;
+                // A queued request may have been satisfied by another
+                // row of the same message while waiting.
+                if (_thumbnailCache.TryGetValue(item.MessageId, out BitmapImage? cached))
+                {
+                    if (token == _populateToken)
+                        item.MarkLoaded(cached);
+                    return;
+                }
+
+                if (token != _populateToken)
+                    return;
+
+                string? tempPath = await _downloadToTempFile(
+                    item.MessageId, item.FileName);
+
+                if (tempPath is null)
+                {
+                    if (token == _populateToken)
+                        item.MarkFailed();
+                    return;
+                }
+
+                // Decode at thumbnail size — never the full image.
+                var bitmap = new BitmapImage();
+
+                bitmap.BeginInit();
+                bitmap.UriSource = new Uri(tempPath, UriKind.Absolute);
+                bitmap.DecodePixelWidth = 160;
+                bitmap.CacheOption = BitmapCacheOption.OnLoad;
+                bitmap.EndInit();
+                bitmap.Freeze();
+
+                // CacheOption.OnLoad fully loaded the frozen bitmap
+                // into memory — the temp file is no longer needed.
+                TryDeleteTempFile(tempPath);
+
+                // The cache is keyed by the globally-unique message id,
+                // so it is valid across populate generations AND across
+                // conversations: even a stale generation's download
+                // warms it, so the next Populate renders instantly
+                // instead of re-downloading.
+                CacheThumbnail(item.MessageId, bitmap);
+
+                if (token != _populateToken)
+                    return;
+
+                item.MarkLoaded(bitmap);
             }
+            finally
+            {
+                _thumbnailGate.Release();
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Obsolete populate generation — the row was rebuilt or
+            // the sidebar cleared; nothing to update.
         }
         catch (Exception ex) when (
             ex is IOException ||
@@ -315,8 +517,43 @@ public partial class ConversationSidebar : UserControl
             ex is System.Net.Sockets.SocketException ||
             ex is System.IO.EndOfStreamException)
         {
-            // A failed thumbnail leaves the row without an image —
-            // never breaks the sidebar.
+            // Visible failure state with retry — never a silent blank
+            // row and never a filename standing in for the image.
+            if (token == _populateToken)
+                item.MarkFailed();
+        }
+    }
+
+    /// <summary>Stores one decoded thumbnail in the FIFO-capped
+    /// in-memory cache.</summary>
+    private void CacheThumbnail(long messageId, BitmapImage bitmap)
+    {
+        if (_thumbnailCache.ContainsKey(messageId))
+            return;
+
+        if (_thumbnailCache.Count >= MaxCachedThumbnails)
+        {
+            long oldestKey = _thumbnailCache.Keys.First();
+            _thumbnailCache.Remove(oldestKey);
+        }
+
+        _thumbnailCache[messageId] = bitmap;
+    }
+
+    /// <summary>Best-effort temp-file cleanup after the bitmap has
+    /// been fully decoded into memory.</summary>
+    private static void TryDeleteTempFile(string tempPath)
+    {
+        try
+        {
+            File.Delete(tempPath);
+        }
+        catch (IOException)
+        {
+            // Best-effort cleanup; the OS temp cleaner collects it.
+        }
+        catch (UnauthorizedAccessException)
+        {
         }
     }
 
