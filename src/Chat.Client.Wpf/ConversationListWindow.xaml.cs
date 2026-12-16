@@ -173,8 +173,11 @@ public partial class ConversationListWindow : Window
         // Reuse the existing M4-T5 private chat implementation: the
         // conversation id addresses the existing PRIVATE conversation,
         // so no duplicate is created and the full history loads there.
+        // R7.3-01: the Display Name is carried so the title never
+        // falls back to the login username.
         var window = new PrivateChatWindow(
-            _connection, _myUsername, row.OtherUsername, row.ConversationId)
+            _connection, _myUsername, row.OtherUsername, row.ConversationId,
+            displayName: row.DisplayName)
         {
             Owner = this
         };
