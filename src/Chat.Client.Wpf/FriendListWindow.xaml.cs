@@ -36,6 +36,13 @@ public partial class FriendListWindow : Window
 
     private readonly IChatTransport _connection;
 
+    /// <summary>Round 6 issue 6: raised when the user clicks
+    /// "Nhắn tin" on a friend row. The host (ChatWindow) opens the
+    /// PRIVATE conversation in the EMBEDDED workspace — the dialog
+    /// itself never opens a chat window and closes itself so the
+    /// workspace is visible immediately.</summary>
+    public event EventHandler<string>? ChatRequested;
+
     public FriendListWindow(IChatTransport connection)
     {
         InitializeComponent();
@@ -116,6 +123,22 @@ public partial class FriendListWindow : Window
         }
 
         window.ShowDialog();
+    }
+
+    /// <summary>Round 6 issue 6: "Nhắn tin" — raises ChatRequested so
+    /// the host ChatWindow opens the PRIVATE conversation in its
+    /// embedded workspace, then closes this dialog.</summary>
+    private void ChatButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not System.Windows.Controls.Button button ||
+            button.Tag is not FriendRow row ||
+            string.IsNullOrWhiteSpace(row.Username))
+        {
+            return;
+        }
+
+        ChatRequested?.Invoke(this, row.Username);
+        Close();
     }
 
     private async void FriendsList_MouseDoubleClick(
