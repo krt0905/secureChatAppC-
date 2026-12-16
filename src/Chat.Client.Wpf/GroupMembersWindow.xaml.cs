@@ -20,11 +20,15 @@ public sealed record GroupMemberRow(
     bool Online)
 {
     public string Initial =>
-        string.IsNullOrEmpty(Username) ? "?" : Username[..1].ToUpperInvariant();
+        string.IsNullOrWhiteSpace(DisplayName)
+            ? "?"
+            : DisplayName.Trim()[..1].ToUpperInvariant();
 
+    /// <summary>R7.3-01: the detail line shows presence only — the
+    /// login username is never rendered.</summary>
     public string DetailLine => Online
-        ? $"{Username} · Đang hoạt động"
-        : $"{Username} · Ngoại tuyến";
+        ? "Đang hoạt động"
+        : "Ngoại tuyến";
 
     public string RoleText => Role == "ADMIN" ? "ADMIN" : "Thành viên";
 
