@@ -49,6 +49,15 @@ public partial class ConversationView : UserControl
         public AttachmentPreviewCard? AttachmentCard { get; init; }
     }
 
+    /// <summary>Username privacy (P0): presentation-only helper —
+    /// returns the display name when present, otherwise a neutral
+    /// placeholder. The login username is NEVER returned (same rule
+    /// as ChatWindow.ResolveDisplayName).</summary>
+    internal static string ResolveDisplayName(string? displayName)
+        => string.IsNullOrWhiteSpace(displayName)
+            ? "Người dùng"
+            : displayName.Trim();
+
     /// <summary>Which conversation mode the control is configured
     /// for.</summary>
     public enum ConversationMode { Private, Group }
@@ -274,6 +283,7 @@ public partial class ConversationView : UserControl
                 MergeHistoryPage(
                     result.Messages
                         .Select(m => (Id: m.MessageId, Sender: m.SenderUsername,
+                                      SenderDisplay: m.SenderDisplayName,
                                       Text: m.Text, Type: m.MessageType,
                                       Created: m.CreatedAtUtc))
                         .ToList(),
@@ -305,6 +315,7 @@ public partial class ConversationView : UserControl
                 MergeHistoryPage(
                     result.Messages
                         .Select(m => (Id: m.MessageId, Sender: m.SenderUsername,
+                                      SenderDisplay: m.SenderDisplayName,
                                       Text: m.Text, Type: m.MessageType,
                                       Created: m.CreatedAtUtc))
                         .ToList(),
@@ -352,7 +363,8 @@ public partial class ConversationView : UserControl
     /// page size — an exactly-full final page is no longer misreported
     /// as having more history.</summary>
     private void MergeHistoryPage(
-        List<(long Id, string Sender, string Text, string Type, DateTimeOffset Created)> page,
+        List<(long Id, string Sender, string SenderDisplay, string Text,
+            string Type, DateTimeOffset Created)> page,
         bool older,
         bool serverHasMore)
     {
@@ -364,9 +376,13 @@ public partial class ConversationView : UserControl
                 bool isOwn = string.Equals(
                     m.Sender, _myUsername, StringComparison.Ordinal);
 
+                // Username privacy (P0): the bubble header shows the
+                // sender's DISPLAY NAME (neutral fallback) — never the
+                // login username. The username is still used above for
+                // isOwn routing only.
                 string header = isOwn
                     ? m.Created.ToLocalTime().ToString("HH:mm")
-                    : $"{m.Sender} · {m.Created.ToLocalTime().ToString("HH:mm")}";
+                    : $"{ResolveDisplayName(m.SenderDisplay)} · {m.Created.ToLocalTime().ToString("HH:mm")}";
 
                 return new ConversationLine(
                     m.Id, rendered, isOwn, isAttachment, header)
@@ -476,8 +492,8 @@ public partial class ConversationView : UserControl
 
                 long beforeId = _oldestMessageId.Value;
 
-                List<(long Id, string Sender, string Text, string Type,
-                    DateTimeOffset Created)> page;
+                List<(long Id, string Sender, string SenderDisplay, string Text,
+                    string Type, DateTimeOffset Created)> page;
 
                 if (_mode == ConversationMode.Private)
                 {
@@ -496,6 +512,7 @@ public partial class ConversationView : UserControl
                     page = result.Messages
                         .Select(m => (Id: m.MessageId,
                                       Sender: m.SenderUsername,
+                                      SenderDisplay: m.SenderDisplayName,
                                       Text: m.Text,
                                       Type: m.MessageType,
                                       Created: m.CreatedAtUtc))
@@ -518,6 +535,7 @@ public partial class ConversationView : UserControl
                     page = result.Messages
                         .Select(m => (Id: m.MessageId,
                                       Sender: m.SenderUsername,
+                                      SenderDisplay: m.SenderDisplayName,
                                       Text: m.Text,
                                       Type: m.MessageType,
                                       Created: m.CreatedAtUtc))
@@ -533,8 +551,8 @@ public partial class ConversationView : UserControl
                 // Gallery-only merge: dedup against known ids, update
                 // the keyset cursor, and refresh ONLY the sidebar. The
                 // message list and its scroll position are untouched.
-                foreach ((long Id, string Sender, string Text, string Type,
-                    DateTimeOffset Created) row in page)
+                foreach ((long Id, string Sender, string SenderDisplay,
+                    string Text, string Type, DateTimeOffset Created) row in page)
                 {
                     _knownMessageIds.Add(row.Id);
                 }
@@ -573,15 +591,19 @@ public partial class ConversationView : UserControl
     /// attachment lines (so the sidebar classifies images/files); text
     /// rows become plain lines (so the sidebar extracts links).</summary>
     private List<ConversationLine> BuildGalleryLines(
-        List<(long Id, string Sender, string Text, string Type,
-            DateTimeOffset Created)> page)
+        List<(long Id, string Sender, string SenderDisplay, string Text,
+            string Type, DateTimeOffset Created)> page)
     {
         return page
             .Select(m =>
             {
                 bool isAttachment = m.Type == "ATTACHMENT";
                 string rendered = isAttachment ? $"📎 {m.Text}" : m.Text;
-                string header = $"{m.Sender} · {m.Created.ToLocalTime():HH:mm}";
+
+                // Username privacy (P0): display name (neutral
+                // fallback) — never the login username.
+                string header =
+                    $"{ResolveDisplayName(m.SenderDisplay)} · {m.Created.ToLocalTime():HH:mm}";
 
                 return new ConversationLine(
                     m.Id, rendered, IsOwn: false, isAttachment, header);
@@ -617,7 +639,8 @@ public partial class ConversationView : UserControl
         long messageId,
         string sender,
         string text,
-        string messageType)
+        string messageType,
+        string senderDisplayName = "")
     {
         if (conversationId is null || conversationId != _conversationId)
             return;
@@ -629,9 +652,12 @@ public partial class ConversationView : UserControl
         string rendered = isAttachment ? $"📎 {text}" : text;
         bool isOwn = string.Equals(sender, _myUsername, StringComparison.Ordinal);
 
+        // Username privacy (P0): the bubble header shows the sender's
+        // DISPLAY NAME (neutral fallback) — never the login username.
+        // The username is still used above for isOwn routing only.
         string header = isOwn
             ? DateTimeOffset.Now.ToString("HH:mm")
-            : $"{sender} · {DateTimeOffset.Now:HH:mm}";
+            : $"{ResolveDisplayName(senderDisplayName)} · {DateTimeOffset.Now:HH:mm}";
 
         _messages.Add(new ConversationLine(
             messageId, rendered, isOwn, isAttachment, header)
