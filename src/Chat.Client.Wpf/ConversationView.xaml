@@ -235,10 +235,13 @@
                     Click="DeleteGroupButton_Click"/>
         </Grid>
 
-        <!-- Round 6 issue 5 / R7-02: pending attachment cards (staged,
-             NOT yet uploaded). One card per file: filename on top,
-             REAL byte-level progress bar + percentage + status below,
-             remove button on the right. -->
+        <!-- R7.1: compact pending-attachment grid (staged, NOT yet
+             uploaded). TWO items per row (UniformGrid Columns=2): the
+             third attachment wraps to the next row, the fourth takes
+             the second column. Each item: filename on top, then a
+             2 px #1565C0 progress line with the percentage to its
+             right — or a green checkmark once the server CONFIRMS
+             storage, or a failure line (never a checkmark). -->
         <Border Grid.Row="5"
                 x:Name="PendingAttachmentBar"
                 Visibility="Collapsed"
@@ -247,61 +250,133 @@
                 CornerRadius="6"
                 Background="{DynamicResource PanelItemBackgroundBrush}"
                 MaxHeight="160">
-            <ScrollViewer VerticalScrollBarVisibility="Auto">
+            <ScrollViewer VerticalScrollBarVisibility="Auto"
+                          HorizontalScrollBarVisibility="Disabled">
                 <ItemsControl x:Name="PendingAttachmentsList"
                               AutomationProperties.AutomationId="PendingAttachmentsList">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <!-- Exactly TWO attachment items per row. -->
+                            <UniformGrid Columns="2"/>
+                        </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
                     <ItemsControl.ItemTemplate>
                         <DataTemplate>
-                            <Grid Margin="0,2">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                </Grid.ColumnDefinitions>
-                                <StackPanel Grid.Column="0" Margin="0,1">
-                                    <!-- Filename ABOVE the progress bar. -->
+                            <Grid Margin="0,2,10,2"
+                                  MinWidth="100"
+                                  ToolTip="{Binding StatusText}">
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                </Grid.RowDefinitions>
+
+                                <!-- Row 1: filename (+ compact remove). -->
+                                <Grid Grid.Row="0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
                                     <TextBlock Text="{Binding DisplayText}"
                                                TextTrimming="CharacterEllipsis"
-                                               MaxWidth="360"
-                                               HorizontalAlignment="Left"
+                                               VerticalAlignment="Center"
                                                Foreground="{DynamicResource PrimaryTextBrush}"
                                                AutomationProperties.AutomationId="PendingAttachmentText"/>
-                                    <!-- REAL byte progress (0–100), below
-                                         the filename. -->
-                                    <ProgressBar Height="6"
+                                    <Button Grid.Column="1"
+                                            Content="✕"
+                                            Margin="6,0,0,0"
+                                            Padding="2,0"
+                                            MinWidth="18"
+                                            Height="18"
+                                            FontSize="10"
+                                            VerticalAlignment="Center"
+                                            ToolTip="Xóa tệp đính kèm"
+                                            AutomationProperties.Name="Xóa tệp đính kèm"
+                                            AutomationProperties.AutomationId="RemovePendingAttachmentButton"
+                                            Tag="{Binding}"
+                                            Click="RemovePendingAttachmentButton_Click"/>
+                                </Grid>
+
+                                <!-- Row 2 while pending/uploading/confirming:
+                                     thin progress line + percentage. The
+                                     line is 2 px, solid #1565C0, square
+                                     ends, no gradient, no rounded
+                                     corners, NO background track, and
+                                     capped at half the previous bar
+                                     length (MaxWidth 180 of the former
+                                     ~360 px column). -->
+                                <StackPanel Grid.Row="1"
+                                            Orientation="Horizontal"
+                                            Visibility="{Binding ProgressVisibility}">
+                                    <ProgressBar Height="2"
+                                                 MinWidth="60"
+                                                 MaxWidth="180"
+                                                 HorizontalAlignment="Left"
+                                                 VerticalAlignment="Center"
+                                                 Margin="0,4,6,0"
                                                  Minimum="0"
                                                  Maximum="100"
-                                                 Margin="0,3,0,2"
                                                  Value="{Binding ProgressPercent, Mode=OneWay}"
-                                                 AutomationProperties.AutomationId="PendingAttachmentProgressBar"/>
-                                    <StackPanel Orientation="Horizontal">
-                                        <TextBlock Text="{Binding ProgressPercentText}"
-                                                   FontSize="10"
-                                                   Foreground="{DynamicResource SecondaryTextBrush}"/>
-                                        <TextBlock Text=" — "
-                                                   FontSize="10"
-                                                   Foreground="{DynamicResource SecondaryTextBrush}"/>
-                                        <TextBlock Text="{Binding StatusText}"
-                                                   FontSize="10"
-                                                   Foreground="{DynamicResource SecondaryTextBrush}"
-                                                   AutomationProperties.AutomationId="PendingAttachmentStatus"/>
-                                    </StackPanel>
-                                    <TextBlock Text="{Binding ErrorMessage}"
+                                                 AutomationProperties.AutomationId="PendingAttachmentProgressBar">
+                                        <ProgressBar.Template>
+                                            <ControlTemplate TargetType="ProgressBar">
+                                                <Grid Height="2" Background="Transparent">
+                                                    <Rectangle x:Name="PART_Track"
+                                                               Fill="Transparent"/>
+                                                    <Rectangle x:Name="PART_Indicator"
+                                                               Fill="#1565C0"
+                                                               HorizontalAlignment="Left"/>
+                                                </Grid>
+                                            </ControlTemplate>
+                                        </ProgressBar.Template>
+                                    </ProgressBar>
+                                    <TextBlock Text="{Binding ProgressPercentText}"
                                                FontSize="10"
-                                               TextWrapping="Wrap"
-                                               Foreground="#E06C75"
-                                               Visibility="{Binding ErrorVisibility}"
-                                               AutomationProperties.AutomationId="PendingAttachmentError"/>
+                                               VerticalAlignment="Center"
+                                               Foreground="{DynamicResource SecondaryTextBrush}"
+                                               AutomationProperties.AutomationId="PendingAttachmentPercent"/>
                                 </StackPanel>
-                                <Button Grid.Column="1"
-                                        Content="✕"
-                                        Margin="10,0,0,0"
-                                        Padding="8,2"
-                                        VerticalAlignment="Top"
-                                        ToolTip="Xóa tệp đính kèm"
-                                        AutomationProperties.Name="Xóa tệp đính kèm"
-                                        AutomationProperties.AutomationId="RemovePendingAttachmentButton"
-                                        Tag="{Binding}"
-                                        Click="RemovePendingAttachmentButton_Click"/>
+
+                                <!-- Success (server-confirmed ONLY): green
+                                     circular outline + green checkmark,
+                                     ~18 px, transparent interior. The
+                                     progress line and percentage are
+                                     hidden; the filename stays. -->
+                                <Grid Grid.Row="1"
+                                      Width="18"
+                                      Height="18"
+                                      HorizontalAlignment="Left"
+                                      Margin="0,3,0,1"
+                                      Visibility="{Binding CheckVisibility}"
+                                      AutomationProperties.AutomationId="PendingAttachmentCheck">
+                                    <Ellipse Width="16"
+                                             Height="16"
+                                             Stroke="#2E7D32"
+                                             StrokeThickness="1.6"
+                                             Fill="Transparent"/>
+                                    <Path Stroke="#2E7D32"
+                                          StrokeThickness="1.8"
+                                          StrokeStartLineCap="Flat"
+                                          StrokeEndLineCap="Flat"
+                                          Data="M5,9.2 L7.8,12 L13,6.4"/>
+                                </Grid>
+
+                                <!-- Failure: clear failure indication,
+                                     NEVER a green success checkmark. -->
+                                <TextBlock Grid.Row="1"
+                                           Text="Thất bại"
+                                           FontSize="10"
+                                           Foreground="#E06C75"
+                                           Visibility="{Binding FailedVisibility}"
+                                           AutomationProperties.AutomationId="PendingAttachmentStatus"/>
+
+                                <TextBlock Grid.Row="2"
+                                           Text="{Binding ErrorMessage}"
+                                           FontSize="10"
+                                           TextWrapping="Wrap"
+                                           Foreground="#E06C75"
+                                           Visibility="{Binding ErrorVisibility}"
+                                           AutomationProperties.AutomationId="PendingAttachmentError"/>
                             </Grid>
                         </DataTemplate>
                     </ItemsControl.ItemTemplate>
