@@ -128,7 +128,8 @@
                  Padding="4"
                  ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                  MouseDoubleClick="ResultsList_MouseDoubleClick"
-                 ToolTip="Nhấp đúp để xem hồ sơ">
+                 ToolTip="Nhấp đúp để xem hồ sơ"
+                 AutomationProperties.Name="Kết quả tìm kiếm người dùng">
             <ListBox.ItemTemplate>
                 <DataTemplate>
                     <StackPanel Orientation="Horizontal" Margin="4">
@@ -147,12 +148,15 @@
                         </Border>
                         <StackPanel Margin="10,0,0,0"
                                     VerticalAlignment="Center">
-                            <TextBlock Text="{Binding Username}"
-                                       FontWeight="SemiBold"
-                                       Foreground="{DynamicResource PrimaryTextBrush}"/>
+                            <!-- R7.2-02: Display Name ONLY — the login
+                                 username is never shown in search
+                                 results (rows, tooltips or labels).
+                                 The username stays on the row model
+                                 for internal identity only. -->
                             <TextBlock Text="{Binding DisplayName}"
-                                       FontSize="12"
-                                       Foreground="{DynamicResource SecondaryTextBrush}"/>
+                                       FontWeight="SemiBold"
+                                       TextTrimming="CharacterEllipsis"
+                                       Foreground="{DynamicResource PrimaryTextBrush}"/>
                         </StackPanel>
                         <Button Content="Nhắn tin"
                                 Margin="12,0,0,0"
