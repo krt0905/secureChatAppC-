@@ -112,12 +112,13 @@
                         </Border>
                         <StackPanel Margin="10,0,0,0"
                                     VerticalAlignment="Center">
-                            <TextBlock Text="{Binding Username}"
+                            <!-- R7.2-02: Display Name ONLY — the login
+                                 username is never shown in the friends
+                                 list (rows, tooltips or labels). -->
+                            <TextBlock Text="{Binding DisplayLabel}"
                                        FontWeight="SemiBold"
+                                       TextTrimming="CharacterEllipsis"
                                        Foreground="{DynamicResource PrimaryTextBrush}"/>
-                            <TextBlock Text="{Binding DisplayName}"
-                                       FontSize="12"
-                                       Foreground="{DynamicResource SecondaryTextBrush}"/>
                         </StackPanel>
                         <Button Content="Xem hồ sơ"
                                 Margin="12,0,0,0"
