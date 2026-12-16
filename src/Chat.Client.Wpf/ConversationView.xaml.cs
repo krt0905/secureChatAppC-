@@ -104,7 +104,11 @@ public partial class ConversationView : UserControl
         // Round 4 feature D: the collapsible right sidebar (Ảnh / Tệp /
         // Liên kết). Instantiated in code-behind because it needs the
         // authorized attachment downloader; hosted in SidebarHost.
-        _sidebar = new ConversationSidebar(DownloadAttachmentToTempFileAsync);
+        // Round 5 issue 4: also receives the authorized SAVE flow used
+        // by the file-row and image-overlay download buttons.
+        _sidebar = new ConversationSidebar(
+            DownloadAttachmentToTempFileAsync,
+            DownloadAttachmentToDiskAsync);
         SidebarHost.Child = _sidebar;
     }
 
@@ -1351,6 +1355,75 @@ public partial class ConversationView : UserControl
         }
 
         return tempPath;
+    }
+
+    /// <summary>Round 5 issue 4: authorized SAVE flow used by the
+    /// sidebar's file-row and image-overlay download buttons. Requests
+    /// the download token, opens a SaveFileDialog (original filename
+    /// suggested where safe) and streams the file through the TLS
+    /// binary channel. Server storage paths are never exposed.</summary>
+    private async Task DownloadAttachmentToDiskAsync(
+        long messageId, string suggestedName)
+    {
+        StatusText.Text = "Đang tải tệp đính kèm…";
+
+        try
+        {
+            Contracts.FileTokenResult token = await _connection
+                .RequestAttachmentDownloadTokenAsync(messageId);
+
+            if (!token.Success || token.TransferToken is null)
+            {
+                StatusText.Text = FileTokenErrorToVietnamese(
+                    token.ErrorCode, token.Message);
+                return;
+            }
+
+            var dialog = new Microsoft.Win32.SaveFileDialog
+            {
+                Title = "Lưu tệp đính kèm",
+                FileName = suggestedName
+            };
+
+            if (dialog.ShowDialog(Window.GetWindow(this)) != true)
+            {
+                StatusText.Text = "";
+                return;
+            }
+
+            string targetPath = dialog.FileName;
+
+            await using (var targetStream = new FileStream(
+                targetPath, FileMode.Create, FileAccess.Write, FileShare.None))
+            {
+                var result = await _connection.DownloadAttachmentStreamAsync(
+                    token.TransferToken,
+                    token.Host,
+                    token.Port ?? FileTransferLimits.DefaultTransferPort,
+                    targetStream);
+
+                if (result is null || result.Value.BytesWritten <= 0)
+                {
+                    StatusText.Text = "Máy chủ từ chối tải tệp.";
+                    return;
+                }
+            }
+
+            StatusText.SetResourceReference(
+                System.Windows.Controls.TextBlock.ForegroundProperty,
+                "SuccessAccentBrush");
+            StatusText.Text = $"Đã tải tệp: {targetPath}.";
+        }
+        catch (Exception ex) when (
+            ex is IOException ||
+            ex is InvalidOperationException ||
+            ex is TimeoutException ||
+            ex is ObjectDisposedException ||
+            ex is SocketException ||
+            ex is EndOfStreamException)
+        {
+            StatusText.Text = "Không tải được tệp. Vui lòng thử lại.";
+        }
     }
 
     /// <summary>Maps server error codes to clear Vietnamese feedback
