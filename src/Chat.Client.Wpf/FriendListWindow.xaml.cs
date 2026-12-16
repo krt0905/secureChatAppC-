@@ -23,15 +23,29 @@ namespace Chat.Client.Wpf;
 /// </summary>
 public partial class FriendListWindow : Window
 {
-    /// <summary>Row model for the friends list.</summary>
+    /// <summary>Row model for the friends list. Username is carried
+    /// for INTERNAL identity only (profile/chat/remove calls) — it is
+    /// never rendered and never included in status text (R7.2-02).</summary>
     public sealed record FriendRow(
         string Username,
         string DisplayName,
         string? AvatarPath)
     {
-        /// <summary>First letter shown in the avatar placeholder.</summary>
+        /// <summary>First letter shown in the avatar placeholder —
+        /// derived from the DISPLAY NAME so the username never leaks
+        /// through the initial (R7.2-02).</summary>
         public string Initial =>
-            string.IsNullOrEmpty(Username) ? "?" : Username[..1].ToUpperInvariant();
+            string.IsNullOrWhiteSpace(DisplayName)
+                ? "?"
+                : DisplayName.Trim()[..1].ToUpperInvariant();
+
+        /// <summary>Safe display label: the Display Name, falling back
+        /// to a neutral placeholder when empty — NEVER the username
+        /// (approved product policy, R7.2-02).</summary>
+        public string DisplayLabel =>
+            string.IsNullOrWhiteSpace(DisplayName)
+                ? "(không có tên hiển thị)"
+                : DisplayName.Trim();
     }
 
     private readonly IChatTransport _connection;
@@ -182,9 +196,11 @@ public partial class FriendListWindow : Window
         }
 
         // Explicit confirmation before removal (M4-T3 requirement).
+        // R7.2-02: the confirmation text shows the DISPLAY NAME, never
+        // the login username.
         MessageBoxResult confirm = MessageBox.Show(
             this,
-            $"Bạn có chắc muốn xóa {row.Username} khỏi danh sách bạn bè?\n" +
+            $"Bạn có chắc muốn xóa {row.DisplayLabel} khỏi danh sách bạn bè?\n" +
             "Lịch sử trò chuyện sẽ không bị xóa.",
             "Xóa kết bạn",
             MessageBoxButton.YesNo,
@@ -196,7 +212,7 @@ public partial class FriendListWindow : Window
         }
 
         button.IsEnabled = false;
-        StatusText.Text = $"Đang xóa {row.Username} khỏi danh sách bạn bè...";
+StatusText.Text = $"Đang xóa {row.DisplayLabel} khỏi danh sách bạn bè...";
 
         try
         {
@@ -205,7 +221,7 @@ public partial class FriendListWindow : Window
 
             if (result.Success)
             {
-                StatusText.Text = $"Đã xóa {row.Username} khỏi danh sách bạn bè.";
+                StatusText.Text = $"Đã xóa {row.DisplayLabel} khỏi danh sách bạn bè.";
 
                 // Refresh so the removed friend disappears from the list.
                 await LoadFriendsAsync();
