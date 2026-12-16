@@ -79,21 +79,43 @@ public partial class GroupCreationWindow : Window
     // SECTION B: member search (never creates anything)
     // ------------------------------------------------------------------
 
-    /// <summary>Row model for the search results (SECTION B).</summary>
+    /// <summary>Row model for the search results (SECTION B).
+    /// Username is carried for INTERNAL identity only (selection
+    /// dedup, group creation payload) — it is never rendered
+    /// (R7.2-02).</summary>
     public sealed record InviteSearchRow(
         string Username,
         string DisplayName)
     {
-        /// <summary>First letter shown in the avatar placeholder.</summary>
+        /// <summary>First letter shown in the avatar placeholder —
+        /// derived from the DISPLAY NAME so the username never leaks
+        /// through the initial (R7.2-02).</summary>
         public string Initial =>
-            string.IsNullOrEmpty(Username) ? "?" : Username[..1].ToUpperInvariant();
+            string.IsNullOrWhiteSpace(DisplayName)
+                ? "?"
+                : DisplayName.Trim()[..1].ToUpperInvariant();
+
+        /// <summary>Safe display label: the Display Name, falling back
+        /// to a neutral placeholder when empty — NEVER the username
+        /// (approved product policy, R7.2-02).</summary>
+        public string DisplayLabel =>
+            string.IsNullOrWhiteSpace(DisplayName)
+                ? "(không có tên hiển thị)"
+                : DisplayName.Trim();
     }
 
-    /// <summary>Row model for the selected-members list (SECTION
-    /// C).</summary>
+    /// <summary>Row model for the selected-members list (SECTION C).
+    /// Username is the stable internal identifier; DisplayLabel is
+    /// the only rendered text (R7.2-02).</summary>
     public sealed record SelectedMemberRow(
         string Username,
-        string DisplayName);
+        string DisplayName)
+    {
+        public string DisplayLabel =>
+            string.IsNullOrWhiteSpace(DisplayName)
+                ? "(không có tên hiển thị)"
+                : DisplayName.Trim();
+    }
 
     private void SearchBox_KeyDown(object sender, KeyEventArgs e)
     {
@@ -209,12 +231,12 @@ public partial class GroupCreationWindow : Window
         if (_selected.Any(m => string.Equals(
                 m.Username, username, StringComparison.OrdinalIgnoreCase)))
         {
-            ShowSearchStatus($"{username} đã có trong danh sách đã chọn.");
+            ShowSearchStatus("Người dùng này đã có trong danh sách đã chọn.");
             return;
         }
 
         _selected.Add(new SelectedMemberRow(username, row.DisplayName));
-        ShowSearchStatus($"Đã chọn {username} ({_selected.Count} thành viên).");
+        ShowSearchStatus($"Đã chọn {row.DisplayLabel} ({_selected.Count} thành viên).");
     }
 
     /// <summary>Removes the clicked row from the selected list (purely
