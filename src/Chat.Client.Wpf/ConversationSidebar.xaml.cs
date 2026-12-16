@@ -218,6 +218,11 @@ public partial class ConversationSidebar : UserControl
     /// the action itself.</summary>
     public event EventHandler? BlockRequested;
 
+    /// <summary>R7.3-03: raised when the user clicks "Bỏ chặn" while
+    /// the other participant is blocked. The host relays to its
+    /// unblock flow (confirmation + server call).</summary>
+    public event EventHandler? UnblockRequested;
+
     /// <summary>Raised when the user clicks "Xóa cuộc trò chuyện" in
     /// the sidebar options section. The host relays to its existing
     /// delete flow (confirmation + server call).</summary>
@@ -240,6 +245,31 @@ public partial class ConversationSidebar : UserControl
             ? Visibility.Visible : Visibility.Collapsed;
     }
 
+    /// <summary>R7.3-03: current blocked state of the other
+    /// participant (drives the Chặn/Bỏ chặn button label).</summary>
+    private bool _isBlocked;
+
+    /// <summary>R7.3-03: updates the Block button to reflect the
+    /// blocked state — "Chặn người dùng" when not blocked, "Bỏ chặn"
+    /// when blocked (with matching tooltip and automation name).</summary>
+    public void SetBlockedState(bool isBlocked)
+    {
+        _isBlocked = isBlocked;
+
+        string label = isBlocked ? "Bỏ chặn" : "Chặn người dùng";
+        BlockButtonText.Text = label;
+        SidebarBlockButton.ToolTip = isBlocked
+            ? "Bỏ chặn người dùng này"
+            : "Chặn người dùng này";
+        SidebarBlockButton.SetValue(
+            System.Windows.Automation.AutomationProperties.NameProperty,
+            label);
+    }
+
+    /// <summary>R7.3-03: whether the other participant is currently
+    /// blocked (used by the host to route Block vs Unblock).</summary>
+    public bool IsBlocked => _isBlocked;
+
     /// <summary>Enables or disables the Block / Delete buttons while
     /// the host runs the corresponding server call (prevents double
     /// submits).</summary>
@@ -250,7 +280,14 @@ public partial class ConversationSidebar : UserControl
     }
 
     private void SidebarBlockButton_Click(object sender, RoutedEventArgs e)
-        => BlockRequested?.Invoke(this, EventArgs.Empty);
+    {
+        // R7.3-03: route to the block or unblock flow depending on
+        // the current blocked state.
+        if (_isBlocked)
+            UnblockRequested?.Invoke(this, EventArgs.Empty);
+        else
+            BlockRequested?.Invoke(this, EventArgs.Empty);
+    }
 
     private void SidebarDeleteButton_Click(object sender, RoutedEventArgs e)
         => DeleteRequested?.Invoke(this, EventArgs.Empty);
