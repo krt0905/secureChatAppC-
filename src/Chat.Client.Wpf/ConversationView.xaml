@@ -277,10 +277,16 @@
                                         <ColumnDefinition Width="*"/>
                                         <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
+                                    <!-- R7.1 filename color scope: the
+                                         COMPOSER filename is WHITE in
+                                         every state (pending, uploading,
+                                         confirming, completed, failed).
+                                         Sent-message cards and bubbles
+                                         are NOT touched. -->
                                     <TextBlock Text="{Binding DisplayText}"
                                                TextTrimming="CharacterEllipsis"
                                                VerticalAlignment="Center"
-                                               Foreground="{DynamicResource PrimaryTextBrush}"
+                                               Foreground="White"
                                                AutomationProperties.AutomationId="PendingAttachmentText"/>
                                     <Button Grid.Column="1"
                                             Content="✕"
