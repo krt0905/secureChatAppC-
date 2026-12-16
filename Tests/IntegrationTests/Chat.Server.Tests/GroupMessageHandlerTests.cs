@@ -3,6 +3,7 @@ using Chat.Protocol;
 using Chat.Server;
 using Chat.Server.Core;
 using Chat.Server.Core.Auth;
+using Chat.Server.Core.Profiles;
 using Chat.Server.Handlers;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
@@ -35,6 +36,10 @@ public class GroupMessageHandlerTests : IDisposable
         services.AddSingleton<IGroupRepository>(_groups);
         services.AddSingleton<IMessageRepository>(_messages);
         services.AddSingleton<IAccountRepository>(_accounts);
+        // Username privacy (P0): the send handler resolves the
+        // sender's display name for push events.
+        services.AddSingleton<IUserProfileRepository>(
+            new FakeUserProfileRepository());
         services.AddSingleton(_sessions);
         // M5-T6: the send handler depends on the per-group delivery
         // gate (corrected Approach A); tests use the production
