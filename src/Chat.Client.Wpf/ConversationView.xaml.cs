@@ -138,6 +138,15 @@ public partial class ConversationView : UserControl
         // flow (confirmation + server call).
         _sidebar.UnblockRequested += (_, _) => UnblockButton_Click(this, new RoutedEventArgs());
 
+        // GROUP CHAT UI REDESIGN: the sidebar's "QUẢN LÝ NHÓM" actions
+        // relay to the EXISTING management flows (same confirmations,
+        // same server calls) — the sidebar itself never performs the
+        // actions.
+        _sidebar.ViewMembersRequested += (_, _) => ViewMembersButton_Click(this, new RoutedEventArgs());
+        _sidebar.ChangeAdminRequested += (_, _) => TransferAdminButton_Click(this, new RoutedEventArgs());
+        _sidebar.LeaveGroupRequested += (_, _) => LeaveButton_Click(this, new RoutedEventArgs());
+        _sidebar.DeleteGroupRequested += (_, _) => DeleteGroupButton_Click(this, new RoutedEventArgs());
+
         // Gallery fix: clicking a sidebar thumbnail scrolls the message
         // list to the underlying attachment message (whose inline
         // preview card shows the full image).
@@ -205,29 +214,25 @@ public partial class ConversationView : UserControl
             _ = RefreshBlockedStateAsync(otherUsername);
         }
 
-        // Single-ADMIN ownership model: the management row is
-        // ROLE-GATED, not merely group-gated. ADMIN sees transfer /
-        // remove / leave / delete; MEMBER sees leave only (the
-        // transfer button is hidden — a MEMBER can never transfer
-        // ownership and the server would reject it with not_admin).
+        // GROUP CHAT UI REDESIGN: the management buttons moved into
+        // the right sidebar's "QUẢN LÝ NHÓM" section (GROUP only,
+        // role-gated). The header shows the ACTIVE member count
+        // instead of management icons.
         bool isAdmin = _myRole == "ADMIN";
-        ManagementRow.Visibility = isPrivate
-            ? Visibility.Collapsed : Visibility.Visible;
-        TransferAdminButton.Visibility = (!isPrivate && isAdmin)
-            ? Visibility.Visible : Visibility.Collapsed;
-        RemoveButton.Visibility = (!isPrivate && isAdmin)
-            ? Visibility.Visible : Visibility.Collapsed;
-        DeleteGroupButton.Visibility = (!isPrivate && isAdmin)
-            ? Visibility.Visible : Visibility.Collapsed;
-        LeaveButton.Visibility = isPrivate
-            ? Visibility.Collapsed : Visibility.Visible;
+        _sidebar.ShowGroupManagement(!isPrivate, isAdmin);
+        _sidebar.SetGroupManagementEnabled(_connection.IsConnected);
 
-        // Round 4: group header shows View Members + Leave Group icons;
-        // private conversations never do (no block icon in groups).
-        ViewMembersButton.Visibility = isPrivate
+        MemberCountText.Visibility = isPrivate
             ? Visibility.Collapsed : Visibility.Visible;
-        LeaveGroupHeaderButton.Visibility = isPrivate
-            ? Visibility.Collapsed : Visibility.Visible;
+        MemberCountText.Text = "";
+
+        // Populate the member count from the existing groups.members
+        // data (no extra endpoint). Fire-and-forget: a failure simply
+        // leaves the count empty until the next refresh.
+        if (!isPrivate && _conversationId.HasValue)
+        {
+            _ = RefreshMemberCountAsync();
+        }
 
         StatusText.Text = "";
         HistoryButton.Content = "Tải tin nhắn cũ hơn";
@@ -1113,13 +1118,19 @@ public partial class ConversationView : UserControl
         }
 
         var window = new GroupMembersWindow(
-            _connection, _conversationId.Value, _groupName, _myUsername)
+            _connection, _conversationId.Value, _groupName, _myUsername,
+            viewerRole: _myRole)
         {
             Owner = Window.GetWindow(this)
         };
 
         window.MembersChanged += (_, _) =>
+        {
+            // GROUP CHAT UI REDESIGN: keep the header member count in
+            // sync with add/remove actions from the members window.
             MembersChanged?.Invoke(this, EventArgs.Empty);
+            _ = RefreshMemberCountAsync();
+        };
 
         window.ShowDialog();
     }
@@ -1299,12 +1310,88 @@ public partial class ConversationView : UserControl
         }
     }
 
+    /// <summary>GROUP CHAT UI REDESIGN: refreshes the header member
+    /// count from the existing groups.members data (the same call the
+    /// View Members window uses — no new endpoint). A failure simply
+    /// leaves the previous count in place.</summary>
+    private async Task RefreshMemberCountAsync()
+    {
+        if (!_conversationId.HasValue ||
+            _mode != ConversationMode.Group)
+        {
+            return;
+        }
+
+        long conversationId = _conversationId.Value;
+        int token = _conversationToken;
+
+        try
+        {
+            Contracts.GroupsMembersResult result =
+                await _connection.ListGroupMembersAsync(conversationId);
+
+            // Stale guard: the user switched conversations meanwhile.
+            if (token != _conversationToken ||
+                conversationId != _conversationId ||
+                _mode != ConversationMode.Group)
+            {
+                return;
+            }
+
+            if (result.Success)
+            {
+                UpdateMemberCount(result.Members.Count);
+            }
+        }
+        catch (Exception ex) when (
+            ex is IOException ||
+            ex is InvalidOperationException ||
+            ex is TimeoutException ||
+            ex is ObjectDisposedException)
+        {
+            // Non-fatal: the count stays as-is until the next refresh.
+        }
+    }
+
+    /// <summary>GROUP CHAT UI REDESIGN: renders the ACTIVE member
+    /// count below the group title ("N thành viên", no prefix).</summary>
+    public void UpdateMemberCount(int activeMemberCount)
+    {
+        if (_mode != ConversationMode.Group)
+            return;
+
+        MemberCountText.Text = activeMemberCount <= 0
+            ? ""
+            : $"{activeMemberCount} thành viên";
+    }
+
+    /// <summary>GROUP CHAT UI REDESIGN: called by the host after a
+    /// groups.event (member added/removed/left, role changed) so the
+    /// header count and the role-gated sidebar actions stay in sync
+    /// without a full conversation re-Configure.</summary>
+    public void HandleGroupMembershipChanged(string? eventType, string? newRole)
+    {
+        if (_mode != ConversationMode.Group)
+            return;
+
+        // role_changed targeting ME changes my role → re-gate the
+        // sidebar actions (e.g. after transferring ownership I become
+        // a MEMBER and lose Đổi Admin / Xóa nhóm).
+        if (eventType == "role_changed" &&
+            !string.IsNullOrWhiteSpace(newRole))
+        {
+            _myRole = newRole.Trim().ToUpperInvariant();
+            _sidebar.ShowGroupManagement(true, _myRole == "ADMIN");
+        }
+
+        _ = RefreshMemberCountAsync();
+    }
+
     private void SetManagementButtonsEnabled(bool enabled)
     {
-        LeaveButton.IsEnabled = enabled;
-        RemoveButton.IsEnabled = enabled;
-        TransferAdminButton.IsEnabled = enabled;
-        DeleteGroupButton.IsEnabled = enabled;
+        // GROUP CHAT UI REDESIGN: the management buttons live in the
+        // sidebar now — the old ManagementRow is gone.
+        _sidebar.SetGroupManagementEnabled(enabled);
     }
 
     /// <summary>Minimal input dialog for a target username (M5-T6
