@@ -292,6 +292,68 @@ public partial class ConversationSidebar : UserControl
     private void SidebarDeleteButton_Click(object sender, RoutedEventArgs e)
         => DeleteRequested?.Invoke(this, EventArgs.Empty);
 
+    // ------------------------------------------------------------------
+    // GROUP CHAT UI REDESIGN: "QUẢN LÝ NHÓM" section (GROUP only)
+    // ------------------------------------------------------------------
+
+    /// <summary>Raised when the user clicks "Xem thành viên". The host
+    /// opens the existing "Thành viên nhóm" window.</summary>
+    public event EventHandler? ViewMembersRequested;
+
+    /// <summary>Raised when the user clicks "Đổi Admin". The host
+    /// reuses the existing transfer-admin flow (successor-selection
+    /// window + groups.transfer_admin).</summary>
+    public event EventHandler? ChangeAdminRequested;
+
+    /// <summary>Raised when the user clicks "Rời nhóm". The host
+    /// reuses the existing leave flow (including the sole-ADMIN
+    /// transfer-and-leave / dissolve dialog).</summary>
+    public event EventHandler? LeaveGroupRequested;
+
+    /// <summary>Raised when the user clicks "Xóa nhóm". The host
+    /// reuses the existing delete-group flow (confirmation +
+    /// groups.delete).</summary>
+    public event EventHandler? DeleteGroupRequested;
+
+    /// <summary>Shows or hides the "QUẢN LÝ NHÓM" section and applies
+    /// the role-gated visibility. GROUP conversations only — PRIVATE
+    /// conversations never see this section.
+    /// - ADMIN: all four actions;
+    /// - MEMBER: Xem thành viên + Rời nhóm only.</summary>
+    public void ShowGroupManagement(bool isGroup, bool isAdmin)
+    {
+        GroupManagementSection.Visibility = isGroup
+            ? Visibility.Visible : Visibility.Collapsed;
+
+        SidebarChangeAdminButton.Visibility = (isGroup && isAdmin)
+            ? Visibility.Visible : Visibility.Collapsed;
+        SidebarDeleteGroupButton.Visibility = (isGroup && isAdmin)
+            ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    /// <summary>Enables or disables the group-management buttons while
+    /// the host runs the corresponding server call (prevents double
+    /// submits).</summary>
+    public void SetGroupManagementEnabled(bool enabled)
+    {
+        SidebarViewMembersButton.IsEnabled = enabled;
+        SidebarChangeAdminButton.IsEnabled = enabled;
+        SidebarLeaveGroupButton.IsEnabled = enabled;
+        SidebarDeleteGroupButton.IsEnabled = enabled;
+    }
+
+    private void SidebarViewMembersButton_Click(object sender, RoutedEventArgs e)
+        => ViewMembersRequested?.Invoke(this, EventArgs.Empty);
+
+    private void SidebarChangeAdminButton_Click(object sender, RoutedEventArgs e)
+        => ChangeAdminRequested?.Invoke(this, EventArgs.Empty);
+
+    private void SidebarLeaveGroupButton_Click(object sender, RoutedEventArgs e)
+        => LeaveGroupRequested?.Invoke(this, EventArgs.Empty);
+
+    private void SidebarDeleteGroupButton_Click(object sender, RoutedEventArgs e)
+        => DeleteGroupRequested?.Invoke(this, EventArgs.Empty);
+
     public ConversationSidebar(
         Func<long, string, Task<string?>> downloadToTempFile,
         Func<long, string, Task> downloadToDisk)
