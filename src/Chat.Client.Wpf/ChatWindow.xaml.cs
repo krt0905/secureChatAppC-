@@ -303,13 +303,17 @@ public partial class ChatWindow : Window
                         // reflected immediately.
                         _ = RefreshSidebarAsync();
 
-                        // Single-ADMIN ownership model: render the
-                        // event as a system notification row in the
-                        // OPEN conversation (role_changed,
-                        // member_added, member_left, member_removed).
-                        // Display names come from the event payload
-                        // (RULE 15: never a login username).
-                        RenderGroupEventNotification(message.Payload);
+                        // ORDER FIX (system event order): the event row
+                        // itself is NOT rendered here anymore. The
+                        // durable groups.received push (real message id)
+                        // is the authoritative render path — rendering
+                        // this ephemeral push as well produced TWO rows
+                        // per event (different ids defeat the message-id
+                        // dedup), which scrambled the perceived
+                        // chronology. If the server could not persist
+                        // the SYSTEM row it logs a warning and no row is
+                        // shown until the next history reload — the same
+                        // degradation as any other persistence failure.
 
                         // GROUP CHAT UI REDESIGN: keep the header
                         // member count and the role-gated sidebar
@@ -939,40 +943,6 @@ public partial class ChatWindow : Window
         => string.IsNullOrWhiteSpace(displayName)
             ? "Người dùng"
             : displayName.Trim();
-
-    /// <summary>Single-ADMIN ownership model: builds the Vietnamese
-    /// system-notification text for a groups.event payload and
-    /// renders it in the open conversation. RULE 15: the row shows
-    /// DISPLAY NAMES (actorDisplayName / targetDisplayName from the
-    /// payload) — never a login username. Unknown event types are
-    /// ignored (forward compatibility).</summary>
-    private void RenderGroupEventNotification(
-        System.Text.Json.JsonElement payload)
-    {
-        string eventType = ReadString(payload, "eventType") ?? "";
-
-        long? conversationId = ReadLong(payload, "conversationId");
-
-        string actor = ResolveDisplayName(
-            ReadString(payload, "actorDisplayName"));
-        string target = ResolveDisplayName(
-            ReadString(payload, "targetDisplayName"));
-
-        string text = eventType switch
-        {
-            "role_changed" => $"{actor} đã chuyển quyền trưởng nhóm cho {target}.",
-            "member_added" => $"{actor} đã thêm {target} vào nhóm.",
-            "member_left" => $"{actor} đã rời khỏi nhóm.",
-            "member_removed" => $"{actor} đã loại {target} khỏi nhóm.",
-            "group_deleted" => $"{actor} đã giải tán nhóm.",
-            _ => ""
-        };
-
-        if (text.Length == 0)
-            return;
-
-        Conversation.HandleSystemNotification(conversationId, text);
-    }
 
     /// <summary>Re-renders the BẠN BÈ rows with the current presence
     /// set (keeps unread badges intact).</summary>
