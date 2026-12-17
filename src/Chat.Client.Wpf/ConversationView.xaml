@@ -35,70 +35,27 @@
                 <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
 
-        <!-- Header: title + (group only) View Members + Leave Group
-             icons. Round 5 issue 5: the private-only Block and Delete
-             actions moved into the right sidebar
-             ("TÙY CHỌN CUỘC TRÒ CHUYỆN" section). -->
-        <Grid Grid.Row="0" Margin="0,0,0,10">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="Auto"/>
-                <ColumnDefinition Width="Auto"/>
-            </Grid.ColumnDefinitions>
-
-            <TextBlock Grid.Column="0"
-                       x:Name="TitleText"
+        <!-- Header: title + (group only) the ACTIVE member count
+             subtitle below the title. The management icons moved into
+             the right sidebar's "QUẢN LÝ NHÓM" section. -->
+        <StackPanel Grid.Row="0" Margin="0,0,0,10">
+            <TextBlock x:Name="TitleText"
                        Text="Trò chuyện"
                        FontSize="20"
                        FontWeight="Bold"
-                       VerticalAlignment="Center"
                        TextTrimming="CharacterEllipsis"
                        Foreground="{DynamicResource PrimaryTextBrush}"/>
 
-            <!-- Round 4: View Members icon (group conversations only).
-                 Opens the "Thành viên nhóm" window. -->
-            <Button Grid.Column="1"
-                    x:Name="ViewMembersButton"
-                    VerticalAlignment="Center"
-                    Margin="10,0,0,0"
-                    Padding="8,5"
-                    Visibility="Collapsed"
-                    ToolTip="Xem thành viên"
-                    AutomationProperties.Name="Xem thành viên"
-                    AutomationProperties.AutomationId="GroupViewMembersButton"
-                    Click="ViewMembersButton_Click">
-                <Path Width="16" Height="16"
-                      Stroke="{DynamicResource AccentForegroundBrush}"
-                      StrokeThickness="1.8"
-                      StrokeStartLineCap="Round"
-                      StrokeEndLineCap="Round"
-                      StrokeLineJoin="Round"
-                      Stretch="Uniform"
-                      Data="M9,11 A3.5,3.5 0 1,0 9,4 A3.5,3.5 0 1,0 9,11 M2,20 C2,16.1 5.1,14 9,14 C12.9,14 16,16.1 16,20 M16,4.5 A3.5,3.5 0 0,1 16,11 M18,14.3 C20.5,15 22,16.9 22,20"/>
-            </Button>
-
-            <!-- Round 4: Leave Group icon (group conversations only).
-                 Same flow as the old ManagementRow leave button. -->
-            <Button Grid.Column="2"
-                    x:Name="LeaveGroupHeaderButton"
-                    VerticalAlignment="Center"
-                    Margin="10,0,0,0"
-                    Padding="8,5"
-                    Visibility="Collapsed"
-                    ToolTip="Rời nhóm"
-                    AutomationProperties.Name="Rời nhóm"
-                    AutomationProperties.AutomationId="GroupLeaveHeaderButton"
-                    Click="LeaveButton_Click">
-                <Path Width="16" Height="16"
-                      Stroke="{DynamicResource AccentForegroundBrush}"
-                      StrokeThickness="1.8"
-                      StrokeStartLineCap="Round"
-                      StrokeEndLineCap="Round"
-                      StrokeLineJoin="Round"
-                      Stretch="Uniform"
-                      Data="M14,4 L5,4 L5,20 L14,20 M11,12 L21,12 M17,8 L21,12 L17,16"/>
-            </Button>
-        </Grid>
+            <!-- GROUP only: "N thành viên" (active members). Populated
+                 from the existing groups.members data — no extra
+                 server request beyond the member list already used. -->
+            <TextBlock x:Name="MemberCountText"
+                       FontSize="12"
+                       Margin="0,2,0,0"
+                       Visibility="Collapsed"
+                       Foreground="{DynamicResource SecondaryTextBrush}"
+                       AutomationProperties.AutomationId="GroupMemberCount"/>
+        </StackPanel>
 
         <!-- Status / loading / error line (feature B). R7.3-02:
              bold so notifications are clearly readable. -->
@@ -181,61 +138,6 @@
                 Padding="12,7"
                 AutomationProperties.AutomationId="ConversationHistoryButton"
                 Click="HistoryButton_Click"/>
-
-        <!-- Group management row (group conversations only) -->
-        <Grid Grid.Row="4"
-              x:Name="ManagementRow"
-              Margin="0,0,0,10"
-              Visibility="Collapsed">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="Auto"/>
-                <ColumnDefinition Width="Auto"/>
-                <ColumnDefinition Width="Auto"/>
-                <ColumnDefinition Width="Auto"/>
-                <ColumnDefinition Width="Auto"/>
-            </Grid.ColumnDefinitions>
-
-            <!-- M5-T6: group management actions. Destructive actions
-                 require a confirmation dialog (approved decision O6). -->
-            <Button Grid.Column="0"
-                    x:Name="PromoteButton"
-                    Content="Thăng ADMIN"
-                    Padding="12,7"
-                    AutomationProperties.AutomationId="GroupPromoteButton"
-                    Click="PromoteButton_Click"/>
-
-            <Button Grid.Column="1"
-                    x:Name="DemoteButton"
-                    Content="Hạ thành MEMBER"
-                    Margin="10,0,0,0"
-                    Padding="12,7"
-                    AutomationProperties.AutomationId="GroupDemoteButton"
-                    Click="DemoteButton_Click"/>
-
-            <Button Grid.Column="2"
-                    x:Name="RemoveButton"
-                    Content="Loại thành viên"
-                    Margin="10,0,0,0"
-                    Padding="12,7"
-                    AutomationProperties.AutomationId="GroupRemoveMemberButton"
-                    Click="RemoveButton_Click"/>
-
-            <Button Grid.Column="3"
-                    x:Name="LeaveButton"
-                    Content="Rời nhóm"
-                    Margin="10,0,0,0"
-                    Padding="12,7"
-                    AutomationProperties.AutomationId="GroupLeaveButton"
-                    Click="LeaveButton_Click"/>
-
-            <Button Grid.Column="4"
-                    x:Name="DeleteGroupButton"
-                    Content="Xóa nhóm"
-                    Margin="10,0,0,0"
-                    Padding="12,7"
-                    AutomationProperties.AutomationId="GroupDeleteButton"
-                    Click="DeleteGroupButton_Click"/>
-        </Grid>
 
         <!-- R7.1: compact pending-attachment grid (staged, NOT yet
              uploaded). TWO items per row (UniformGrid Columns=2): the
