@@ -32,6 +32,16 @@ public abstract class MessageHandlerBase : IMessageHandler
 
     public abstract Task HandleAsync(IMessageContext context, ChatMessage message);
 
+    /// <summary>GROUP SYSTEM NOTIFICATIONS: neutral fallback for the
+    /// server-formatted system notification text — an empty display
+    /// name becomes "Người dùng", never a login username (RULE 15).
+    /// Shared by the group-management handlers that build the durable
+    /// SYSTEM message content.</summary>
+    protected static string ResolveDisplayName(string? displayName)
+        => string.IsNullOrWhiteSpace(displayName)
+            ? "Người dùng"
+            : displayName.Trim();
+
     /// <summary>
     /// Deserializes the envelope payload into <typeparamref name="T"/>
     /// and validates that every listed property is non-null.
