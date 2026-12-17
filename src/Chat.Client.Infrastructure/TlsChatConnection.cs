@@ -1164,7 +1164,28 @@ public sealed class TlsChatConnection : IChatTransport
                     // pending waiter was never resolved and every hide
                     // timed out client-side (15 s) even though the
                     // server had already committed the hide row.
-                    message.Type == MessageTypes.ConversationsHideResult)
+                    message.Type == MessageTypes.ConversationsHideResult ||
+                    // Whitelist-fix: groups.list_result,
+                    // groups.members_result, groups.add_member_result
+                    // and private.unread_count_result are solicited
+                    // responses to groups.list, groups.members,
+                    // groups.add_member, private.mark_read and
+                    // private.unread_count_get. Without these entries
+                    // the server's success responses fell through to
+                    // MessageReceived, the pending waiter was never
+                    // resolved and every call timed out client-side
+                    // (15 s) even though the server had already
+                    // committed the work (proven: server logged
+                    // "User imc listed 9 group(s)." while the client
+                    // threw TimeoutException in ListGroupsAsync).
+                    // groups.received, private.received and
+                    // groups.event remain NOT whitelisted — they are
+                    // unsolicited server-push events and must reach
+                    // the MessageReceived subscribers.
+                    message.Type == MessageTypes.GroupsListResult ||
+                    message.Type == MessageTypes.GroupsMembersResult ||
+                    message.Type == MessageTypes.GroupsAddMemberResult ||
+                    message.Type == MessageTypes.PrivateUnreadCountResult)
                 {
                     if (_pendingProfile.TryGetValue(
                             message.RequestId, out var profileWaiter))
