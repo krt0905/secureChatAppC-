@@ -172,6 +172,45 @@ public interface IMessageRepository
         CancellationToken cancellationToken = default);
 
     // ------------------------------------------------------------------
+    // GROUP SYSTEM NOTIFICATIONS: durable group event records
+    // ------------------------------------------------------------------
+
+    /// <summary>
+    /// Persists a durable SYSTEM message in a live GROUP conversation
+    /// (GROUP SYSTEM NOTIFICATIONS). The row is a server-generated
+    /// group event record (member added/removed/left, admin
+    /// transferred) that becomes part of the group history — members
+    /// see it after reconnecting, unlike the ephemeral groups.event
+    /// push.
+    ///
+    /// Transaction shape mirrors <see cref="SaveGroupMessageAsync"/>:
+    /// a FOR SHARE lock on the live GROUP row (type = 'GROUP',
+    /// deleted_at IS NULL) serializes against a concurrent
+    /// revocation/delete; the row is inserted with
+    /// MessageType = "SYSTEM" and committed in ONE transaction.
+    ///
+    /// NO membership check: the caller (a management handler) has
+    /// already committed the membership change and only calls this on
+    /// the Success outcome — the actor was an active member at the
+    /// commit point. The actor's account id is stored as
+    /// sender_account_id (the column is NOT NULL); the formatted
+    /// Vietnamese text is stored as content (display names only —
+    /// login usernames are never user-visible text, RULE 15).
+    ///
+    /// Idempotency: the caller derives a deterministic operationId
+    /// from the event identity; a retry with the same
+    /// (senderAccountId, operationId) returns the ORIGINAL row with
+    /// <see cref="SavedPrivateMessage.WasDuplicate"/> = true and
+    /// never writes a second row.
+    /// </summary>
+    Task<GroupSendAuthorization> SaveGroupSystemMessageAsync(
+        long conversationId,
+        long senderAccountId,
+        Guid operationId,
+        string text,
+        CancellationToken cancellationToken = default);
+
+    // ------------------------------------------------------------------
     // M6-T2d-2: atomic attachment message + metadata persistence
     // ------------------------------------------------------------------
 
