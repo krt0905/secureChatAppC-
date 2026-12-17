@@ -1,6 +1,7 @@
 using Chat.Protocol;
 using Chat.Server.Core;
 using Chat.Server.Core.Groups;
+using Microsoft.Extensions.Logging;
 
 namespace Chat.Server.Handlers;
 
@@ -31,17 +32,23 @@ namespace Chat.Server.Handlers;
 public sealed class GroupEventPublisher
 {
     private readonly IGroupRepository _groups;
+    private readonly IMessageRepository _messages;
     private readonly SessionManager _sessions;
     private readonly IGroupDeliveryCoordinator _delivery;
+    private readonly ILogger<GroupEventPublisher> _logger;
 
     public GroupEventPublisher(
         IGroupRepository groups,
+        IMessageRepository messages,
         SessionManager sessions,
-        IGroupDeliveryCoordinator delivery)
+        IGroupDeliveryCoordinator delivery,
+        ILogger<GroupEventPublisher> logger)
     {
         _groups = groups;
+        _messages = messages;
         _sessions = sessions;
         _delivery = delivery;
+        _logger = logger;
     }
 
     /// <summary>
@@ -57,6 +64,22 @@ public sealed class GroupEventPublisher
     /// <param name="targetUsername">The member the event is about.</param>
     /// <param name="newRole">The new role for role_changed events;
     /// null otherwise.</param>
+    /// <param name="actorDisplayName">Display name of the actor for
+    /// the system notification (RULE 15 — clients render display
+    /// names, never login usernames). Empty when unknown.</param>
+    /// <param name="targetDisplayName">Display name of the target
+    /// member for the system notification. Empty when unknown.</param>
+    /// <param name="actorAccountId">Stable account id of the actor —
+    /// stored as sender_account_id of the durable SYSTEM row (the
+    /// column is NOT NULL). Required for persistence.</param>
+    /// <param name="systemText">Server-formatted Vietnamese system
+    /// notification text (display names only). When non-empty the
+    /// event is ALSO persisted as a durable SYSTEM message row in the
+    /// group history and pushed to online members as a
+    /// groups.received event carrying the real message id (so the
+    /// client's history/live dedup by message id prevents
+    /// duplicates). Empty = push-only legacy behavior (no
+    /// persistence) — used by paths that have no formatted text.</param>
     public async Task PublishAsync(
         string eventType,
         long conversationId,
@@ -64,7 +87,11 @@ public sealed class GroupEventPublisher
         string actorUsername,
         string targetUsername,
         string? newRole = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        string actorDisplayName = "",
+        string targetDisplayName = "",
+        long actorAccountId = 0,
+        string systemText = "")
     {
         try
         {
@@ -74,6 +101,63 @@ public sealed class GroupEventPublisher
 
             if (group is null)
                 return;
+
+            // GROUP SYSTEM NOTIFICATIONS: persist the durable SYSTEM
+            // row BEFORE the live push so the push can carry the real
+            // message id (client dedup by message id then merges the
+            // live push and the later history fetch without
+            // duplicates). A persistence failure is logged and
+            // swallowed — the management operation IS committed and
+            // must not fail; the ephemeral groups.event push below
+            // still informs online members.
+            long systemMessageId = 0;
+            DateTimeOffset systemCreatedAt = DateTimeOffset.UtcNow;
+
+            if (!string.IsNullOrWhiteSpace(systemText) && actorAccountId > 0)
+            {
+                // Deterministic idempotency token: one event record
+                // per committed management action. The event identity
+                // (conversation + event type + actor + target) maps
+                // to exactly one operationId, so a handler retry that
+                // somehow reaches this point twice cannot write a
+                // second row.
+                Guid operationId = DeriveSystemOperationId(
+                    conversationId, eventType, actorAccountId, targetUsername);
+
+                try
+                {
+                    GroupSendAuthorization saved = await _messages
+                        .SaveGroupSystemMessageAsync(
+                            conversationId,
+                            actorAccountId,
+                            operationId,
+                            systemText,
+                            cancellationToken);
+
+                    if (saved.Message is not null)
+                    {
+                        systemMessageId = saved.Message.Id;
+                        systemCreatedAt = saved.Message.CreatedAt;
+                    }
+
+                    if (saved.Status == GroupSendAuthorizationStatus.Failed)
+                    {
+                        _logger.LogWarning(
+                            "Durable SYSTEM message for {EventType} in conversation {ConversationId} could not be persisted; online members still receive the ephemeral push.",
+                            eventType, conversationId);
+                    }
+                }
+                catch (Exception ex) when (
+                    ex is InvalidOperationException
+                        or System.Data.Common.DbException)
+                {
+                    // A persistence failure must never block the live
+                    // delivery of the already-committed event.
+                    _logger.LogWarning(ex,
+                        "Durable SYSTEM message for {EventType} in conversation {ConversationId} failed; online members still receive the ephemeral push.",
+                        eventType, conversationId);
+                }
+            }
 
             await _delivery.WithDeliveryGateAsync(
                 conversationId,
@@ -92,7 +176,34 @@ public sealed class GroupEventPublisher
                             groupName,
                             actorUsername,
                             targetUsername,
-                            newRole));
+                            newRole,
+                            actorDisplayName,
+                            targetDisplayName));
+
+                    // GROUP SYSTEM NOTIFICATIONS: when the event was
+                    // persisted, online members ALSO receive the
+                    // durable row as a groups.received push (real
+                    // message id, MessageType = "SYSTEM") so the open
+                    // conversation renders it immediately — identical
+                    // to a row fetched later by history.
+                    ChatMessage? systemPush = null;
+
+                    if (systemMessageId > 0)
+                    {
+                        systemPush = ChatMessageExtensions.Create(
+                            MessageTypes.GroupsReceived,
+                            string.Empty,
+                            new Contracts.GroupReceivedEvent(
+                                systemMessageId,
+                                conversationId,
+                                groupName,
+                                actorAccountId,
+                                actorUsername,
+                                systemText,
+                                systemCreatedAt,
+                                MessageType: "SYSTEM",
+                                SenderDisplayName: actorDisplayName));
+                    }
 
                     int count = 0;
 
@@ -109,11 +220,14 @@ public sealed class GroupEventPublisher
 
                         IChatSession? memberSession = _sessions.Get(username);
 
-                        if (memberSession is not null &&
-                            memberSession.TrySend(push))
-                        {
+                        if (memberSession is null)
+                            continue;
+
+                        if (memberSession.TrySend(push))
                             count++;
-                        }
+
+                        if (systemPush is not null)
+                            memberSession.TrySend(systemPush);
                     }
 
                     return count;
@@ -126,6 +240,30 @@ public sealed class GroupEventPublisher
             // The operation IS committed; a delivery failure must not
             // fail it (same semantics as group message delivery).
         }
+    }
+
+    /// <summary>GROUP SYSTEM NOTIFICATIONS: derives a deterministic
+    /// idempotency token from the event identity (conversation,
+    /// event type, actor, target). The same committed action always
+    /// maps to the same operationId, so a retried publish cannot
+    /// create a second durable SYSTEM row. SHA-256 of the identity
+    /// string, first 16 bytes become the GUID (deterministic, no
+    /// RFC 4122 version bits needed — the column only requires
+    /// uniqueness per sender).</summary>
+    private static Guid DeriveSystemOperationId(
+        long conversationId,
+        string eventType,
+        long actorAccountId,
+        string targetUsername)
+    {
+        string identity =
+            $"group-system:{conversationId}:{eventType}:{actorAccountId}:{targetUsername ?? string.Empty}";
+
+        byte[] hash =
+            System.Security.Cryptography.SHA256.HashData(
+                System.Text.Encoding.UTF8.GetBytes(identity));
+
+        return new Guid(hash.AsSpan(0, 16));
     }
 
     /// <summary>
