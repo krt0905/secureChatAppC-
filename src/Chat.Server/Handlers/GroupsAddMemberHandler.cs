@@ -2,6 +2,7 @@ using System.Data.Common;
 using Chat.Protocol;
 using Chat.Server.Core;
 using Chat.Server.Core.Auth;
+using Chat.Server.Core.Profiles;
 using Microsoft.Extensions.Logging;
 
 namespace Chat.Server.Handlers;
@@ -46,6 +47,7 @@ public class GroupsAddMemberHandler : MessageHandlerBase
 {
     private readonly IGroupRepository _groups;
     private readonly IAccountRepository _accounts;
+    private readonly IUserProfileRepository _profiles;
     private readonly GroupEventPublisher _events;
 
     public override string MessageType => MessageTypes.GroupsAddMember;
@@ -53,12 +55,14 @@ public class GroupsAddMemberHandler : MessageHandlerBase
     public GroupsAddMemberHandler(
         IGroupRepository groups,
         IAccountRepository accounts,
+        IUserProfileRepository profiles,
         GroupEventPublisher events,
         ILogger<GroupsAddMemberHandler> logger)
         : base(logger)
     {
         _groups = groups;
         _accounts = accounts;
+        _profiles = profiles;
         _events = events;
     }
 
@@ -193,13 +197,36 @@ public class GroupsAddMemberHandler : MessageHandlerBase
 
                 if (group is not null)
                 {
+                    // RULE 15: the system notification renders display
+                    // names, never login usernames. A missing profile
+                    // degrades to an empty display name — the client
+                    // falls back to a neutral label; delivery is never
+                    // blocked by this lookup.
+                    string actorDisplayName = await ResolveDisplayNameAsync(
+                        caller.Id, context.CancellationToken);
+                    string targetDisplayName = await ResolveDisplayNameAsync(
+                        target.Id, context.CancellationToken);
+
+                    // GROUP SYSTEM NOTIFICATIONS: the event is ALSO
+                    // persisted as a durable SYSTEM row in the group
+                    // history (server-formatted Vietnamese text from
+                    // display names — RULE 15) and pushed to online
+                    // members as a groups.received event with the real
+                    // message id.
+                    string systemText =
+                        $"{ResolveDisplayName(actorDisplayName)} đã thêm {ResolveDisplayName(targetDisplayName)} vào nhóm";
+
                     await _events.PublishAsync(
                         Contracts.GroupEventTypes.MemberAdded,
                         request.ConversationId,
                         group.Name,
                         context.AuthenticatedUsername!,
                         target.Username,
-                        cancellationToken: context.CancellationToken);
+                        cancellationToken: context.CancellationToken,
+                        actorDisplayName: actorDisplayName,
+                        targetDisplayName: targetDisplayName,
+                        actorAccountId: caller.Id,
+                        systemText: systemText);
                 }
 
                 break;
@@ -246,6 +273,22 @@ public class GroupsAddMemberHandler : MessageHandlerBase
                     false, Contracts.GroupAddMemberStatus.Unavailable,
                     "Could not add the member. Please try again.", "", 0);
                 break;
+        }
+    }
+
+    private async Task<string> ResolveDisplayNameAsync(
+        long accountId,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            return (await _profiles.GetByUserIdAsync(
+                accountId, cancellationToken))?.DisplayName ?? "";
+        }
+        catch (Exception ex) when (
+            ex is InvalidOperationException or DbException)
+        {
+            return "";
         }
     }
 
