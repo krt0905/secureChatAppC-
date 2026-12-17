@@ -11,8 +11,10 @@ using Chat.Protocol;
 namespace Chat.Client.Wpf;
 
 /// <summary>Row model for the ACTIVE member list (Round 4 View
-/// Members window): avatar initial, online dot, display name, role
-/// badge and the username detail line.</summary>
+/// Members window): avatar initial, online dot, display name and the
+/// presence detail line. The ADMIN is marked with a small gold key
+/// icon — no textual role badge is rendered and the login username
+/// is never shown.</summary>
 public sealed record GroupMemberRow(
     string Username,
     string DisplayName,
@@ -30,7 +32,11 @@ public sealed record GroupMemberRow(
         ? "Đang hoạt động"
         : "Ngoại tuyến";
 
-    public string RoleText => Role == "ADMIN" ? "ADMIN" : "Thành viên";
+    /// <summary>Group-management UI refinement: the gold key icon is
+    /// shown ONLY for the ADMIN row; MEMBER rows render no role
+    /// icon.</summary>
+    public Visibility AdminKeyVisibility =>
+        Role == "ADMIN" ? Visibility.Visible : Visibility.Collapsed;
 
     /// <summary>Presence dot color: green when online, gray when
     /// offline (frozen brushes — independent of the theme).</summary>
