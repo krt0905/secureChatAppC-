@@ -3,6 +3,7 @@ using Chat.Server;
 using Chat.Server.Core;
 using Chat.Server.Core.Auth;
 using Chat.Server.Core.Groups;
+using Chat.Server.Core.Profiles;
 using Chat.Server.Handlers;
 using Microsoft.Extensions.DependencyInjection;
 using System.Text.Json;
@@ -36,7 +37,8 @@ public class GroupEventPublisherTests
     public GroupEventPublisherTests()
     {
         _publisher = new GroupEventPublisher(
-            _groups, _sessions, _coordinator);
+            _groups, new FakeMessageRepository(), _sessions, _coordinator,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<GroupEventPublisher>.Instance);
     }
 
     // ------------------------------------------------------------------
@@ -237,6 +239,10 @@ public class GroupEventPublisherTests
 
         services.AddSingleton<IGroupRepository>(groups);
         services.AddSingleton<IAccountRepository>(accounts);
+        services.AddSingleton<IUserProfileRepository>(new FakeUserProfileRepository());
+        // GROUP SYSTEM NOTIFICATIONS: the publisher persists the
+        // durable SYSTEM row through IMessageRepository (fake).
+        services.AddSingleton<IMessageRepository>(new FakeMessageRepository());
         services.AddSingleton(sessions);
         services.AddSingleton<IGroupDeliveryCoordinator>(coordinator);
         services.AddSingleton<GroupEventPublisher>();
@@ -301,6 +307,10 @@ public class GroupEventPublisherTests
 
         services.AddSingleton<IGroupRepository>(groups);
         services.AddSingleton<IAccountRepository>(accounts);
+        services.AddSingleton<IUserProfileRepository>(new FakeUserProfileRepository());
+        // GROUP SYSTEM NOTIFICATIONS: the publisher persists the
+        // durable SYSTEM row through IMessageRepository (fake).
+        services.AddSingleton<IMessageRepository>(new FakeMessageRepository());
         services.AddSingleton(sessions);
         services.AddSingleton<IGroupDeliveryCoordinator>(coordinator);
         services.AddSingleton<GroupEventPublisher>();
@@ -352,12 +362,14 @@ public class GroupEventPublisherTests
 
     private static Contracts.GroupEvent? ReadEvent(FakeChatSession session)
     {
-        ChatMessage? sent = session.Sent.Count > 0 ? session.Sent[^1] : null;
+        // GROUP SYSTEM NOTIFICATIONS: a successful management event
+        // now delivers TWO pushes — the legacy groups.event AND the
+        // durable groups.received (MessageType = "SYSTEM"). Find the
+        // groups.event among all sent messages.
+        ChatMessage? sent = session.Sent
+            .LastOrDefault(m => m.Type == MessageTypes.GroupsEvent);
 
-        if (sent is null || sent.Type != MessageTypes.GroupsEvent)
-            return null;
-
-        return sent.GetPayload<Contracts.GroupEvent>();
+        return sent?.GetPayload<Contracts.GroupEvent>();
     }
 
     /// <summary>IGroupRepository fake supporting the management
@@ -438,6 +450,15 @@ public class GroupEventPublisherTests
             long conversationId, long adminId, long targetId, string newRole,
             CancellationToken cancellationToken = default)
             => Task.FromResult(GroupManagementOutcome.Success);
+
+        
+        public Task<GroupManagementOutcome> TransferAdminAsync(
+            long conversationId, long callerAccountId, long successorAccountId,
+            bool leaveAfterTransfer,
+            CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+
+
 
         public Task<GroupManagementOutcome> DeleteGroupAsync(
             long conversationId, long adminId,
