@@ -19,7 +19,8 @@ public sealed record GroupMemberRow(
     string Username,
     string DisplayName,
     string Role,
-    bool Online)
+    bool Online,
+    bool CanBeRemoved = false)
 {
     public string Initial =>
         string.IsNullOrWhiteSpace(DisplayName)
@@ -43,6 +44,13 @@ public sealed record GroupMemberRow(
     public Brush PresenceBrush => Online
         ? FrozenSuccessBrush()
         : FrozenMutedBrush();
+
+    /// <summary>GROUP CHAT UI REDESIGN: the trash icon at the far
+    /// right is shown ONLY when the viewer is the ADMIN and the row
+    /// is an eligible MEMBER (never the ADMIN row, never the
+    /// viewer's own row).</summary>
+    public Visibility RemoveVisibility => CanBeRemoved
+        ? Visibility.Visible : Visibility.Collapsed;
 
     private static Brush FrozenSuccessBrush()
     {
@@ -73,6 +81,11 @@ public partial class GroupMembersWindow : Window
     private readonly long _conversationId;
     private readonly string _myUsername;
 
+    /// <summary>GROUP CHAT UI REDESIGN: the viewer's role in this
+    /// group ("ADMIN" / "MEMBER"). Only an ADMIN sees the remove
+    /// (trash) icon on eligible MEMBER rows.</summary>
+    private readonly string _viewerRole;
+
     private readonly ObservableCollection<GroupMemberRow> _members = new();
 
     /// <summary>Raised after a member was added so the host can
@@ -83,13 +96,15 @@ public partial class GroupMembersWindow : Window
         IChatTransport connection,
         long conversationId,
         string groupName,
-        string myUsername)
+        string myUsername,
+        string viewerRole = "")
     {
         InitializeComponent();
 
         _connection = connection;
         _conversationId = conversationId;
         _myUsername = myUsername;
+        _viewerRole = (viewerRole ?? "").Trim().ToUpperInvariant();
 
         GroupTitleText.Text = string.IsNullOrWhiteSpace(groupName)
             ? "Thành viên nhóm"
@@ -122,13 +137,24 @@ public partial class GroupMembersWindow : Window
 
             foreach (Contracts.GroupMemberItem m in result.Members)
             {
+                // GROUP CHAT UI REDESIGN: an ADMIN sees a remove icon
+                // on every MEMBER row except their own. The ADMIN row
+                // and the viewer's own row are never removable.
+                bool canBeRemoved =
+                    _viewerRole == "ADMIN" &&
+                    m.Role != "ADMIN" &&
+                    !string.Equals(
+                        m.Username, _myUsername,
+                        StringComparison.OrdinalIgnoreCase);
+
                 _members.Add(new GroupMemberRow(
                     m.Username,
                     string.IsNullOrWhiteSpace(m.DisplayName)
                         ? m.Username
                         : m.DisplayName,
                     m.Role,
-                    m.Online));
+                    m.Online,
+                    canBeRemoved));
             }
 
             if (_members.Count == 0)
@@ -173,6 +199,61 @@ public partial class GroupMembersWindow : Window
     {
         StatusText.Text = text;
         StatusText.Visibility = Visibility.Visible;
+    }
+
+    /// <summary>GROUP CHAT UI REDESIGN: the trash icon on an eligible
+    /// MEMBER row (ADMIN viewer only). Confirms, then reuses the
+    /// existing groups.remove_member call, refreshes the list and
+    /// notifies the host so the header member count stays in sync.</summary>
+    private async void RemoveMemberButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not System.Windows.Controls.Button button ||
+            button.Tag is not GroupMemberRow row ||
+            string.IsNullOrWhiteSpace(row.Username))
+        {
+            return;
+        }
+
+        MessageBoxResult confirm = MessageBox.Show(
+            this,
+            $"Bạn có chắc muốn loại '{row.DisplayName}' khỏi nhóm không?",
+            "Loại thành viên",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Question);
+
+        if (confirm != MessageBoxResult.Yes)
+            return;
+
+        button.IsEnabled = false;
+
+        try
+        {
+            Contracts.GroupManagementResult result =
+                await _connection.RemoveGroupMemberAsync(
+                    _conversationId, row.Username);
+
+            if (result.Success)
+            {
+                ShowStatus($"Đã loại '{row.DisplayName}' khỏi nhóm.");
+                await LoadMembersAsync();
+                MembersChanged?.Invoke(this, EventArgs.Empty);
+            }
+            else
+            {
+                ShowStatus(MemberErrorToVietnamese(
+                    result.ErrorCode, result.Message));
+                button.IsEnabled = true;
+            }
+        }
+        catch (Exception ex) when (
+            ex is IOException ||
+            ex is InvalidOperationException ||
+            ex is TimeoutException ||
+            ex is ObjectDisposedException)
+        {
+            ShowStatus("Không thực hiện được thao tác. Vui lòng thử lại.");
+            button.IsEnabled = true;
+        }
     }
 
     /// <summary>Maps groups.members error codes to Vietnamese.</summary>
