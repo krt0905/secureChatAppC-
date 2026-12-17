@@ -285,5 +285,121 @@
                 <TextBlock Text="Xóa cuộc trò chuyện"/>
             </Button>
         </StackPanel>
+
+        <!-- GROUP CHAT UI REDESIGN: the "QUẢN LÝ NHÓM" section —
+             GROUP conversations only (the host calls
+             ShowGroupManagement). Role-gated by the host:
+             - Xem thành viên: ADMIN + MEMBER;
+             - Đổi Admin: ADMIN only (opens the successor-selection
+               window and reuses the transfer_admin flow);
+             - Rời nhóm: ADMIN + MEMBER (the sole-ADMIN flow is
+               preserved by the host);
+             - Xóa nhóm: ADMIN only (text button).
+             PRIVATE conversations never see this section. -->
+        <StackPanel Grid.Row="2"
+                    x:Name="GroupManagementSection"
+                    Visibility="Collapsed"
+                    Margin="0,10,0,0">
+            <TextBlock Text="QUẢN LÝ NHÓM"
+                       FontSize="11"
+                       FontWeight="Bold"
+                       Foreground="White"
+                       Margin="0,0,0,6"/>
+
+            <!-- Xem thành viên (people icon, 18 px). -->
+            <Button x:Name="SidebarViewMembersButton"
+                    HorizontalAlignment="Stretch"
+                    Padding="8,6"
+                    Margin="0,0,0,6"
+                    Background="{DynamicResource SecondaryButtonBackgroundBrush}"
+                    Foreground="{DynamicResource SecondaryButtonForegroundBrush}"
+                    BorderBrush="{DynamicResource SecondaryButtonBorderBrush}"
+                    Cursor="Hand"
+                    ToolTip="Xem thành viên"
+                    AutomationProperties.Name="Xem thành viên"
+                    AutomationProperties.AutomationId="SidebarViewMembersButton"
+                    Click="SidebarViewMembersButton_Click">
+                <StackPanel Orientation="Horizontal">
+                    <Path Width="18" Height="18"
+                          Stroke="{DynamicResource SecondaryButtonForegroundBrush}"
+                          StrokeThickness="1.8"
+                          StrokeStartLineCap="Round"
+                          StrokeEndLineCap="Round"
+                          StrokeLineJoin="Round"
+                          Stretch="Uniform"
+                          Data="M9,11 A3.5,3.5 0 1,0 9,4 A3.5,3.5 0 1,0 9,11 M2,20 C2,16.1 5.1,14 9,14 C12.9,14 16,16.1 16,20 M16,4.5 A3.5,3.5 0 0,1 16,11 M18,14.3 C20.5,15 22,16.9 22,20"/>
+                    <TextBlock Text="Xem thành viên"
+                               Margin="8,0,0,0"
+                               VerticalAlignment="Center"/>
+                </StackPanel>
+            </Button>
+
+            <!-- Đổi Admin (key icon, 18 px, ADMIN only). -->
+            <Button x:Name="SidebarChangeAdminButton"
+                    HorizontalAlignment="Stretch"
+                    Padding="8,6"
+                    Margin="0,0,0,6"
+                    Background="{DynamicResource SecondaryButtonBackgroundBrush}"
+                    Foreground="{DynamicResource SecondaryButtonForegroundBrush}"
+                    BorderBrush="{DynamicResource SecondaryButtonBorderBrush}"
+                    Cursor="Hand"
+                    ToolTip="Đổi Admin"
+                    AutomationProperties.Name="Đổi Admin"
+                    AutomationProperties.AutomationId="SidebarChangeAdminButton"
+                    Click="SidebarChangeAdminButton_Click">
+                <StackPanel Orientation="Horizontal">
+                    <Path Width="18" Height="18"
+                          Fill="{DynamicResource SecondaryButtonForegroundBrush}"
+                          Stretch="Uniform"
+                          Data="M14.5,2.5 C11.5,2.5 9,5 9,8 C9,8.6 9.1,9.2 9.3,9.7 L2.6,16.4 C2.2,16.8 2,17.3 2,17.9 L2,20 C2,20.6 2.4,21 3,21 L5.1,21 C5.4,21 5.6,20.9 5.8,20.7 L6.8,19.7 C7,19.5 7,19.2 6.8,19 L5.9,18.1 L6.9,17.1 L7.8,18 C8,18.2 8.3,18.2 8.5,18 L9.6,16.9 C10.9,17.6 12.6,17.6 14,16.9 C16.4,16 18,13.7 18,11.1 C18,6.4 16.5,2.5 14.5,2.5 Z M14.5,9.5 C13.7,9.5 13,8.8 13,8 C13,7.2 13.7,6.5 14.5,6.5 C15.3,6.5 16,7.2 16,8 C16,8.8 15.3,9.5 14.5,9.5 Z"/>
+                    <TextBlock Text="Đổi Admin"
+                               Margin="8,0,0,0"
+                               VerticalAlignment="Center"/>
+                </StackPanel>
+            </Button>
+
+            <!-- Rời nhóm (exit/door icon, 18 px, ADMIN + MEMBER). -->
+            <Button x:Name="SidebarLeaveGroupButton"
+                    HorizontalAlignment="Stretch"
+                    Padding="8,6"
+                    Margin="0,0,0,6"
+                    Background="{DynamicResource SecondaryButtonBackgroundBrush}"
+                    Foreground="{DynamicResource SecondaryButtonForegroundBrush}"
+                    BorderBrush="{DynamicResource SecondaryButtonBorderBrush}"
+                    Cursor="Hand"
+                    ToolTip="Rời nhóm"
+                    AutomationProperties.Name="Rời nhóm"
+                    AutomationProperties.AutomationId="SidebarLeaveGroupButton"
+                    Click="SidebarLeaveGroupButton_Click">
+                <StackPanel Orientation="Horizontal">
+                    <Path Width="18" Height="18"
+                          Stroke="{DynamicResource SecondaryButtonForegroundBrush}"
+                          StrokeThickness="1.8"
+                          StrokeStartLineCap="Round"
+                          StrokeEndLineCap="Round"
+                          StrokeLineJoin="Round"
+                          Stretch="Uniform"
+                          Data="M14,4 L5,4 L5,20 L14,20 M11,12 L21,12 M17,8 L21,12 L17,16"/>
+                    <TextBlock Text="Rời nhóm"
+                               Margin="8,0,0,0"
+                               VerticalAlignment="Center"/>
+                </StackPanel>
+            </Button>
+
+            <!-- Xóa nhóm (text button, ADMIN only). -->
+            <Button x:Name="SidebarDeleteGroupButton"
+                    HorizontalAlignment="Stretch"
+                    Padding="8,6"
+                    Background="{DynamicResource SecondaryButtonBackgroundBrush}"
+                    Foreground="{DynamicResource SecondaryButtonForegroundBrush}"
+                    BorderBrush="{DynamicResource SecondaryButtonBorderBrush}"
+                    Cursor="Hand"
+                    ToolTip="Xóa nhóm"
+                    AutomationProperties.Name="Xóa nhóm"
+                    AutomationProperties.AutomationId="SidebarDeleteGroupButton"
+                    Click="SidebarDeleteGroupButton_Click">
+                <TextBlock Text="Xóa nhóm"/>
+            </Button>
+        </StackPanel>
     </Grid>
 </UserControl>
