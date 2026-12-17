@@ -379,9 +379,10 @@ public partial class ChatWindow : Window
         // never claims success before the DB commit.
         if (window.CreatedConversationId is long createdId && createdId > 0)
         {
-            // Reload the sidebar first so the new group exists in the
-            // list, then open it in the embedded workspace.
-            _ = OpenCreatedGroupAsync(createdId);
+            // The ACK also carries the CANONICAL saved name — use it
+            // for the immediate row and the workspace title (never
+            // the textbox value, never a placeholder).
+            _ = OpenCreatedGroupAsync(createdId, window.CreatedGroupName);
         }
         else
         {
@@ -391,42 +392,88 @@ public partial class ChatWindow : Window
         }
     }
 
-    /// <summary>Round 4 feature B: reloads the sidebar and opens the
-    /// group that was just created in the embedded workspace.
-    /// R7-05 (G06/G07/G14): the server ACK already carries the created
-    /// conversation id, so the group is merged DIRECTLY into the list
-    /// (sorted to the top) and opened by id — no Task.Delay retry as
-    /// the primary mechanism. The generation guard in LoadGroupsAsync
-    /// prevents any concurrent refresh from clobbering the merge. If
-    /// the follow-up groups.list confirms the group, the merged entry
-    /// is replaced by the authoritative row; if it does not, the
-    /// merged entry REMAINS visible (the server committed the group —
-    /// the ACK is proof) and a visible note explains the refresh.</summary>
-    private async Task OpenCreatedGroupAsync(long conversationId)
+    /// <summary>Round 4 feature B: shows the group that was just
+    /// created in the embedded workspace and makes it visible in
+    /// NHÓM CHAT immediately.
+    ///
+    /// Post-M6 diagnostic fix: the create ACK carries BOTH the
+    /// conversation id AND the canonical saved name, so the row is
+    /// added to the bound collection on the UI thread BEFORE any
+    /// refresh — the user sees the group with its real name without
+    /// waiting for groups.list. The "Nhóm mới" placeholder is gone.
+    ///
+    /// Reconciliation: the refresh generation guard is preserved.
+    /// LoadGroupsAsync rebuilds the list from the authoritative
+    /// groups.list response; because the row is keyed by
+    /// ConversationId, a successful refresh simply replaces the
+    /// ACK-confirmed row with the identical authoritative row (no
+    /// duplicate). A refresh that completes BEFORE the ACK row is
+    /// added cannot remove it (the add happens after the await), and
+    /// a refresh that starts later rebuilds from server state that
+    /// already includes the committed group. If the authoritative
+    /// list does not include the id (e.g. the caller hid/left the
+    /// group from another session), the refresh wins — no permanent
+    /// override masks later server updates.
+    /// No Task.Delay or retry loops are used.</summary>
+    /// <param name="conversationId">ACK-confirmed conversation id.</param>
+    /// <param name="groupName">Canonical name from the create ACK;
+    /// null when the ACK unexpectedly lacked a usable name.</param>
+    private async Task OpenCreatedGroupAsync(
+        long conversationId, string? groupName)
     {
-        int generation = ++_sidebarRefreshGeneration;
-        await LoadFriendsAsync(generation);
-        await LoadGroupsAsync(generation);
+        // Resolve the display name WITHOUT inventing one: prefer the
+        // ACK name; if it is missing, fall back to an authoritative
+        // groups.list lookup; if that also fails, show a clear sync
+        // error instead of a placeholder name.
+        string resolvedName = groupName ?? "";
 
-        // The authoritative list may legitimately lag the creation
-        // commit on a different connection — merge the ACK-confirmed
-        // group so the user ALWAYS sees what the server created.
-        GroupEntry? entry = _groups.FirstOrDefault(
+        if (string.IsNullOrWhiteSpace(resolvedName))
+        {
+            int generation = ++_sidebarRefreshGeneration;
+            await LoadGroupsAsync(generation);
+
+            GroupEntry? authoritative = _groups.FirstOrDefault(
+                g => g.ConversationId == conversationId);
+
+            if (authoritative is null)
+            {
+                GroupsStatusText.Text =
+                    "Đã tạo nhóm nhưng chưa đồng bộ được tên nhóm. " +
+                    "Vui lòng tải lại danh sách nhóm.";
+                return;
+            }
+
+            resolvedName = authoritative.Name;
+        }
+
+        // Make the row visible IMMEDIATELY (UI thread, bound
+        // collection), keyed by ConversationId — before any refresh.
+        GroupEntry? existing = _groups.FirstOrDefault(
             g => g.ConversationId == conversationId);
 
-        if (entry is null)
+        if (existing is null)
         {
-            entry = new GroupEntry(conversationId, "Nhóm mới", "ADMIN");
-            _groups.Insert(0, entry);
-            GroupsStatusText.Text =
-                "Đã tạo nhóm. Danh sách sẽ cập nhật đầy đủ ở lần tải sau.";
+            _groups.Insert(0, new GroupEntry(conversationId, resolvedName, "ADMIN"));
+        }
+        else if (!string.Equals(existing.Name, resolvedName, StringComparison.Ordinal))
+        {
+            // Keep the single row in sync with the canonical name.
+            int index = _groups.IndexOf(existing);
+            _groups[index] = existing with { Name = resolvedName };
         }
 
         ShowConversation(
-            entry.ConversationId,
+            conversationId,
             ConversationView.ConversationMode.Group,
-            $"Nhóm: {entry.Name}",
-            groupName: entry.Name);
+            resolvedName,
+            groupName: resolvedName);
+
+        // Follow-up authoritative refresh (friends + groups). The
+        // generation guard in LoadGroupsAsync prevents a stale
+        // response from clobbering newer state; the rebuild is keyed
+        // by ConversationId so the ACK row is replaced, not
+        // duplicated.
+        _ = RefreshSidebarAsync();
     }
 
     // ------------------------------------------------------------------
@@ -788,10 +835,13 @@ public partial class ChatWindow : Window
             return;
         }
 
+        // Post-M6 diagnostic fix: the workspace title shows the plain
+        // saved group name — no "Nhóm:" prefix (the sidebar row and
+        // the title must match).
         ShowConversation(
             entry.ConversationId,
             ConversationView.ConversationMode.Group,
-            $"Nhóm: {entry.Name}",
+            entry.Name,
             groupName: entry.Name);
 
         // Opening the group marks it read (badge clears on refresh).
