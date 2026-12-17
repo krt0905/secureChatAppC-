@@ -30,7 +30,7 @@ public sealed class AccountEntity
 /// M2-T5: operation_id is the client-side idempotency token (unique
 /// per sender); legacy rows keep NULL (Postgres unique indexes allow
 /// multiple NULLs, so no synthetic IDs were assigned). message_type
-/// is TEXT or ATTACHMENT (legacy rows backfilled to TEXT).
+/// is TEXT, ATTACHMENT or SYSTEM (legacy rows backfilled to TEXT).
 /// reply_to_id self-references messages(id). updated_at/deleted_at
 /// support edits and soft delete.
 /// </summary>
@@ -47,7 +47,8 @@ public sealed class MessageEntity
     /// <summary>Client idempotency token; null for legacy rows.</summary>
     public Guid? OperationId { get; set; }
 
-    /// <summary>TEXT or ATTACHMENT.</summary>
+    /// <summary>TEXT, ATTACHMENT or SYSTEM (durable group event
+    /// record; GROUP SYSTEM NOTIFICATIONS).</summary>
     public string MessageType { get; set; } = "TEXT";
 
     /// <summary>Message this one replies to; null for top-level messages.</summary>
@@ -502,7 +503,10 @@ public sealed class ChatDbContext : DbContext
                 .IsRequired();
 
             entity.ToTable(t => t.HasCheckConstraint(
-                "CK_messages_message_type", "message_type IN ('TEXT', 'ATTACHMENT')"));
+                // GROUP SYSTEM NOTIFICATIONS: 'SYSTEM' rows are the
+                // durable group event records (member added/removed/
+                // left, admin transferred) persisted in group history.
+                "CK_messages_message_type", "message_type IN ('TEXT', 'ATTACHMENT', 'SYSTEM')"));
 
             entity.Property(m => m.ReplyToId)
                 .HasColumnName("reply_to_id")
@@ -657,6 +661,16 @@ public sealed class ChatDbContext : DbContext
                 .HasFilter("left_at IS NULL")
                 .IsUnique()
                 .HasDatabaseName("UX_conversation_members_active");
+
+            // Single-ADMIN ownership model: at most ONE ACTIVE ADMIN
+            // per group. The DB now enforces what the repository's
+            // transactional logic guarantees (atomic transfer swap);
+            // a bug or manual write can no longer create a second
+            // ADMIN while one is active.
+            entity.HasIndex(cm => cm.ConversationId)
+                .HasFilter("role = 'ADMIN' AND left_at IS NULL")
+                .IsUnique()
+                .HasDatabaseName("UX_conversation_members_single_admin");
 
             // Authorization lookups by user (SDD §2.1).
             entity.HasIndex(cm => cm.AccountId)
