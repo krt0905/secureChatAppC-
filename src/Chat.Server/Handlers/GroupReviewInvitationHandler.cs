@@ -3,6 +3,7 @@ using Chat.Protocol;
 using Chat.Server.Core;
 using Chat.Server.Core.Auth;
 using Chat.Server.Core.Groups;
+using Chat.Server.Core.Profiles;
 using Microsoft.Extensions.Logging;
 
 namespace Chat.Server.Handlers;
@@ -40,6 +41,7 @@ public class GroupReviewInvitationHandler : MessageHandlerBase
 {
     private readonly IGroupInvitationRepository _invitations;
     private readonly IAccountRepository _accounts;
+    private readonly IUserProfileRepository _profiles;
     private readonly GroupEventPublisher _events;
 
     public override string MessageType => MessageTypes.GroupsReviewInvitation;
@@ -47,12 +49,14 @@ public class GroupReviewInvitationHandler : MessageHandlerBase
     public GroupReviewInvitationHandler(
         IGroupInvitationRepository invitations,
         IAccountRepository accounts,
+        IUserProfileRepository profiles,
         GroupEventPublisher events,
         ILogger<GroupReviewInvitationHandler> logger)
         : base(logger)
     {
         _invitations = invitations;
         _accounts = accounts;
+        _profiles = profiles;
         _events = events;
     }
 
@@ -159,13 +163,44 @@ public class GroupReviewInvitationHandler : MessageHandlerBase
 
                     if (detail is not null)
                     {
+                        // RULE 15: resolve display names for the
+                        // durable system notification (never login
+                        // usernames). A missing profile degrades to an
+                        // empty display name — the neutral fallback
+                        // applies client-side; delivery is never
+                        // blocked by this lookup.
+                        string actorDisplayName = await ResolveDisplayNameAsync(
+                            admin.Id, context.CancellationToken);
+
+                        // GroupInvitationDetail carries only the target
+                        // USERNAME — resolve the stable account id
+                        // server-side for the display-name lookup and
+                        // the SYSTEM row's sender identity.
+                        AccountRecord? targetAccount = await _accounts.FindByUsernameAsync(
+                            detail.TargetUsername, context.CancellationToken);
+
+                        string targetDisplayName = targetAccount is null
+                            ? ""
+                            : await ResolveDisplayNameAsync(
+                                targetAccount.Id, context.CancellationToken);
+
+                        // GROUP SYSTEM NOTIFICATIONS: durable SYSTEM
+                        // row + groups.received push with the real
+                        // message id.
+                        string systemText =
+                            $"{ResolveName(actorDisplayName)} đã thêm {ResolveName(targetDisplayName)} vào nhóm";
+
                         await _events.PublishAsync(
                             Contracts.GroupEventTypes.MemberAdded,
                             detail.ConversationId,
                             detail.GroupName,
                             context.AuthenticatedUsername!,
                             detail.TargetUsername,
-                            cancellationToken: context.CancellationToken);
+                            cancellationToken: context.CancellationToken,
+                            actorDisplayName: actorDisplayName,
+                            targetDisplayName: targetDisplayName,
+                            actorAccountId: admin.Id,
+                            systemText: systemText);
                     }
                 }
 
@@ -230,4 +265,26 @@ public class GroupReviewInvitationHandler : MessageHandlerBase
             new Contracts.GroupsApprovalResult(
                 success, errorCode, messageText, items)));
     }
+
+    private async Task<string> ResolveDisplayNameAsync(
+        long accountId,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            return (await _profiles.GetByUserIdAsync(
+                accountId, cancellationToken))?.DisplayName ?? "";
+        }
+        catch (Exception ex) when (
+            ex is InvalidOperationException or DbException)
+        {
+            return "";
+        }
+    }
+
+    /// <summary>Neutral fallback for the formatted system text — an
+    /// empty display name becomes "Người dùng", never a login
+    /// username (RULE 15). Provided by MessageHandlerBase.</summary>
+    private static string ResolveName(string? displayName)
+        => ResolveDisplayName(displayName);
 }
