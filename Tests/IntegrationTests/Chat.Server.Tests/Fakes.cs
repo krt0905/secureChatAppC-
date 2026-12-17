@@ -248,6 +248,52 @@ internal sealed class FakeMessageRepository : IMessageRepository
     }
 
     // ------------------------------------------------------------------
+    // GROUP SYSTEM NOTIFICATIONS: durable group event records
+    // ------------------------------------------------------------------
+
+    /// <summary>Result returned by the next SaveGroupSystemMessageAsync
+    /// call. When null, a default Saved outcome is built from
+    /// SavedGroupSystemResult (or a Failed outcome when that is also
+    /// null) so tests that do not care about persistence keep their
+    /// meaning.</summary>
+    public GroupSendAuthorization? SavedGroupSystemResult { get; set; }
+
+    /// <summary>When true, SaveGroupSystemMessageAsync throws (storage
+    /// failure).</summary>
+    public bool ThrowOnSaveGroupSystem { get; set; }
+
+    public List<(long ConversationId, long SenderAccountId, Guid OperationId, string Text)>
+        SavedGroupSystemCalls { get; } = new();
+
+    public Task<GroupSendAuthorization> SaveGroupSystemMessageAsync(
+        long conversationId,
+        long senderAccountId,
+        Guid operationId,
+        string text,
+        CancellationToken cancellationToken = default)
+    {
+        if (ThrowOnSaveGroupSystem)
+            throw new Npgsql.NpgsqlException();
+
+        SavedGroupSystemCalls.Add((conversationId, senderAccountId, operationId, text));
+
+        if (SavedGroupSystemResult is not null)
+            return Task.FromResult(SavedGroupSystemResult);
+
+        // Default: a Saved outcome with a synthetic id so the
+        // publisher's groups.received push path is exercised.
+        return Task.FromResult(new GroupSendAuthorization(
+            GroupSendAuthorizationStatus.Saved,
+            new SavedPrivateMessage(
+                Id: 990001,
+                ConversationId: conversationId,
+                SenderAccountId: senderAccountId,
+                Text: text,
+                CreatedAt: DateTimeOffset.UtcNow,
+                WasDuplicate: false)));
+    }
+
+    // ------------------------------------------------------------------
     // M6-T2d-2: atomic attachment message + metadata persistence
     // ------------------------------------------------------------------
 
