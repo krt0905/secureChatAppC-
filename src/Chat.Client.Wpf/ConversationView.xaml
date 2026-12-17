@@ -79,52 +79,89 @@
                  AutomationProperties.AutomationId="ConversationMessagesList">
             <ListBox.ItemTemplate>
                 <DataTemplate>
-                    <Border CornerRadius="10"
-                            Padding="10,6"
-                            Margin="4,2"
-                            MaxWidth="460">
-                        <Border.Style>
-                            <Style TargetType="Border">
-                                <!-- Round 4 feature A: BOTH bubble sides
-                                     share the same accent background and
-                                     text colors — only the alignment
-                                     (own = right, other = left) differs. -->
-                                <Setter Property="HorizontalAlignment"
-                                        Value="Left"/>
-                                <Setter Property="Background"
-                                        Value="{DynamicResource AccentBrush}"/>
+                    <!-- GROUP SYSTEM NOTIFICATIONS: durable SYSTEM rows
+                         (group event records) render as plain centered
+                         gray text — no bubble border, no avatar, no
+                         sender label, no reply/attachment actions.
+                         Normal TEXT/ATTACHMENT rows keep the bubble. -->
+                    <ContentControl>
+                        <ContentControl.Style>
+                            <Style TargetType="ContentControl">
+                                <Setter Property="Template">
+                                    <Setter.Value>
+                                        <ControlTemplate TargetType="ContentControl">
+                                            <ContentPresenter/>
+                                        </ControlTemplate>
+                                    </Setter.Value>
+                                </Setter>
                                 <Style.Triggers>
-                                    <DataTrigger Binding="{Binding IsOwn}"
-                                                 Value="True">
-                                        <Setter Property="HorizontalAlignment"
-                                                Value="Right"/>
+                                    <DataTrigger Binding="{Binding IsSystem}" Value="True">
+                                        <Setter Property="Template">
+                                            <Setter.Value>
+                                                <ControlTemplate TargetType="ContentControl">
+                                                    <TextBlock Text="{Binding Text}"
+                                                               HorizontalAlignment="Center"
+                                                               TextAlignment="Center"
+                                                               TextWrapping="Wrap"
+                                                               Foreground="#808080"
+                                                               FontSize="12"
+                                                               FontWeight="SemiBold"
+                                                               Margin="4,2"
+                                                               MaxWidth="460"/>
+                                                </ControlTemplate>
+                                            </Setter.Value>
+                                        </Setter>
                                     </DataTrigger>
                                 </Style.Triggers>
                             </Style>
-                        </Border.Style>
-                        <StackPanel>
-                            <!-- Sender + time header (own lines show only
-                                 the time; group lines from others show the
-                                 sender name too). -->
-                            <!-- Round 4 feature A: the header and text
-                                 colors are identical on both sides — no
-                                 per-side trigger needed anymore. -->
-                            <TextBlock Text="{Binding HeaderText}"
-                                       FontSize="11"
-                                       Margin="0,0,0,2"
-                                       Foreground="{DynamicResource AccentForegroundBrush}"/>
+                        </ContentControl.Style>
+                        <Border CornerRadius="10"
+                                Padding="10,6"
+                                Margin="4,2"
+                                MaxWidth="460">
+                            <Border.Style>
+                                <Style TargetType="Border">
+                                    <!-- Round 4 feature A: BOTH bubble sides
+                                         share the same accent background and
+                                         text colors — only the alignment
+                                         (own = right, other = left) differs. -->
+                                    <Setter Property="HorizontalAlignment"
+                                            Value="Left"/>
+                                    <Setter Property="Background"
+                                            Value="{DynamicResource AccentBrush}"/>
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsOwn}"
+                                                     Value="True">
+                                            <Setter Property="HorizontalAlignment"
+                                                    Value="Right"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Border.Style>
+                            <StackPanel>
+                                <!-- Sender + time header (own lines show only
+                                     the time; group lines from others show the
+                                     sender name too). -->
+                                <!-- Round 4 feature A: the header and text
+                                     colors are identical on both sides — no
+                                     per-side trigger needed anymore. -->
+                                <TextBlock Text="{Binding HeaderText}"
+                                           FontSize="11"
+                                           Margin="0,0,0,2"
+                                           Foreground="{DynamicResource AccentForegroundBrush}"/>
 
-                            <TextBlock Text="{Binding Text}"
-                                       TextWrapping="Wrap"
-                                       Foreground="{DynamicResource AccentForegroundBrush}"/>
+                                <TextBlock Text="{Binding Text}"
+                                           TextWrapping="Wrap"
+                                           Foreground="{DynamicResource AccentForegroundBrush}"/>
 
-                            <!-- Inline attachment preview (image thumbnail
-                                 or file card; Round 3 removed media
-                                 playback). -->
-                            <ContentControl Content="{Binding AttachmentCard}"
-                                            IsTabStop="False"/>
-                        </StackPanel>
-                    </Border>
+                                <!-- Inline attachment preview (image thumbnail
+                                     or file card; Round 3 removed media
+                                     playback). -->
+                                <ContentControl Content="{Binding AttachmentCard}"
+                                                IsTabStop="False"/>
+                            </StackPanel>
+                        </Border>
+                    </ContentControl>
                 </DataTemplate>
             </ListBox.ItemTemplate>
         </ListBox>
