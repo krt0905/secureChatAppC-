@@ -302,6 +302,23 @@ public partial class ChatWindow : Window
                         // changes (added/removed/left/deleted) are
                         // reflected immediately.
                         _ = RefreshSidebarAsync();
+
+                        // Single-ADMIN ownership model: render the
+                        // event as a system notification row in the
+                        // OPEN conversation (role_changed,
+                        // member_added, member_left, member_removed).
+                        // Display names come from the event payload
+                        // (RULE 15: never a login username).
+                        RenderGroupEventNotification(message.Payload);
+
+                        // GROUP CHAT UI REDESIGN: keep the header
+                        // member count and the role-gated sidebar
+                        // actions in sync with membership/role events
+                        // (no extra server request beyond the existing
+                        // groups.members call).
+                        Conversation.HandleGroupMembershipChanged(
+                            ReadString(message.Payload, "eventType"),
+                            ReadString(message.Payload, "newRole"));
                         break;
                     }
 
@@ -789,7 +806,8 @@ public partial class ChatWindow : Window
         ConversationView.ConversationMode mode,
         string title,
         string otherUsername = "",
-        string groupName = "")
+        string groupName = "",
+        string myRole = "")
     {
         _activeConversationId = conversationId;
         _activeIsGroup = mode == ConversationView.ConversationMode.Group;
@@ -798,7 +816,7 @@ public partial class ChatWindow : Window
         EmptyState.Visibility = Visibility.Collapsed;
         Conversation.Visibility = Visibility.Visible;
         Conversation.Configure(mode, _username, title, conversationId,
-            otherUsername, groupName);
+            otherUsername, groupName, myRole);
     }
 
     /// <summary>Feature E: after a successful caller-only hide, clear
@@ -842,7 +860,8 @@ public partial class ChatWindow : Window
             entry.ConversationId,
             ConversationView.ConversationMode.Group,
             entry.Name,
-            groupName: entry.Name);
+            groupName: entry.Name,
+            myRole: entry.Role);
 
         // Opening the group marks it read (badge clears on refresh).
         _ = MarkConversationReadAsync(entry.ConversationId);
@@ -920,6 +939,40 @@ public partial class ChatWindow : Window
         => string.IsNullOrWhiteSpace(displayName)
             ? "Người dùng"
             : displayName.Trim();
+
+    /// <summary>Single-ADMIN ownership model: builds the Vietnamese
+    /// system-notification text for a groups.event payload and
+    /// renders it in the open conversation. RULE 15: the row shows
+    /// DISPLAY NAMES (actorDisplayName / targetDisplayName from the
+    /// payload) — never a login username. Unknown event types are
+    /// ignored (forward compatibility).</summary>
+    private void RenderGroupEventNotification(
+        System.Text.Json.JsonElement payload)
+    {
+        string eventType = ReadString(payload, "eventType") ?? "";
+
+        long? conversationId = ReadLong(payload, "conversationId");
+
+        string actor = ResolveDisplayName(
+            ReadString(payload, "actorDisplayName"));
+        string target = ResolveDisplayName(
+            ReadString(payload, "targetDisplayName"));
+
+        string text = eventType switch
+        {
+            "role_changed" => $"{actor} đã chuyển quyền trưởng nhóm cho {target}.",
+            "member_added" => $"{actor} đã thêm {target} vào nhóm.",
+            "member_left" => $"{actor} đã rời khỏi nhóm.",
+            "member_removed" => $"{actor} đã loại {target} khỏi nhóm.",
+            "group_deleted" => $"{actor} đã giải tán nhóm.",
+            _ => ""
+        };
+
+        if (text.Length == 0)
+            return;
+
+        Conversation.HandleSystemNotification(conversationId, text);
+    }
 
     /// <summary>Re-renders the BẠN BÈ rows with the current presence
     /// set (keeps unread badges intact).</summary>
