@@ -438,8 +438,28 @@ public partial class ConversationView : UserControl
         {
             foreach (ConversationLine line in lines)
             {
-                if (_knownMessageIds.Add(line.Id))
-                    _messages.Add(line);
+                if (!_knownMessageIds.Add(line.Id))
+                    continue;
+
+                // ORDER FIX (system event order): a non-clearing
+                // reload (e.g. after an attachment upload) returns a
+                // fresh newest page that can contain rows OLDER than
+                // lines already rendered from live pushes (the actor
+                // of a management event never receives a live push —
+                // the durable SYSTEM row only shows up here). A blind
+                // append would place those older rows BELOW newer
+                // messages. Walk back past any lines with a LARGER id
+                // and insert at the chronological position; equal ids
+                // cannot occur (the dedup set already holds them).
+                int insertIndex = _messages.Count;
+
+                while (insertIndex > 0 &&
+                       _messages[insertIndex - 1].Id > line.Id)
+                {
+                    insertIndex--;
+                }
+
+                _messages.Insert(insertIndex, line);
             }
 
             if (_messages.Count > 0)
@@ -731,45 +751,16 @@ public partial class ConversationView : UserControl
         MessagesList.ScrollIntoView(_messages[^1]);
     }
 
-    /// <summary>Single-ADMIN ownership model: renders a system
-    /// notification (groups.event push — role_changed, member_added,
-    /// member_left, member_removed) in the CURRENT conversation.
-    /// GROUP SYSTEM NOTIFICATIONS: this is now the FALLBACK path for
-    /// clients that did not receive the durable groups.received push
-    /// (e.g. a persistence failure server-side) — the row is still
-    /// rendered with the same centered gray SYSTEM style, but with a
-    /// synthetic id outside the real message space. The durable row
-    /// arrives via HandleLiveMessage with the real message id.
-    /// Display names are resolved by the caller (RULE 15: the row
-    /// never shows a login username). Called by the host window for
-    /// every groups.event whose conversation id matches the open
-    /// conversation.</summary>
-    public void HandleSystemNotification(
-        long? conversationId,
-        string text)
-    {
-        if (conversationId is null || conversationId != _conversationId)
-            return;
-
-        if (string.IsNullOrWhiteSpace(text))
-            return;
-
-        // Negative ids keep system rows out of the real-message id
-        // space (dedup set + history merge never collide).
-        long rowId = -DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-
-        _messages.Add(new ConversationLine(
-            rowId,
-            text,
-            IsOwn: false,
-            HeaderText: "")
-        {
-            IsSystem = true,
-        });
-
-        MessagesList.ScrollIntoView(_messages[^1]);
-    }
-
+    /// <summary>ORDER FIX (system event order): the legacy synthetic
+    /// system-notification path was removed. Rendering BOTH the
+    /// ephemeral groups.event push (synthetic negative id) and the
+    /// durable groups.received push (real message id) produced two
+    /// rows per management event and scrambled the chronology. The
+    /// durable row — delivered live via <see cref="HandleLiveMessage"/>
+    /// or fetched by history reload — is the ONLY render path. A
+    /// server-side persistence failure degrades to "row appears on
+    /// the next history reload", identical to any other persistence
+    /// failure.</summary>
     /// <summary>Appends the caller's own just-sent message (the send
     /// result carries the server-assigned message id).</summary>
     public void HandleOwnSentMessage(long messageId, string text)
