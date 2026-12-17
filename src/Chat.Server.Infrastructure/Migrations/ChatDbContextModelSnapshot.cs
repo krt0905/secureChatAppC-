@@ -508,7 +508,7 @@ namespace Chat.Server.Infrastructure.Migrations
 
                     b.ToTable("messages", "public", t =>
                         {
-                            t.HasCheckConstraint("CK_messages_message_type", "message_type IN ('TEXT', 'ATTACHMENT')");
+                            t.HasCheckConstraint("CK_messages_message_type", "message_type IN ('TEXT', 'ATTACHMENT', 'SYSTEM')");
                         });
                 });
 
