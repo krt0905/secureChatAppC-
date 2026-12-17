@@ -84,6 +84,11 @@ public partial class ConversationView : UserControl
     private string _groupName = "";
     private long? _conversationId;
 
+    /// <summary>Single-ADMIN ownership model: the caller's role in
+    /// this group ("ADMIN" / "MEMBER" / "" for private chats).
+    /// Drives the role-gated management row visibility.</summary>
+    private string _myRole = "";
+
     private long? _oldestMessageId;
     private bool _hasMoreHistory = true;
     private bool _historyPending;
@@ -151,13 +156,15 @@ public partial class ConversationView : UserControl
         string title,
         long? conversationId,
         string otherUsername = "",
-        string groupName = "")
+        string groupName = "",
+        string myRole = "")
     {
         _mode = mode;
         _myUsername = myUsername;
         _otherUsername = otherUsername;
         _groupName = groupName;
         _conversationId = conversationId;
+        _myRole = (myRole ?? "").Trim().ToUpperInvariant();
 
         // Stale-result guard: invalidate any in-flight history load
         // from the previous conversation.
@@ -198,7 +205,22 @@ public partial class ConversationView : UserControl
             _ = RefreshBlockedStateAsync(otherUsername);
         }
 
-        ManagementRow.Visibility = isPrivate ? Visibility.Collapsed : Visibility.Visible;
+        // Single-ADMIN ownership model: the management row is
+        // ROLE-GATED, not merely group-gated. ADMIN sees transfer /
+        // remove / leave / delete; MEMBER sees leave only (the
+        // transfer button is hidden — a MEMBER can never transfer
+        // ownership and the server would reject it with not_admin).
+        bool isAdmin = _myRole == "ADMIN";
+        ManagementRow.Visibility = isPrivate
+            ? Visibility.Collapsed : Visibility.Visible;
+        TransferAdminButton.Visibility = (!isPrivate && isAdmin)
+            ? Visibility.Visible : Visibility.Collapsed;
+        RemoveButton.Visibility = (!isPrivate && isAdmin)
+            ? Visibility.Visible : Visibility.Collapsed;
+        DeleteGroupButton.Visibility = (!isPrivate && isAdmin)
+            ? Visibility.Visible : Visibility.Collapsed;
+        LeaveButton.Visibility = isPrivate
+            ? Visibility.Collapsed : Visibility.Visible;
 
         // Round 4: group header shows View Members + Leave Group icons;
         // private conversations never do (no block icon in groups).
@@ -674,6 +696,36 @@ public partial class ConversationView : UserControl
         MessagesList.ScrollIntoView(_messages[^1]);
     }
 
+    /// <summary>Single-ADMIN ownership model: renders a system
+    /// notification (groups.event push — role_changed, member_added,
+    /// member_left, member_removed) as a centered, non-bubble row in
+    /// the CURRENT conversation. Display names are resolved by the
+    /// caller (RULE 15: the row never shows a login username).
+    /// Called by the host window for every groups.event whose
+    /// conversation id matches the open conversation.</summary>
+    public void HandleSystemNotification(
+        long? conversationId,
+        string text)
+    {
+        if (conversationId is null || conversationId != _conversationId)
+            return;
+
+        if (string.IsNullOrWhiteSpace(text))
+            return;
+
+        // Negative ids keep system rows out of the real-message id
+        // space (dedup set + history merge never collide).
+        long rowId = -DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+
+        _messages.Add(new ConversationLine(
+            rowId,
+            text,
+            IsOwn: false,
+            HeaderText: ""));
+
+        MessagesList.ScrollIntoView(_messages[^1]);
+    }
+
     /// <summary>Appends the caller's own just-sent message (the send
     /// result carries the server-assigned message id).</summary>
     public void HandleOwnSentMessage(long messageId, string text)
@@ -1077,6 +1129,49 @@ public partial class ConversationView : UserControl
         if (!_conversationId.HasValue)
             return;
 
+        // Single-ADMIN ownership model: the sole ADMIN cannot leave
+        // directly (the server enforces MinActiveAdmins = 1 and would
+        // reject a bare leave with last_admin). Offer
+        // transfer-and-leave, or dissolving the group entirely.
+        if (_myRole == "ADMIN")
+        {
+            MessageBoxResult choice = MessageBox.Show(
+                Window.GetWindow(this),
+                "Bạn là quản trị viên duy nhất của nhóm.",
+                "Rời nhóm — quản trị viên duy nhất",
+                MessageBoxButton.YesNoCancel,
+                MessageBoxImage.Question);
+
+            if (choice == MessageBoxResult.Cancel)
+                return;
+
+            if (choice == MessageBoxResult.No)
+            {
+                // Sole-admin dissolve: reuse the existing delete flow
+                // (soft-delete + cancel pending invitations).
+                DeleteGroupButton_Click(sender, e);
+                return;
+            }
+
+            // Yes: open the successor-selection window (no free-text
+            // username input). On success the atomic
+            // transfer-and-leave transaction has completed.
+            string? successor = SuccessorSelectionWindow.SelectSuccessor(
+                Window.GetWindow(this), _connection, _conversationId.Value,
+                _groupName, _myUsername,
+                title: "Chuyển quyền và rời nhóm");
+
+            if (string.IsNullOrWhiteSpace(successor))
+                return;
+
+            await RunManagementActionAsync(
+                () => _connection.TransferGroupAdminAsync(
+                    _conversationId.Value, successor,
+                    leaveAfterTransfer: true),
+                closeOnSuccess: true);
+            return;
+        }
+
         MessageBoxResult confirm = MessageBox.Show(
             Window.GetWindow(this),
             "Bạn có chắc muốn rời nhóm này không?",
@@ -1106,34 +1201,40 @@ public partial class ConversationView : UserControl
             () => _connection.RemoveGroupMemberAsync(_conversationId.Value, target));
     }
 
-    private async void PromoteButton_Click(object sender, RoutedEventArgs e)
+    /// <summary>Single-ADMIN ownership model: the current ADMIN
+    /// transfers ownership to an ACTIVE MEMBER. The server performs
+    /// an atomic swap (demote caller + promote successor in ONE
+    /// transaction); there is never a moment with two ADMINs or
+    /// zero ADMINs visible to other members. The successor is picked
+    /// from a member-selection list — no free-text username.</summary>
+    private async void TransferAdminButton_Click(object sender, RoutedEventArgs e)
     {
         if (!_conversationId.HasValue)
             return;
 
-        string? target = PromptForUsername("Thăng quyền ADMIN", "Tên đăng nhập cần thăng ADMIN:");
+        string? target = SuccessorSelectionWindow.SelectSuccessor(
+            Window.GetWindow(this), _connection, _conversationId.Value,
+            _groupName, _myUsername,
+            title: "Chuyển quyền trưởng nhóm");
 
         if (string.IsNullOrWhiteSpace(target))
             return;
 
-        await RunManagementActionAsync(
-            () => _connection.SetGroupMemberRoleAsync(
-                _conversationId.Value, target, "ADMIN"));
-    }
+        MessageBoxResult confirm = MessageBox.Show(
+            Window.GetWindow(this),
+            $"Chuyển quyền trưởng nhóm cho '{target}'?\n\n" +
+            "Bạn sẽ trở thành thành viên thường.\n" +
+            "Người được chọn sẽ trở thành trưởng nhóm.",
+            "Chuyển quyền trưởng nhóm?",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Question);
 
-    private async void DemoteButton_Click(object sender, RoutedEventArgs e)
-    {
-        if (!_conversationId.HasValue)
-            return;
-
-        string? target = PromptForUsername("Hạ quyền", "Tên đăng nhập cần hạ thành MEMBER:");
-
-        if (string.IsNullOrWhiteSpace(target))
+        if (confirm != MessageBoxResult.Yes)
             return;
 
         await RunManagementActionAsync(
-            () => _connection.SetGroupMemberRoleAsync(
-                _conversationId.Value, target, "MEMBER"));
+            () => _connection.TransferGroupAdminAsync(
+                _conversationId.Value, target));
     }
 
     private async void DeleteGroupButton_Click(object sender, RoutedEventArgs e)
@@ -1202,8 +1303,7 @@ public partial class ConversationView : UserControl
     {
         LeaveButton.IsEnabled = enabled;
         RemoveButton.IsEnabled = enabled;
-        PromoteButton.IsEnabled = enabled;
-        DemoteButton.IsEnabled = enabled;
+        TransferAdminButton.IsEnabled = enabled;
         DeleteGroupButton.IsEnabled = enabled;
     }
 
@@ -2055,7 +2155,8 @@ public partial class ConversationView : UserControl
         "target_not_found" => "Không tìm thấy người dùng này.",
         "invalid_role" => "Vai trò yêu cầu không hợp lệ.",
         "last_admin" => "Nhóm phải còn ít nhất một quản trị viên đang hoạt động.",
-        "admin_limit_reached" => "Nhóm đã đạt số lượng quản trị viên tối đa (3).",
+        "admin_limit_reached" => "Nhóm chỉ được có MỘT quản trị viên đang hoạt động.",
+        "unsupported_operation" => "Thao tác này không còn được hỗ trợ. Trưởng nhóm có thể chuyển quyền thay vì thăng/hạ trực tiếp.",
         "invalid_text" => "Tin nhắn phải chứa 1 đến 4000 ký tự.",
         "invalid_request" => "Yêu cầu không hợp lệ.",
         "operation_conflict" => "Yêu cầu bị từ chối: mã thao tác đã được dùng cho một tin nhắn khác.",
