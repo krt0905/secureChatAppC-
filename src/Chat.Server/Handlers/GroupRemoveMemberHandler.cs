@@ -2,6 +2,7 @@ using System.Data.Common;
 using Chat.Protocol;
 using Chat.Server.Core;
 using Chat.Server.Core.Auth;
+using Chat.Server.Core.Profiles;
 using Microsoft.Extensions.Logging;
 
 namespace Chat.Server.Handlers;
@@ -32,6 +33,7 @@ public class GroupRemoveMemberHandler : MessageHandlerBase
 {
     private readonly IGroupRepository _groups;
     private readonly IAccountRepository _accounts;
+    private readonly IUserProfileRepository _profiles;
     private readonly GroupEventPublisher _events;
 
     public override string MessageType => MessageTypes.GroupsRemoveMember;
@@ -39,12 +41,14 @@ public class GroupRemoveMemberHandler : MessageHandlerBase
     public GroupRemoveMemberHandler(
         IGroupRepository groups,
         IAccountRepository accounts,
+        IUserProfileRepository profiles,
         GroupEventPublisher events,
         ILogger<GroupRemoveMemberHandler> logger)
         : base(logger)
     {
         _groups = groups;
         _accounts = accounts;
+        _profiles = profiles;
         _events = events;
     }
 
@@ -168,14 +172,46 @@ public class GroupRemoveMemberHandler : MessageHandlerBase
 
             if (group is not null)
             {
+                // RULE 15: the system notification renders display
+                // names, never login usernames.
+                string actorDisplayName = await ResolveDisplayNameAsync(
+                    caller.Id, context.CancellationToken);
+                string targetDisplayName = await ResolveDisplayNameAsync(
+                    target.Id, context.CancellationToken);
+
+                // GROUP SYSTEM NOTIFICATIONS: durable SYSTEM row +
+                // groups.received push with the real message id.
+                string systemText =
+                    $"{ResolveDisplayName(actorDisplayName)} đã xóa {ResolveDisplayName(targetDisplayName)} khỏi nhóm";
+
                 await _events.PublishAsync(
                     Contracts.GroupEventTypes.MemberRemoved,
                     request.ConversationId,
                     group.Name,
                     context.AuthenticatedUsername!,
                     request.TargetUsername.Trim(),
-                    cancellationToken: context.CancellationToken);
+                    cancellationToken: context.CancellationToken,
+                    actorDisplayName: actorDisplayName,
+                    targetDisplayName: targetDisplayName,
+                    actorAccountId: caller.Id,
+                    systemText: systemText);
             }
+        }
+    }
+
+    private async Task<string> ResolveDisplayNameAsync(
+        long accountId,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            return (await _profiles.GetByUserIdAsync(
+                accountId, cancellationToken))?.DisplayName ?? "";
+        }
+        catch (Exception ex) when (
+            ex is InvalidOperationException or DbException)
+        {
+            return "";
         }
     }
 
