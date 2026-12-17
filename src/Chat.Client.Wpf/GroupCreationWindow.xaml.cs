@@ -43,6 +43,13 @@ public partial class GroupCreationWindow : Window
     /// group.</summary>
     public long? CreatedConversationId { get; private set; }
 
+    /// <summary>The CANONICAL group name returned by the server in
+    /// the successful create ACK (the persisted, trimmed name). The
+    /// caller uses it to render the sidebar row and the workspace
+    /// title immediately — never the textbox value and never a
+    /// placeholder. Null when the ACK did not carry a usable name.</summary>
+    public string? CreatedGroupName { get; private set; }
+
     /// <summary>Selected members (SECTION C). Keyed by the stable
     /// account username; display names are display metadata.</summary>
     private readonly ObservableCollection<SelectedMemberRow> _selected = new();
@@ -291,6 +298,9 @@ public partial class GroupCreationWindow : Window
                 // The server has ALREADY committed the group (the ACK
                 // is sent only after the DB commit).
                 CreatedConversationId = result.ConversationId;
+                CreatedGroupName = string.IsNullOrWhiteSpace(result.GroupName)
+                    ? null
+                    : result.GroupName;
                 StatusText.Text = $"Đã tạo nhóm \"{result.GroupName}\".";
                 Close();
             }
