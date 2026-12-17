@@ -3,6 +3,7 @@ using Chat.Protocol;
 using Chat.Server;
 using Chat.Server.Core;
 using Chat.Server.Core.Auth;
+using Chat.Server.Core.Profiles;
 using Chat.Server.Handlers;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
@@ -28,6 +29,7 @@ public class Round4GroupUiHandlerTests : IDisposable
     private readonly ServiceProvider _provider;
     private readonly Round3GroupFake _groups = new();
     private readonly Round3AccountFake _accounts = new();
+    private readonly FakeUserProfileRepository _profiles = new();
 
     public Round4GroupUiHandlerTests()
     {
@@ -35,10 +37,14 @@ public class Round4GroupUiHandlerTests : IDisposable
         services.AddLogging();
         services.AddSingleton<IGroupRepository>(_groups);
         services.AddSingleton<IAccountRepository>(_accounts);
+        // RULE 15: the add-member event resolves display names.
+        services.AddSingleton<IUserProfileRepository>(_profiles);
         // Inert publisher: no sessions registered, so no push is
         // delivered; the fake repository serves the group name.
         services.AddSingleton<GroupEventPublisher>(new GroupEventPublisher(
-            _groups, new SessionManager(), new GroupDeliveryCoordinator()));
+            _groups, new FakeMessageRepository(), new SessionManager(),
+            new GroupDeliveryCoordinator(),
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<GroupEventPublisher>.Instance));
         services.AddSingleton<SessionManager>();
         services.AddSingleton<GroupsAddMemberHandler>();
         services.AddSingleton<GroupsMembersHandler>();
