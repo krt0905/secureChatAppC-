@@ -4,6 +4,7 @@ using Chat.Server;
 using Chat.Server.Core;
 using Chat.Server.Core.Auth;
 using Chat.Server.Core.Groups;
+using Chat.Server.Core.Profiles;
 using Chat.Server.Handlers;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
@@ -35,13 +36,20 @@ public class GroupApprovalHandlerTests : IDisposable
         services.AddLogging();
         services.AddSingleton<IGroupInvitationRepository>(_invitations);
         services.AddSingleton<IAccountRepository>(_accounts);
+        // GROUP SYSTEM NOTIFICATIONS: the review handler resolves
+        // display names for the durable SYSTEM message via the
+        // profile repository (inert fake — empty profiles).
+        services.AddSingleton<IUserProfileRepository>(
+            new FakeUserProfileRepository());
         // M6-T3 (O3): the review handler publishes member_added push
         // events after an approved review commits. The publisher is
         // inert here (no sessions registered, empty fake repository).
         services.AddSingleton<GroupEventPublisher>(new GroupEventPublisher(
             new FakeGroupMessagingGroupRepository(),
+            new FakeMessageRepository(),
             new SessionManager(),
-            new GroupDeliveryCoordinator()));
+            new GroupDeliveryCoordinator(),
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<GroupEventPublisher>.Instance));
         services.AddSingleton<GroupListApprovalsHandler>();
         services.AddSingleton<GroupReviewInvitationHandler>();
         // Mirror ServerServiceConfig: the dispatcher resolves
