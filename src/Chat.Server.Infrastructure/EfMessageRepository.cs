@@ -779,6 +779,167 @@ public sealed class EfMessageRepository : IMessageRepository
         }
     }
 
+    // ------------------------------------------------------------------
+    // GROUP SYSTEM NOTIFICATIONS: durable group event records
+    // ------------------------------------------------------------------
+
+    /// <summary>
+    /// Persists a durable SYSTEM message in a live GROUP conversation
+    /// (GROUP SYSTEM NOTIFICATIONS). Same transaction shape as
+    /// <see cref="SaveGroupMessageAsync"/> (FOR SHARE lock on the live
+    /// GROUP row → idempotency probe → insert → COMMIT) but WITHOUT
+    /// the membership check: the caller is a management handler that
+    /// has already committed the membership change and only calls
+    /// this on the Success outcome. The row is written with
+    /// MessageType = "SYSTEM" so history queries can distinguish it
+    /// from member-authored TEXT/ATTACHMENT rows.
+    /// </summary>
+    public async Task<GroupSendAuthorization> SaveGroupSystemMessageAsync(
+        long conversationId,
+        long senderAccountId,
+        Guid operationId,
+        string text,
+        CancellationToken cancellationToken = default)
+    {
+        await using var context =
+            await _contextFactory.CreateDbContextAsync(cancellationToken);
+
+        await using IDbContextTransaction transaction =
+            await context.Database.BeginTransactionAsync(cancellationToken);
+
+        try
+        {
+            // FOR SHARE on a live GROUP row only — same linearization
+            // as member sends: a concurrent revocation/delete (FOR
+            // UPDATE) waits for this commit, and a delete that
+            // committed first makes the row lookup fail.
+            var lockedIds = await context.Database
+                .SqlQuery<long>($@"
+                    SELECT ""Id"" AS ""Value""
+                    FROM conversations
+                    WHERE ""Id"" = {conversationId}
+                      AND ""type"" = 'GROUP'
+                      AND ""deleted_at"" IS NULL
+                    FOR SHARE")
+                .ToListAsync(cancellationToken);
+
+            if (lockedIds.Count == 0)
+            {
+                await transaction.RollbackAsync(CancellationToken.None);
+                return new GroupSendAuthorization(
+                    GroupSendAuthorizationStatus.GroupNotFound, null);
+            }
+
+            // Idempotency probe FIRST (inside the transaction): a
+            // retry with the same (sender, operationId) returns the
+            // ORIGINAL row and never writes a second SYSTEM record.
+            var existing = await context.Messages
+                .AsNoTracking()
+                .Where(m =>
+                    m.SenderAccountId == senderAccountId &&
+                    m.OperationId == operationId)
+                .Select(m => new { m.Id, m.ConversationId, m.Content, m.CreatedAt })
+                .SingleOrDefaultAsync(cancellationToken);
+
+            if (existing is not null)
+            {
+                bool conflict =
+                    existing.Content != text ||
+                    (existing.ConversationId ?? conversationId) != conversationId;
+
+                await transaction.CommitAsync(cancellationToken);
+
+                return new GroupSendAuthorization(
+                    conflict
+                        ? GroupSendAuthorizationStatus.OperationConflict
+                        : GroupSendAuthorizationStatus.Duplicate,
+                    new SavedPrivateMessage(
+                        existing.Id,
+                        existing.ConversationId ?? conversationId,
+                        senderAccountId,
+                        existing.Content,
+                        existing.CreatedAt,
+                        WasDuplicate: true,
+                        IsConflict: conflict));
+            }
+
+            var message = new MessageEntity
+            {
+                // sender_account_id is NOT NULL — the actor's account
+                // id is the stable identity of the event (RULE: stable
+                // AccountId internally; the content carries display
+                // names only, never login usernames).
+                SenderAccountId = senderAccountId,
+                Content = text,
+                CreatedAt = DateTimeOffset.UtcNow,
+                ConversationId = conversationId,
+                OperationId = operationId,
+                MessageType = "SYSTEM"
+            };
+
+            context.Messages.Add(message);
+
+            try
+            {
+                await context.SaveChangesAsync(cancellationToken);
+            }
+            catch (DbUpdateException ex) when (IsUniqueViolation(ex))
+            {
+                // Lost a race against a concurrent retry with the
+                // same operationId — re-read the winner's row.
+                var winner = await context.Messages
+                    .AsNoTracking()
+                    .Where(m =>
+                        m.SenderAccountId == senderAccountId &&
+                        m.OperationId == operationId)
+                    .Select(m => new { m.Id, m.ConversationId, m.Content, m.CreatedAt })
+                    .SingleOrDefaultAsync(cancellationToken);
+
+                if (winner is null)
+                    throw;
+
+                bool winnerConflict =
+                    winner.Content != text ||
+                    (winner.ConversationId ?? conversationId) != conversationId;
+
+                await transaction.CommitAsync(cancellationToken);
+
+                return new GroupSendAuthorization(
+                    winnerConflict
+                        ? GroupSendAuthorizationStatus.OperationConflict
+                        : GroupSendAuthorizationStatus.Duplicate,
+                    new SavedPrivateMessage(
+                        winner.Id,
+                        winner.ConversationId ?? conversationId,
+                        senderAccountId,
+                        winner.Content,
+                        winner.CreatedAt,
+                        WasDuplicate: true,
+                        IsConflict: winnerConflict));
+            }
+
+            await transaction.CommitAsync(cancellationToken);
+
+            return new GroupSendAuthorization(
+                GroupSendAuthorizationStatus.Saved,
+                new SavedPrivateMessage(
+                    message.Id,
+                    message.ConversationId!.Value,
+                    message.SenderAccountId,
+                    message.Content,
+                    message.CreatedAt,
+                    WasDuplicate: false));
+        }
+        catch
+        {
+            // Any failure before COMMIT leaves the messages table
+            // exactly as it was — no partial state.
+            await transaction.RollbackAsync(CancellationToken.None);
+            return new GroupSendAuthorization(
+                GroupSendAuthorizationStatus.Failed, null);
+        }
+    }
+
     /// <summary>
     /// True when the DbUpdateException wraps a PostgreSQL unique
     /// violation (SQLSTATE 23505) — same mapping rule as
