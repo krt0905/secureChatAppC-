@@ -47,6 +47,12 @@ public partial class ConversationView : UserControl
         string HeaderText = "")
     {
         public AttachmentPreviewCard? AttachmentCard { get; init; }
+
+        /// <summary>GROUP SYSTEM NOTIFICATIONS: true for durable
+        /// SYSTEM rows (group event records). Rendered centered, gray,
+        /// semi-bold, no bubble border, no avatar, no sender label,
+        /// no reply/attachment actions.</summary>
+        public bool IsSystem { get; init; }
     }
 
     /// <summary>Username privacy (P0): presentation-only helper —
@@ -399,21 +405,28 @@ public partial class ConversationView : UserControl
             .Select(m =>
             {
                 bool isAttachment = m.Type == "ATTACHMENT";
+                // GROUP SYSTEM NOTIFICATIONS: durable SYSTEM rows are
+                // server-formatted event records — rendered centered
+                // and gray with no header, no bubble, no actions.
+                bool isSystem = m.Type == "SYSTEM";
                 string rendered = isAttachment ? $"📎 {m.Text}" : m.Text;
-                bool isOwn = string.Equals(
+                bool isOwn = !isSystem && string.Equals(
                     m.Sender, _myUsername, StringComparison.Ordinal);
 
                 // Username privacy (P0): the bubble header shows the
                 // sender's DISPLAY NAME (neutral fallback) — never the
                 // login username. The username is still used above for
-                // isOwn routing only.
-                string header = isOwn
-                    ? m.Created.ToLocalTime().ToString("HH:mm")
-                    : $"{ResolveDisplayName(m.SenderDisplay)} · {m.Created.ToLocalTime().ToString("HH:mm")}";
+                // isOwn routing only. SYSTEM rows carry no header.
+                string header = isSystem
+                    ? ""
+                    : isOwn
+                        ? m.Created.ToLocalTime().ToString("HH:mm")
+                        : $"{ResolveDisplayName(m.SenderDisplay)} · {m.Created.ToLocalTime().ToString("HH:mm")}";
 
                 return new ConversationLine(
                     m.Id, rendered, isOwn, isAttachment, header)
                 {
+                    IsSystem = isSystem,
                     AttachmentCard = isAttachment
                         ? CreateAttachmentCard(m.Id, m.Text)
                         : null,
@@ -625,15 +638,24 @@ public partial class ConversationView : UserControl
             .Select(m =>
             {
                 bool isAttachment = m.Type == "ATTACHMENT";
+                // GROUP SYSTEM NOTIFICATIONS: SYSTEM rows are event
+                // records — never gallery lines (no image/file/link
+                // extraction from their formatted text).
+                bool isSystem = m.Type == "SYSTEM";
                 string rendered = isAttachment ? $"📎 {m.Text}" : m.Text;
 
                 // Username privacy (P0): display name (neutral
-                // fallback) — never the login username.
-                string header =
-                    $"{ResolveDisplayName(m.SenderDisplay)} · {m.Created.ToLocalTime():HH:mm}";
+                // fallback) — never the login username. SYSTEM rows
+                // carry no header.
+                string header = isSystem
+                    ? ""
+                    : $"{ResolveDisplayName(m.SenderDisplay)} · {m.Created.ToLocalTime():HH:mm}";
 
                 return new ConversationLine(
-                    m.Id, rendered, IsOwn: false, isAttachment, header);
+                    m.Id, rendered, IsOwn: false, isAttachment, header)
+                {
+                    IsSystem = isSystem,
+                };
             })
             .ToList();
     }
@@ -676,19 +698,27 @@ public partial class ConversationView : UserControl
             return;
 
         bool isAttachment = messageType == "ATTACHMENT";
+        // GROUP SYSTEM NOTIFICATIONS: a live SYSTEM push carries the
+        // real persisted message id — the same row history will later
+        // return, so the id-based dedup above prevents duplicates.
+        bool isSystem = messageType == "SYSTEM";
         string rendered = isAttachment ? $"📎 {text}" : text;
-        bool isOwn = string.Equals(sender, _myUsername, StringComparison.Ordinal);
+        bool isOwn = !isSystem && string.Equals(sender, _myUsername, StringComparison.Ordinal);
 
         // Username privacy (P0): the bubble header shows the sender's
         // DISPLAY NAME (neutral fallback) — never the login username.
         // The username is still used above for isOwn routing only.
-        string header = isOwn
-            ? DateTimeOffset.Now.ToString("HH:mm")
-            : $"{ResolveDisplayName(senderDisplayName)} · {DateTimeOffset.Now:HH:mm}";
+        // SYSTEM rows carry no header.
+        string header = isSystem
+            ? ""
+            : isOwn
+                ? DateTimeOffset.Now.ToString("HH:mm")
+                : $"{ResolveDisplayName(senderDisplayName)} · {DateTimeOffset.Now:HH:mm}";
 
         _messages.Add(new ConversationLine(
             messageId, rendered, isOwn, isAttachment, header)
         {
+            IsSystem = isSystem,
             AttachmentCard = isAttachment
                 ? CreateAttachmentCard(messageId, text)
                 : null,
@@ -703,11 +733,17 @@ public partial class ConversationView : UserControl
 
     /// <summary>Single-ADMIN ownership model: renders a system
     /// notification (groups.event push — role_changed, member_added,
-    /// member_left, member_removed) as a centered, non-bubble row in
-    /// the CURRENT conversation. Display names are resolved by the
-    /// caller (RULE 15: the row never shows a login username).
-    /// Called by the host window for every groups.event whose
-    /// conversation id matches the open conversation.</summary>
+    /// member_left, member_removed) in the CURRENT conversation.
+    /// GROUP SYSTEM NOTIFICATIONS: this is now the FALLBACK path for
+    /// clients that did not receive the durable groups.received push
+    /// (e.g. a persistence failure server-side) — the row is still
+    /// rendered with the same centered gray SYSTEM style, but with a
+    /// synthetic id outside the real message space. The durable row
+    /// arrives via HandleLiveMessage with the real message id.
+    /// Display names are resolved by the caller (RULE 15: the row
+    /// never shows a login username). Called by the host window for
+    /// every groups.event whose conversation id matches the open
+    /// conversation.</summary>
     public void HandleSystemNotification(
         long? conversationId,
         string text)
@@ -726,7 +762,10 @@ public partial class ConversationView : UserControl
             rowId,
             text,
             IsOwn: false,
-            HeaderText: ""));
+            HeaderText: "")
+        {
+            IsSystem = true,
+        });
 
         MessagesList.ScrollIntoView(_messages[^1]);
     }
