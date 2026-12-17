@@ -30,6 +30,10 @@ public class GroupsCreateHandlerTests : IDisposable
         services.AddLogging();
         services.AddSingleton<IGroupRepository>(_groups);
         services.AddSingleton<IAccountRepository>(_accounts);
+        // GROUP SYSTEM NOTIFICATIONS: the publisher now persists the
+        // durable SYSTEM row through IMessageRepository (fake —
+        // records calls, never touches a database).
+        services.AddSingleton<IMessageRepository>(new FakeMessageRepository());
         // Round 5 issue 2: GroupsCreateHandler now publishes a single
         // MemberAdded event after a successful create-with-members, so
         // the publisher and its dependencies must be resolvable.
@@ -487,6 +491,15 @@ public class GroupsCreateHandlerTests : IDisposable
             long conversationId, long adminId, long targetId, string newRole,
             CancellationToken cancellationToken = default)
             => throw new NotSupportedException();
+
+        
+        public Task<GroupManagementOutcome> TransferAdminAsync(
+            long conversationId, long callerAccountId, long successorAccountId,
+            bool leaveAfterTransfer,
+            CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+
+
 
         public Task<GroupManagementOutcome> DeleteGroupAsync(
             long conversationId, long adminId,
