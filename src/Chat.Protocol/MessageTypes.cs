@@ -241,6 +241,33 @@ public static class MessageTypes
     public const string GroupsDelete = "groups.delete";
     public const string GroupsManagementResult = "groups.management_result";
 
+    // Single-ADMIN ownership model: explicit ownership transfer.
+    // groups.transfer_admin — the current ACTIVE ADMIN transfers
+    // ownership to an ACTIVE MEMBER (old ADMIN → MEMBER, successor →
+    // ADMIN, atomic). With LeaveAfterTransfer=true the old ADMIN also
+    // leaves in the SAME transaction (transfer-and-leave). Responds
+    // with the existing groups.management_result.
+    public const string GroupsTransferAdmin = "groups.transfer_admin";
+
+    // Group bans (approved decision: the sole ADMIN bans/unbans users
+    // from a specific group). The ban INSERT and the target's
+    // membership end are written atomically; a banned user cannot be
+    // re-added or re-join while the ban is active. Unbanning sets
+    // unbanned_at and preserves the ban history row; the target is
+    // NOT re-added automatically.
+    // groups.ban            — an ACTIVE ADMIN bans a user by username
+    //                         (optional reason, max 500 chars).
+    // groups.unban          — an ACTIVE ADMIN lifts an ACTIVE ban.
+    // groups.list_bans      — list the ACTIVE bans of one live GROUP
+    //                         (ACTIVE members only).
+    // groups.ban_result     — single response type for ban/unban.
+    // groups.list_bans_result — response: the ban list or an error.
+    public const string GroupsBan = "groups.ban";
+    public const string GroupsUnban = "groups.unban";
+    public const string GroupsListBans = "groups.list_bans";
+    public const string GroupsBanResult = "groups.ban_result";
+    public const string GroupsListBansResult = "groups.list_bans_result";
+
     // Group management push events (M6-T3, O3 — deferred from M5-T6).
     // groups.event — server-push event to ONLINE ACTIVE members after
     //                a successful group-management DB commit: member
