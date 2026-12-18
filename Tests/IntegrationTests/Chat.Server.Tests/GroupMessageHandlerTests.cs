@@ -740,6 +740,26 @@ internal sealed class FakeGroupMessagingGroupRepository : IGroupRepository
         CancellationToken cancellationToken = default)
         => throw new InvalidOperationException("management not supported by fake");
 
+    public Task<GroupManagementOutcome> TransferAdminAsync(
+        long conversationId, long callerAccountId, long successorAccountId,
+        bool leaveAfterTransfer,
+        CancellationToken cancellationToken = default)
+    {
+        LastTransferCall = (
+            conversationId, callerAccountId, successorAccountId,
+            leaveAfterTransfer);
+        return Task.FromResult(TransferOutcome);
+    }
+
+    /// <summary>Single-ADMIN ownership tests: the outcome the fake
+    /// returns for TransferAdminAsync and the last recorded call
+    /// (conversationId, callerId, successorId, leaveAfterTransfer).</summary>
+    public GroupManagementOutcome TransferOutcome { get; set; }
+        = GroupManagementOutcome.Failed;
+
+    public (long ConversationId, long CallerId, long SuccessorId,
+        bool LeaveAfterTransfer)? LastTransferCall { get; private set; }
+
     public Task<GroupManagementOutcome> DeleteGroupAsync(
         long conversationId, long adminId,
         CancellationToken cancellationToken = default)
@@ -758,6 +778,26 @@ internal sealed class FakeGroupMessagingGroupRepository : IGroupRepository
         long conversationId, long callerAccountId,
         CancellationToken cancellationToken = default)
         => throw new InvalidOperationException("management not supported by fake");
+
+    public Task<GroupManagementOutcome> BanMemberAsync(
+        long conversationId, long callerAccountId, long targetAccountId,
+        string? reason, CancellationToken cancellationToken = default)
+        => throw new InvalidOperationException("management not supported by fake");
+
+    public Task<GroupManagementOutcome> UnbanMemberAsync(
+        long conversationId, long callerAccountId, long targetAccountId,
+        CancellationToken cancellationToken = default)
+        => throw new InvalidOperationException("management not supported by fake");
+
+    public Task<IReadOnlyList<GroupBanDetail>?> ListBansAsync(
+        long conversationId, long callerAccountId,
+        CancellationToken cancellationToken = default)
+        => throw new InvalidOperationException("management not supported by fake");
+
+    public Task<bool> IsBannedAsync(
+        long conversationId, long accountId,
+        CancellationToken cancellationToken = default)
+        => Task.FromResult(false);
 }
 
 /// <summary>Dictionary-backed IAccountRepository fake for the M5-T4
