@@ -702,6 +702,28 @@ public sealed class EfMessageRepository : IMessageRepository
                     GroupSendAuthorizationStatus.NotMember, null);
             }
 
+            // Ban enforcement (approved ban decision): a banned user
+            // is never an ACTIVE member (the ban ends the membership
+            // atomically under the FOR UPDATE revocation lock, which
+            // conflicts with this FOR SHARE lock), so the membership
+            // check above already rejects them. The explicit check
+            // below is defense in depth against any future path that
+            // ends a membership without the ban-aware gate.
+            bool senderBanned = await context.GroupBans
+                .AsNoTracking()
+                .AnyAsync(
+                    b => b.ConversationId == conversationId &&
+                         b.BannedAccountId == senderAccountId &&
+                         b.UnbannedAt == null,
+                    cancellationToken);
+
+            if (senderBanned)
+            {
+                await transaction.RollbackAsync(CancellationToken.None);
+                return new GroupSendAuthorization(
+                    GroupSendAuthorizationStatus.NotMember, null);
+            }
+
             var message = new MessageEntity
             {
                 SenderAccountId = senderAccountId,
