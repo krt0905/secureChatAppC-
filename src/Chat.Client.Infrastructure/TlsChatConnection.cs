@@ -754,6 +754,98 @@ public sealed class TlsChatConnection : IChatTransport
     }
 
     /// <summary>
+    /// Sends groups.transfer_admin and awaits the correlated
+    /// groups.management_result (15 s timeout). Single-ADMIN
+    /// ownership model: the current ACTIVE ADMIN transfers ownership
+    /// to an ACTIVE MEMBER (atomic swap). When
+    /// <paramref name="leaveAfterTransfer"/> is true the old ADMIN
+    /// also leaves in the same server-side transaction.
+    /// NOTE: the response type is groups.management_result, which is
+    /// ALREADY in the ReceiveLoopAsync pending-response whitelist —
+    /// no new entry is needed (and none must be added for the
+    /// unsolicited groups.event pushes).
+    /// </summary>
+    public async Task<Contracts.GroupManagementResult> TransferGroupAdminAsync(
+        long conversationId,
+        string targetUsername,
+        bool leaveAfterTransfer = false,
+        CancellationToken cancellationToken = default)
+    {
+        ChatMessage response = await SendProfileRequestAsync(
+            MessageTypes.GroupsTransferAdmin,
+            new Contracts.GroupsTransferAdminRequest(
+                conversationId, targetUsername, leaveAfterTransfer),
+            cancellationToken);
+
+        return response.GetPayload<Contracts.GroupManagementResult>()
+            ?? new Contracts.GroupManagementResult(
+                false, "unavailable", "Empty response from server.");
+    }
+
+    /// <summary>
+    /// Sends groups.ban and awaits the correlated groups.ban_result
+    /// (15 s timeout). Approved ban decision: only an ACTIVE ADMIN may
+    /// ban; the ban INSERT and the target's membership end are atomic
+    /// server-side. The optional reason is trimmed server-side (max
+    /// 500 chars).
+    /// </summary>
+    public async Task<Contracts.GroupManagementResult> BanGroupMemberAsync(
+        long conversationId,
+        string targetUsername,
+        string? reason = null,
+        CancellationToken cancellationToken = default)
+    {
+        ChatMessage response = await SendProfileRequestAsync(
+            MessageTypes.GroupsBan,
+            new Contracts.GroupsBanRequest(conversationId, targetUsername, reason),
+            cancellationToken);
+
+        return response.GetPayload<Contracts.GroupManagementResult>()
+            ?? new Contracts.GroupManagementResult(
+                false, "unavailable", "Empty response from server.");
+    }
+
+    /// <summary>
+    /// Sends groups.unban and awaits the correlated groups.ban_result
+    /// (15 s timeout). Only an ACTIVE ADMIN may unban; the target is
+    /// NOT re-added as a member afterwards.
+    /// </summary>
+    public async Task<Contracts.GroupManagementResult> UnbanGroupMemberAsync(
+        long conversationId,
+        string targetUsername,
+        CancellationToken cancellationToken = default)
+    {
+        ChatMessage response = await SendProfileRequestAsync(
+            MessageTypes.GroupsUnban,
+            new Contracts.GroupsUnbanRequest(conversationId, targetUsername),
+            cancellationToken);
+
+        return response.GetPayload<Contracts.GroupManagementResult>()
+            ?? new Contracts.GroupManagementResult(
+                false, "unavailable", "Empty response from server.");
+    }
+
+    /// <summary>
+    /// Sends groups.list_bans and awaits the correlated
+    /// groups.list_bans_result (15 s timeout). Only an ACTIVE member
+    /// of the group may list its ACTIVE bans.
+    /// </summary>
+    public async Task<Contracts.GroupsListBansResult> ListGroupBansAsync(
+        long conversationId,
+        CancellationToken cancellationToken = default)
+    {
+        ChatMessage response = await SendProfileRequestAsync(
+            MessageTypes.GroupsListBans,
+            new Contracts.GroupsListBansRequest(conversationId),
+            cancellationToken);
+
+        return response.GetPayload<Contracts.GroupsListBansResult>()
+            ?? new Contracts.GroupsListBansResult(
+                false, "unavailable", "Empty response from server.",
+                "", []);
+    }
+
+    /// <summary>
     /// Requests a single-use avatar upload token (M3-T4). The token
     /// response is correlated by RequestId like the profile flow.
     /// </summary>
@@ -1185,6 +1277,14 @@ public sealed class TlsChatConnection : IChatTransport
                     message.Type == MessageTypes.GroupsListResult ||
                     message.Type == MessageTypes.GroupsMembersResult ||
                     message.Type == MessageTypes.GroupsAddMemberResult ||
+                    // Approved ban decision: groups.ban_result and
+                    // groups.list_bans_result are solicited responses
+                    // to groups.ban, groups.unban and groups.list_bans.
+                    // Without these entries the server's success
+                    // responses fell through to MessageReceived and
+                    // every ban call timed out client-side (15 s).
+                    message.Type == MessageTypes.GroupsBanResult ||
+                    message.Type == MessageTypes.GroupsListBansResult ||
                     message.Type == MessageTypes.PrivateUnreadCountResult)
                 {
                     if (_pendingProfile.TryGetValue(
