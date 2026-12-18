@@ -485,6 +485,15 @@ internal sealed partial class Round3GroupFake : IGroupRepository
         CancellationToken cancellationToken = default)
         => throw new NotSupportedException();
 
+    
+        public Task<GroupManagementOutcome> TransferAdminAsync(
+            long conversationId, long callerAccountId, long successorAccountId,
+            bool leaveAfterTransfer,
+            CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+
+
+
     public Task<GroupManagementOutcome> DeleteGroupAsync(
         long conversationId, long adminId, CancellationToken cancellationToken = default)
         => throw new NotSupportedException();
@@ -516,4 +525,24 @@ internal sealed partial class Round3GroupFake : IGroupRepository
 
         return Task.FromResult(MemberDetailsResult);
     }
+
+    public Task<GroupManagementOutcome> BanMemberAsync(
+        long conversationId, long callerAccountId, long targetAccountId,
+        string? reason, CancellationToken cancellationToken = default)
+        => throw new NotSupportedException();
+
+    public Task<GroupManagementOutcome> UnbanMemberAsync(
+        long conversationId, long callerAccountId, long targetAccountId,
+        CancellationToken cancellationToken = default)
+        => throw new NotSupportedException();
+
+    public Task<IReadOnlyList<GroupBanDetail>?> ListBansAsync(
+        long conversationId, long callerAccountId,
+        CancellationToken cancellationToken = default)
+        => throw new NotSupportedException();
+
+    public Task<bool> IsBannedAsync(
+        long conversationId, long accountId,
+        CancellationToken cancellationToken = default)
+        => Task.FromResult(false);
 }
