@@ -837,6 +837,33 @@ namespace Chat.Server.Infrastructure.Migrations
                     b.Navigation("Attachments");
                 });
 
+            modelBuilder.Entity("Chat.Server.Infrastructure.GroupBanEntity", b =>
+                {
+                    b.HasOne("Chat.Server.Infrastructure.AccountEntity", "BannedAccount")
+                        .WithMany()
+                        .HasForeignKey("BannedAccountId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Chat.Server.Infrastructure.AccountEntity", "BannedByAccount")
+                        .WithMany()
+                        .HasForeignKey("BannedByAccountId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Chat.Server.Infrastructure.ConversationEntity", "Conversation")
+                        .WithMany()
+                        .HasForeignKey("ConversationId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("BannedAccount");
+
+                    b.Navigation("BannedByAccount");
+
+                    b.Navigation("Conversation");
+                });
+
             modelBuilder.Entity("Chat.Server.Infrastructure.ConversationHideEntity", b =>
                 {
                     b.Property<long>("ConversationId")
@@ -856,6 +883,60 @@ namespace Chat.Server.Infrastructure.Migrations
                     b.HasIndex("UserId");
 
                     b.ToTable("conversation_hides", "public");
+                });
+
+            modelBuilder.Entity("Chat.Server.Infrastructure.GroupBanEntity", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityAlwaysColumn(b.Property<long>("Id"));
+
+                    b.Property<long>("BannedAccountId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("banned_account_id");
+
+                    b.Property<long>("BannedByAccountId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("banned_by_account_id");
+
+                    b.Property<DateTimeOffset>("BannedAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("banned_at");
+
+                    b.Property<long>("ConversationId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("conversation_id");
+
+                    b.Property<string>("Reason")
+                        .HasColumnType("varchar(500)")
+                        .HasColumnName("reason");
+
+                    b.Property<DateTimeOffset?>("UnbannedAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("unbanned_at");
+
+                    b.Property<long?>("UnbannedByAccountId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("unbanned_by_account_id");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("BannedAccountId")
+                        .HasDatabaseName("IX_group_bans_banned_account_id");
+
+                    b.HasIndex("ConversationId", "BannedAccountId")
+                        .IsUnique()
+                        .HasDatabaseName("UX_group_bans_active")
+                        .HasFilter("unbanned_at IS NULL");
+
+                    b.ToTable("group_bans", "public", t =>
+                        {
+                            t.HasCheckConstraint("CK_group_bans_no_self", "banned_account_id <> banned_by_account_id");
+
+                            t.HasCheckConstraint("CK_group_bans_unban_metadata", "(unbanned_at IS NULL AND unbanned_by_account_id IS NULL) OR (unbanned_at IS NOT NULL AND unbanned_by_account_id IS NOT NULL)");
+                        });
                 });
 #pragma warning restore 612, 618
         }
