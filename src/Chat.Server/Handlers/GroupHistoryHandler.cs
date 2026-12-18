@@ -151,6 +151,20 @@ public class GroupHistoryHandler : MessageHandlerBase
                 return;
             }
 
+            // Ban enforcement (approved ban decision): a banned user
+            // is never an ACTIVE member (the ban ends the membership
+            // atomically), so the checks above already reject them —
+            // the explicit IsBannedAsync check below is defense in
+            // depth for the history path.
+            if (await _groups.IsBannedAsync(
+                    request.ConversationId, caller.Id, context.CancellationToken))
+            {
+                SendResult(context, message.RequestId,
+                    false, Contracts.GroupHistoryStatus.NotMember,
+                    "Only active group members can read messages.", []);
+                return;
+            }
+
             // Round 7.4: the caller's per-user history deletion
             // boundary (same semantics as the PRIVATE history —
             // messages with Id <= the boundary are never returned to
