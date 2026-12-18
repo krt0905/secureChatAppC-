@@ -141,11 +141,24 @@ public static class ServerServiceConfig
 
         // M5-T6: group management & membership revocation (one message
         // type each — groups.leave, groups.remove_member,
-        // groups.set_role, groups.delete).
+        // groups.set_role, groups.delete). Single-ADMIN ownership
+        // model: groups.set_role is disabled (unsupported_operation);
+        // ownership changes via groups.transfer_admin.
         services.AddSingleton<GroupLeaveHandler>();
         services.AddSingleton<GroupRemoveMemberHandler>();
         services.AddSingleton<GroupSetRoleHandler>();
         services.AddSingleton<GroupDeleteHandler>();
+
+        // Single-ADMIN ownership model: explicit ownership transfer
+        // (one message type — groups.transfer_admin).
+        services.AddSingleton<GroupsTransferAdminHandler>();
+
+        // Approved ban decision: the sole ADMIN bans/unbans users from
+        // a specific group (one message type each — groups.ban,
+        // groups.unban, groups.list_bans).
+        services.AddSingleton<GroupBanHandler>();
+        services.AddSingleton<GroupUnbanHandler>();
+        services.AddSingleton<GroupsListBansHandler>();
 
         // M6-T3 (O3): post-commit push events for group-management
         // operations. Singleton — stateless over the repositories and
@@ -233,6 +246,10 @@ public static class ServerServiceConfig
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<GroupRemoveMemberHandler>());
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<GroupSetRoleHandler>());
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<GroupDeleteHandler>());
+        services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<GroupsTransferAdminHandler>());
+        services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<GroupBanHandler>());
+        services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<GroupUnbanHandler>());
+        services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<GroupsListBansHandler>());
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<AvatarUploadTokenMessageHandler>());
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<AvatarDownloadTokenMessageHandler>());
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<FileUploadTokenMessageHandler>());
