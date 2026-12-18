@@ -1417,6 +1417,20 @@ public sealed class EfGroupRepository : IGroupRepository, IGroupInvitationReposi
             if (activeMembers >= GroupRules.MaxMembers)
                 return GroupApprovalStatus.GroupFull;
 
+            // Ban enforcement (approved ban decision): a user with an
+            // ACTIVE ban in this group cannot (re-)join via invitation
+            // approval until the ADMIN lifts the ban.
+            bool targetBanned = await context.GroupBans
+                .AsNoTracking()
+                .AnyAsync(
+                    b => b.ConversationId == conversationId &&
+                         b.BannedAccountId == invitation.TargetUserId &&
+                         b.UnbannedAt == null,
+                    cancellationToken);
+
+            if (targetBanned)
+                return GroupApprovalStatus.InvalidState;
+
             // Step 5: conditional UPDATE to APPROVED with reviewer
             // metadata and the admin's history-sharing choice.
             int affected = await context.GroupJoinRequests
@@ -1434,12 +1448,23 @@ public sealed class EfGroupRepository : IGroupRepository, IGroupInvitationReposi
 
             // Step 6: the membership row — SAME transaction, so
             // APPROVED-without-membership and membership-without-
-            // APPROVED are both impossible. history_access_from per
-            // decision M5-T3-D02: group created_at when history is
-            // shared, else the new membership's joined_at. Rejoin
-            // always creates a NEW interval (old rows are never
-            // reactivated — UX_conversation_members_active would
-            // also reject that).
+            // APPROVED are both impossible. History policy C: a
+            // RE-ADDED member (any prior CLOSED membership interval)
+            // gets the COMPLETE group history (group created_at),
+            // including messages sent while they were not a member.
+            // First-time members keep M5-T3-D02 semantics: group
+            // created_at when history is shared, else the new
+            // membership's joined_at. Rejoin always creates a NEW
+            // interval (old rows are never reactivated —
+            // UX_conversation_members_active would also reject that).
+            bool hasPriorMembership = await context.ConversationMembers
+                .AsNoTracking()
+                .AnyAsync(
+                    cm => cm.ConversationId == conversationId &&
+                          cm.AccountId == invitation.TargetUserId &&
+                          cm.LeftAt != null,
+                    cancellationToken);
+
             context.ConversationMembers.Add(new ConversationMemberEntity
             {
                 ConversationId = conversationId,
@@ -1447,7 +1472,7 @@ public sealed class EfGroupRepository : IGroupRepository, IGroupInvitationReposi
                 Role = RoleMember,
                 JoinedAt = now,
                 LeftAt = null,
-                HistoryAccessFrom = shareAllHistory
+                HistoryAccessFrom = hasPriorMembership || shareAllHistory
                     ? groupEntity.CreatedAt
                     : now,
                 LastReadMessageId = null
@@ -1698,6 +1723,23 @@ public sealed class EfGroupRepository : IGroupRepository, IGroupInvitationReposi
                 return GroupManagementOutcome.TargetNotFound;
             }
 
+            // Ban enforcement (approved ban decision): a user with an
+            // ACTIVE ban in this group cannot be re-added until the
+            // ADMIN lifts the ban.
+            bool targetBanned = await context.GroupBans
+                .AsNoTracking()
+                .AnyAsync(
+                    b => b.ConversationId == conversationId &&
+                         b.BannedAccountId == targetAccountId &&
+                         b.UnbannedAt == null,
+                    cancellationToken);
+
+            if (targetBanned)
+            {
+                await transaction.RollbackAsync(CancellationToken.None);
+                return GroupManagementOutcome.InvalidRequest;
+            }
+
             // MaxMembers capacity check. Under the conversation-row
             // lock this count-then-insert sequence is race-free: any
             // concurrent add blocks on the row lock until this
@@ -1733,6 +1775,26 @@ public sealed class EfGroupRepository : IGroupRepository, IGroupInvitationReposi
                           cm.HistoryAccessFrom == null,
                     cancellationToken);
 
+            // History policy C (approved decision): a RE-ADDED member
+            // (any prior CLOSED membership interval exists) gets access
+            // to the COMPLETE group history — including messages sent
+            // while they were not a member — regardless of the
+            // creator's history-sharing choice. A first-time member
+            // keeps the M5-T3-D02 semantics (group created_at when the
+            // group shares all history, else the new joined_at).
+            bool hasPriorMembership = await context.ConversationMembers
+                .AsNoTracking()
+                .AnyAsync(
+                    cm => cm.ConversationId == conversationId &&
+                          cm.AccountId == targetAccountId &&
+                          cm.LeftAt != null,
+                    cancellationToken);
+
+            DateTimeOffset historyAccessFrom =
+                hasPriorMembership || creatorSharesAllHistory
+                    ? groupEntity.CreatedAt
+                    : now;
+
             context.ConversationMembers.Add(new ConversationMemberEntity
             {
                 ConversationId = conversationId,
@@ -1740,9 +1802,7 @@ public sealed class EfGroupRepository : IGroupRepository, IGroupInvitationReposi
                 Role = RoleMember,
                 JoinedAt = now,
                 LeftAt = null,
-                HistoryAccessFrom = creatorSharesAllHistory
-                    ? groupEntity.CreatedAt
-                    : now,
+                HistoryAccessFrom = historyAccessFrom,
                 LastReadMessageId = null
             });
 
@@ -1829,5 +1889,342 @@ public sealed class EfGroupRepository : IGroupRepository, IGroupInvitationReposi
             .ToListAsync(cancellationToken);
 
         return members;
+    }
+
+    /// <inheritdoc />
+    public async Task<GroupManagementOutcome> BanMemberAsync(
+        long conversationId,
+        long callerAccountId,
+        long targetAccountId,
+        string? reason,
+        CancellationToken cancellationToken = default)
+    {
+        if (callerAccountId == targetAccountId)
+        {
+            // Banning yourself is semantically invalid — leave the
+            // group instead (O1).
+            return GroupManagementOutcome.InvalidRequest;
+        }
+
+        string? normalizedReason = string.IsNullOrWhiteSpace(reason)
+            ? null
+            : reason.Trim();
+
+        if (normalizedReason is { Length: > 500 })
+            return GroupManagementOutcome.InvalidRequest;
+
+        return await _delivery.WithRevocationGateAsync(
+            conversationId,
+            async () => await BanMemberCoreAsync(
+                conversationId, callerAccountId, targetAccountId,
+                normalizedReason, cancellationToken),
+            cancellationToken);
+    }
+
+    private async Task<GroupManagementOutcome> BanMemberCoreAsync(
+        long conversationId,
+        long callerAccountId,
+        long targetAccountId,
+        string? reason,
+        CancellationToken cancellationToken)
+    {
+        await using var context =
+            await _contextFactory.CreateDbContextAsync(cancellationToken);
+
+        await using IDbContextTransaction transaction =
+            await context.Database.BeginTransactionAsync(cancellationToken);
+
+        try
+        {
+            // Same serialization point and lock order as every other
+            // membership-mutating operation: conversations row FOR
+            // UPDATE FIRST, then validate, then write.
+            if (!await LockLiveGroupAsync(
+                    context, conversationId, cancellationToken))
+            {
+                await transaction.RollbackAsync(CancellationToken.None);
+                return GroupManagementOutcome.GroupNotFound;
+            }
+
+            // Only an ACTIVE ADMIN may ban (sole-ADMIN ownership
+            // model — the approved ban decision).
+            var adminMembership = await context.ConversationMembers
+                .AsNoTracking()
+                .SingleOrDefaultAsync(
+                    cm => cm.ConversationId == conversationId &&
+                          cm.AccountId == callerAccountId &&
+                          cm.LeftAt == null,
+                    cancellationToken);
+
+            if (adminMembership is null)
+            {
+                await transaction.RollbackAsync(CancellationToken.None);
+                return GroupManagementOutcome.NotMember;
+            }
+
+            if (adminMembership.Role != RoleAdmin)
+            {
+                await transaction.RollbackAsync(CancellationToken.None);
+                return GroupManagementOutcome.NotAdmin;
+            }
+
+            // The target account must exist.
+            bool targetExists = await context.Accounts
+                .AsNoTracking()
+                .AnyAsync(a => a.Id == targetAccountId, cancellationToken);
+
+            if (!targetExists)
+            {
+                await transaction.RollbackAsync(CancellationToken.None);
+                return GroupManagementOutcome.TargetNotFound;
+            }
+
+            // An already-ACTIVE ban for the same (group, account)
+            // pair is rejected — UX_group_bans_active would also
+            // reject the duplicate INSERT.
+            bool alreadyBanned = await context.GroupBans
+                .AsNoTracking()
+                .AnyAsync(
+                    b => b.ConversationId == conversationId &&
+                         b.BannedAccountId == targetAccountId &&
+                         b.UnbannedAt == null,
+                    cancellationToken);
+
+            if (alreadyBanned)
+            {
+                await transaction.RollbackAsync(CancellationToken.None);
+                return GroupManagementOutcome.InvalidRequest;
+            }
+
+            // Another ACTIVE ADMIN cannot be banned (that could
+            // orphan the group's administration under the
+            // single-ADMIN model).
+            bool targetIsAdmin = await context.ConversationMembers
+                .AsNoTracking()
+                .AnyAsync(
+                    cm => cm.ConversationId == conversationId &&
+                          cm.AccountId == targetAccountId &&
+                          cm.Role == RoleAdmin &&
+                          cm.LeftAt == null,
+                    cancellationToken);
+
+            if (targetIsAdmin)
+            {
+                await transaction.RollbackAsync(CancellationToken.None);
+                return GroupManagementOutcome.InvalidRequest;
+            }
+
+            DateTimeOffset now = DateTimeOffset.UtcNow;
+
+            // The ban INSERT and the membership end are ONE atomic
+            // write: either both commit or neither does. A banned
+            // user is therefore never left as an ACTIVE member.
+            var targetMembership = await context.ConversationMembers
+                .SingleOrDefaultAsync(
+                    cm => cm.ConversationId == conversationId &&
+                          cm.AccountId == targetAccountId &&
+                          cm.LeftAt == null,
+                    cancellationToken);
+
+            if (targetMembership is not null)
+            {
+                targetMembership.LeftAt = now;
+            }
+
+            context.GroupBans.Add(new GroupBanEntity
+            {
+                ConversationId = conversationId,
+                BannedAccountId = targetAccountId,
+                BannedByAccountId = callerAccountId,
+                BannedAt = now,
+                Reason = reason,
+                UnbannedAt = null,
+                UnbannedByAccountId = null
+            });
+
+            try
+            {
+                await context.SaveChangesAsync(cancellationToken);
+            }
+            catch (DbUpdateException ex) when (IsUniqueViolation(ex))
+            {
+                // Backstop: UX_group_bans_active rejected a
+                // concurrent duplicate ACTIVE ban.
+                await transaction.RollbackAsync(CancellationToken.None);
+                return GroupManagementOutcome.InvalidRequest;
+            }
+
+            // COMMIT while the delivery gate is held (O5): after this
+            // commit no delivery pass can see the banned user as
+            // ACTIVE.
+            await transaction.CommitAsync(cancellationToken);
+
+            return GroupManagementOutcome.Success;
+        }
+        catch
+        {
+            // Any storage failure before COMMIT leaves memberships
+            // and bans exactly as they were.
+            await transaction.RollbackAsync(CancellationToken.None);
+            return GroupManagementOutcome.Failed;
+        }
+    }
+
+    /// <inheritdoc />
+    public async Task<GroupManagementOutcome> UnbanMemberAsync(
+        long conversationId,
+        long callerAccountId,
+        long targetAccountId,
+        CancellationToken cancellationToken = default)
+    {
+        return await _delivery.WithRevocationGateAsync(
+            conversationId,
+            async () => await UnbanMemberCoreAsync(
+                conversationId, callerAccountId, targetAccountId,
+                cancellationToken),
+            cancellationToken);
+    }
+
+    private async Task<GroupManagementOutcome> UnbanMemberCoreAsync(
+        long conversationId,
+        long callerAccountId,
+        long targetAccountId,
+        CancellationToken cancellationToken)
+    {
+        await using var context =
+            await _contextFactory.CreateDbContextAsync(cancellationToken);
+
+        await using IDbContextTransaction transaction =
+            await context.Database.BeginTransactionAsync(cancellationToken);
+
+        try
+        {
+            if (!await LockLiveGroupAsync(
+                    context, conversationId, cancellationToken))
+            {
+                await transaction.RollbackAsync(CancellationToken.None);
+                return GroupManagementOutcome.GroupNotFound;
+            }
+
+            // Only an ACTIVE ADMIN may unban.
+            var adminMembership = await context.ConversationMembers
+                .AsNoTracking()
+                .SingleOrDefaultAsync(
+                    cm => cm.ConversationId == conversationId &&
+                          cm.AccountId == callerAccountId &&
+                          cm.LeftAt == null,
+                    cancellationToken);
+
+            if (adminMembership is null)
+            {
+                await transaction.RollbackAsync(CancellationToken.None);
+                return GroupManagementOutcome.NotMember;
+            }
+
+            if (adminMembership.Role != RoleAdmin)
+            {
+                await transaction.RollbackAsync(CancellationToken.None);
+                return GroupManagementOutcome.NotAdmin;
+            }
+
+            // The newest ACTIVE ban for the (group, account) pair.
+            var activeBan = await context.GroupBans
+                .Where(b => b.ConversationId == conversationId &&
+                            b.BannedAccountId == targetAccountId &&
+                            b.UnbannedAt == null)
+                .SingleOrDefaultAsync(cancellationToken);
+
+            if (activeBan is null)
+            {
+                await transaction.RollbackAsync(CancellationToken.None);
+                return GroupManagementOutcome.InvalidRequest;
+            }
+
+            activeBan.UnbannedAt = DateTimeOffset.UtcNow;
+            activeBan.UnbannedByAccountId = callerAccountId;
+
+            await context.SaveChangesAsync(cancellationToken);
+
+            await transaction.CommitAsync(cancellationToken);
+
+            return GroupManagementOutcome.Success;
+        }
+        catch
+        {
+            await transaction.RollbackAsync(CancellationToken.None);
+            return GroupManagementOutcome.Failed;
+        }
+    }
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<GroupBanDetail>?>
+        ListBansAsync(
+            long conversationId,
+            long callerAccountId,
+            CancellationToken cancellationToken = default)
+    {
+        await using var context =
+            await _contextFactory.CreateDbContextAsync(cancellationToken);
+
+        // Authorization first: the caller must be an ACTIVE member of
+        // a live GROUP. Non-members, former members and PRIVATE or
+        // soft-deleted conversations all yield null (no enumeration).
+        bool liveGroup = await context.Conversations
+            .AsNoTracking()
+            .AnyAsync(
+                c => c.Id == conversationId &&
+                     c.Type == TypeGroup &&
+                     c.DeletedAt == null,
+                cancellationToken);
+
+        if (!liveGroup)
+            return null;
+
+        bool callerIsActive = await context.ConversationMembers
+            .AsNoTracking()
+            .AnyAsync(
+                cm => cm.ConversationId == conversationId &&
+                      cm.AccountId == callerAccountId &&
+                      cm.LeftAt == null,
+                cancellationToken);
+
+        if (!callerIsActive)
+            return null;
+
+        // Public data only: username, display name, reason, banned-at.
+        List<GroupBanDetail> bans = await context.GroupBans
+            .AsNoTracking()
+            .Where(b => b.ConversationId == conversationId &&
+                        b.UnbannedAt == null)
+            .OrderByDescending(b => b.BannedAt)
+            .Select(b => new GroupBanDetail(
+                b.BannedAccount.Username,
+                context.UserProfiles
+                    .Where(p => p.UserId == b.BannedAccountId)
+                    .Select(p => p.DisplayName)
+                    .FirstOrDefault() ?? string.Empty,
+                b.Reason,
+                b.BannedAt))
+            .ToListAsync(cancellationToken);
+
+        return bans;
+    }
+
+    /// <inheritdoc />
+    public async Task<bool> IsBannedAsync(
+        long conversationId,
+        long accountId,
+        CancellationToken cancellationToken = default)
+    {
+        await using var context =
+            await _contextFactory.CreateDbContextAsync(cancellationToken);
+
+        return await context.GroupBans
+            .AsNoTracking()
+            .AnyAsync(
+                b => b.ConversationId == conversationId &&
+                     b.BannedAccountId == accountId &&
+                     b.UnbannedAt == null,
+                cancellationToken);
     }
 }
