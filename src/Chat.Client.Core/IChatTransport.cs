@@ -401,6 +401,53 @@ public interface IChatTransport : IAsyncDisposable
         CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Sends groups.transfer_admin and awaits the correlated
+    /// groups.management_result (15 s timeout). Single-ADMIN
+    /// ownership model: the current ACTIVE ADMIN transfers ownership
+    /// to an ACTIVE MEMBER (atomic swap). When
+    /// <paramref name="leaveAfterTransfer"/> is true the old ADMIN
+    /// also leaves in the same server-side transaction.
+    /// </summary>
+    Task<Contracts.GroupManagementResult> TransferGroupAdminAsync(
+        long conversationId,
+        string targetUsername,
+        bool leaveAfterTransfer = false,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Sends groups.ban and awaits the correlated groups.ban_result
+    /// (15 s timeout). Approved ban decision: only an ACTIVE ADMIN may
+    /// ban; the ban INSERT and the target's membership end are atomic
+    /// server-side; a banned user cannot be re-added or re-join while
+    /// the ban is active. The optional reason is trimmed server-side
+    /// (max 500 chars).
+    /// </summary>
+    Task<Contracts.GroupManagementResult> BanGroupMemberAsync(
+        long conversationId,
+        string targetUsername,
+        string? reason = null,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Sends groups.unban and awaits the correlated groups.ban_result
+    /// (15 s timeout). Only an ACTIVE ADMIN may unban; the target is
+    /// NOT re-added as a member afterwards.
+    /// </summary>
+    Task<Contracts.GroupManagementResult> UnbanGroupMemberAsync(
+        long conversationId,
+        string targetUsername,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Sends groups.list_bans and awaits the correlated
+    /// groups.list_bans_result (15 s timeout). Only an ACTIVE member
+    /// of the group may list its ACTIVE bans.
+    /// </summary>
+    Task<Contracts.GroupsListBansResult> ListGroupBansAsync(
+        long conversationId,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Requests a single-use avatar upload token on the main
     /// connection (users.avatar_upload_token →
     /// users.avatar_token_result, 15 s timeout). M3-T4. The actual
