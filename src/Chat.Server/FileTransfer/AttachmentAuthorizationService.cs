@@ -117,11 +117,22 @@ public sealed class AttachmentAuthorizationService
 
             // GROUP: live group + ACTIVE membership (ADMIN and MEMBER
             // are both allowed; former members fail the role lookup).
+            // Ban enforcement (approved ban decision): a banned user
+            // is never an ACTIVE member (the ban ends the membership
+            // atomically), so the role lookup already rejects them —
+            // the explicit IsBannedAsync check below is defense in
+            // depth for the upload path.
             CreatedGroup? group = await _groups.FindGroupByIdAsync(
                 conversationId, cancellationToken);
 
             if (group is null)
                 return AttachmentAuthorizationStatus.ConversationNotFound;
+
+            if (await _groups.IsBannedAsync(
+                    conversationId, caller.Id, cancellationToken))
+            {
+                return AttachmentAuthorizationStatus.NotMember;
+            }
 
             string? role = await _groups.GetActiveMemberRoleAsync(
                 conversationId, caller.Id, cancellationToken);
@@ -203,11 +214,22 @@ public sealed class AttachmentAuthorizationService
             // ACTIVE membership's history boundary against the
             // message's created_at (M5-T3-D02, enforced here against
             // fresh state — previous intervals never grant access).
+            // Ban enforcement (approved ban decision): a banned user
+            // is never an ACTIVE member (the ban ends the membership
+            // atomically), so the role lookup already rejects them —
+            // the explicit IsBannedAsync check below is defense in
+            // depth for the download path.
             CreatedGroup? group = await _groups.FindGroupByIdAsync(
                 scope.ConversationId, cancellationToken);
 
             if (group is null)
                 return (AttachmentAuthorizationStatus.ConversationNotFound, null);
+
+            if (await _groups.IsBannedAsync(
+                    scope.ConversationId, caller.Id, cancellationToken))
+            {
+                return (AttachmentAuthorizationStatus.NotMember, null);
+            }
 
             DateTimeOffset? boundary =
                 await _groups.GetActiveMemberHistoryAccessFromAsync(
