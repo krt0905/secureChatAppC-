@@ -303,11 +303,12 @@ public sealed class GroupApprovalIntegrationTests : IAsyncLifetime
         long former = await CreateAccountAsync("e2");
         long target = await CreateAccountAsync("e3");
         long groupId = await CreateGroupAsync(admin, "g");
-        await AddMemberAsync(groupId, former, "ADMIN");
+        await AddMemberAsync(groupId, former, "MEMBER");
         await EndMembershipAsync(groupId, former);
         long invitationId = await CreateWaitingApprovalAsync(admin, target, groupId);
 
-        // left_at != NULL → not an ACTIVE admin anymore.
+        // left_at != NULL → not an ACTIVE member anymore (and never
+        // an ADMIN in the single-ADMIN ownership model).
         Assert.Equal(GroupApprovalStatus.NotAdmin,
             await _groups!.ReviewInvitationAsync(
                 invitationId, former, approve: true, shareAllHistory: false));
@@ -338,12 +339,20 @@ public sealed class GroupApprovalIntegrationTests : IAsyncLifetime
         long secondAdmin = await CreateAccountAsync("g2");
         long target = await CreateAccountAsync("g3");
         long groupId = await CreateGroupAsync(admin, "g");
-        await AddMemberAsync(groupId, secondAdmin, "ADMIN");
-        long invitationId = await CreateWaitingApprovalAsync(admin, target, groupId);
 
-        // Multiple ADMINs are equal — the second admin may approve.
+        // Single-ADMIN ownership model: the second admin becomes the
+        // owner via the atomic transfer (the only path that creates
+        // a new ADMIN).
+        await AddMemberAsync(groupId, secondAdmin, "MEMBER");
+        Assert.Equal(GroupManagementOutcome.Success,
+            await _groups!.TransferAdminAsync(groupId, admin, secondAdmin, false));
+
+        long invitationId = await CreateWaitingApprovalAsync(
+            secondAdmin, target, groupId);
+
+        // The (single) ADMIN may approve.
         Assert.Equal(GroupApprovalStatus.Success,
-            await _groups!.ReviewInvitationAsync(
+            await _groups.ReviewInvitationAsync(
                 invitationId, secondAdmin, approve: true, shareAllHistory: false));
 
         await using var context = await _factory!.CreateDbContextAsync();
@@ -527,16 +536,19 @@ public sealed class GroupApprovalIntegrationTests : IAsyncLifetime
     {
         SkipIfNoDatabase();
         long admin = await CreateAccountAsync("n");
-        long secondAdmin = await CreateAccountAsync("n2");
+        long member = await CreateAccountAsync("n2");
         long target = await CreateAccountAsync("n3");
         long groupId = await CreateGroupAsync(admin, "g");
-        await AddMemberAsync(groupId, secondAdmin, "ADMIN");
+        await AddMemberAsync(groupId, member, "MEMBER");
         long invitationId = await CreateWaitingApprovalAsync(admin, target, groupId);
 
+        // Single-ADMIN ownership model: the second reviewer is an
+        // ACTIVE MEMBER (rejected with NotAdmin) racing the ADMIN's
+        // approval — exactly one wins.
         var first = _groups!.ReviewInvitationAsync(
             invitationId, admin, approve: true, shareAllHistory: false);
         var second = _groups.ReviewInvitationAsync(
-            invitationId, secondAdmin, approve: true, shareAllHistory: false);
+            invitationId, member, approve: true, shareAllHistory: false);
         var results = await Task.WhenAll(first, second);
 
         Assert.Contains(results, s => s == GroupApprovalStatus.Success);
@@ -560,13 +572,13 @@ public sealed class GroupApprovalIntegrationTests : IAsyncLifetime
     {
         SkipIfNoDatabase();
         long admin = await CreateAccountAsync("o");
-        long secondAdmin = await CreateAccountAsync("o2");
+        long member = await CreateAccountAsync("o2");
         long targetA = await CreateAccountAsync("o3");
         long targetB = await CreateAccountAsync("o4");
         long groupId = await CreateGroupAsync(admin, "g");
-        await AddMemberAsync(groupId, secondAdmin, "ADMIN");
+        await AddMemberAsync(groupId, member, "MEMBER");
 
-        // Seed to 49 members (creator + second admin + 47 fillers):
+        // Seed to 49 members (creator + member + 47 fillers):
         // exactly ONE more seat.
         for (int i = 0; i < GroupRules.MaxMembers - 3; i++)
         {
@@ -577,21 +589,25 @@ public sealed class GroupApprovalIntegrationTests : IAsyncLifetime
         long invitationA = await CreateWaitingApprovalAsync(admin, targetA, groupId);
         long invitationB = await CreateWaitingApprovalAsync(admin, targetB, groupId);
 
-        // Two admins approve DIFFERENT invitations simultaneously: the
-        // FOR UPDATE lock on the group row serializes them, so the
-        // second one re-validates the member count and sees 50.
+        // The ADMIN approves invitation A WHILE a MEMBER races to
+        // approve invitation B (rejected with NotAdmin): the FOR
+        // UPDATE lock on the group row serializes them. Exactly one
+        // approval succeeds; the group never exceeds 50.
         var first = _groups!.ReviewInvitationAsync(
             invitationA, admin, approve: true, shareAllHistory: false);
         var second = _groups.ReviewInvitationAsync(
-            invitationB, secondAdmin, approve: true, shareAllHistory: false);
+            invitationB, member, approve: true, shareAllHistory: false);
         var results = await Task.WhenAll(first, second);
 
+        // The ADMIN's approval succeeds; the MEMBER's attempt is
+        // rejected with NotAdmin (single-ADMIN ownership model).
         Assert.Contains(results, s => s == GroupApprovalStatus.Success);
-        Assert.Contains(results, s => s == GroupApprovalStatus.GroupFull);
+        Assert.Contains(results, s => s == GroupApprovalStatus.NotAdmin);
 
         await using var context = await _factory!.CreateDbContextAsync();
 
-        // The group never exceeds 50 active members.
+        // The group stays at 50 active members (the seat went to
+        // targetA only).
         int activeMembers = await context.ConversationMembers
             .CountAsync(cm => cm.ConversationId == groupId &&
                               cm.LeftAt == null);
@@ -613,8 +629,14 @@ public sealed class GroupApprovalIntegrationTests : IAsyncLifetime
         long secondAdmin = await CreateAccountAsync("p2");
         long target = await CreateAccountAsync("p3");
         long groupId = await CreateGroupAsync(admin, "g");
-        await AddMemberAsync(groupId, secondAdmin, "ADMIN");
-        long invitationId = await CreateWaitingApprovalAsync(admin, target, groupId);
+        // Single-ADMIN ownership model: the second reviewer becomes
+        // the ADMIN via the atomic transfer (the only path that
+        // creates a new ADMIN).
+        await AddMemberAsync(groupId, secondAdmin, "MEMBER");
+        Assert.Equal(GroupManagementOutcome.Success,
+            await _groups!.TransferAdminAsync(
+                groupId, admin, secondAdmin, leaveAfterTransfer: false));
+        long invitationId = await CreateWaitingApprovalAsync(secondAdmin, target, groupId);
 
         var approveTask = _groups!.ReviewInvitationAsync(
             invitationId, admin, approve: true, shareAllHistory: false);
@@ -758,13 +780,15 @@ public sealed class GroupApprovalIntegrationTests : IAsyncLifetime
             Assert.NotNull(intervals[0].LeftAt);
             Assert.Null(intervals[1].LeftAt);
 
-            // M5-T3-D02: the new interval does NOT inherit the first
-            // one's shared-history boundary — its history_access_from
-            // is its own joined_at (share=false this time).
-            Assert.Equal(intervals[1].JoinedAt,
-                intervals[1].HistoryAccessFrom);
-            Assert.True(intervals[1].HistoryAccessFrom!.Value >
-                        intervals[0].HistoryAccessFrom!.Value);
+            // History policy C (approved decision): a RE-ADDED member
+            // gets the COMPLETE group history — history_access_from is
+            // the group creation time, NOT the new joined_at, even
+            // when share_all_history=false. The new interval still
+            // starts AFTER the first interval's joined_at.
+            Assert.Equal(intervals[1].HistoryAccessFrom,
+                intervals[0].HistoryAccessFrom);
+            Assert.True(intervals[1].JoinedAt >
+                        intervals[0].JoinedAt);
         }
     }
 
@@ -1048,19 +1072,18 @@ public sealed class GroupApprovalIntegrationTests : IAsyncLifetime
     {
         SkipIfNoDatabase();
         long admin = await CreateAccountAsync("zb");
-        long secondAdmin = await CreateAccountAsync("zb2");
         long target = await CreateAccountAsync("zb3");
         long groupId = await CreateGroupAsync(admin, "g");
-        await AddMemberAsync(groupId, secondAdmin, "ADMIN");
         long invitationId = await CreateWaitingApprovalAsync(admin, target, groupId);
 
-        // Accept + approve + reject all in flight: the conversations
-        // FOR UPDATE lock serializes all three; exactly one terminal
-        // outcome survives and every invariant holds.
+        // Accept + approve + reject all in flight (approve and reject
+        // by the SAME single admin): the conversations FOR UPDATE
+        // lock serializes all three; exactly one terminal outcome
+        // survives and every invariant holds.
         var respondTask = _groups!.RespondToInvitationAsync(
             invitationId, target, accept: true);
         var approveTask = _groups.ReviewInvitationAsync(
-            invitationId, secondAdmin, approve: true, shareAllHistory: false);
+            invitationId, admin, approve: true, shareAllHistory: false);
         var rejectTask = _groups.ReviewInvitationAsync(
             invitationId, admin, approve: false, shareAllHistory: true);
         await Task.WhenAll(respondTask, approveTask, rejectTask);
