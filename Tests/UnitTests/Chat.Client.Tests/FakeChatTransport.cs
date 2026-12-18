@@ -1341,6 +1341,68 @@ internal sealed class FakeChatTransport : IChatTransport
         return Task.FromResult(DefaultManagementResult());
     }
 
+    public Task<Contracts.GroupManagementResult> TransferGroupAdminAsync(
+        long conversationId,
+        string targetUsername,
+        bool leaveAfterTransfer = false,
+        CancellationToken cancellationToken = default)
+    {
+        ChatMessage request = ChatPayload.Create(
+            MessageTypes.GroupsTransferAdmin,
+            new Contracts.GroupsTransferAdminRequest(
+                conversationId, targetUsername, leaveAfterTransfer));
+
+        Sent.Add(request);
+        ManagementCalls.Add((conversationId, targetUsername, null));
+
+        return Task.FromResult(DefaultManagementResult());
+    }
+
+    public Task<Contracts.GroupManagementResult> BanGroupMemberAsync(
+        long conversationId,
+        string targetUsername,
+        string? reason = null,
+        CancellationToken cancellationToken = default)
+    {
+        ChatMessage request = ChatPayload.Create(
+            MessageTypes.GroupsBan,
+            new Contracts.GroupsBanRequest(
+                conversationId, targetUsername, reason));
+
+        Sent.Add(request);
+
+        return Task.FromResult(DefaultManagementResult());
+    }
+
+    public Task<Contracts.GroupManagementResult> UnbanGroupMemberAsync(
+        long conversationId,
+        string targetUsername,
+        CancellationToken cancellationToken = default)
+    {
+        ChatMessage request = ChatPayload.Create(
+            MessageTypes.GroupsUnban,
+            new Contracts.GroupsUnbanRequest(conversationId, targetUsername));
+
+        Sent.Add(request);
+
+        return Task.FromResult(DefaultManagementResult());
+    }
+
+    public Task<Contracts.GroupsListBansResult> ListGroupBansAsync(
+        long conversationId,
+        CancellationToken cancellationToken = default)
+    {
+        ChatMessage request = ChatPayload.Create(
+            MessageTypes.GroupsListBans,
+            new Contracts.GroupsListBansRequest(conversationId));
+
+        Sent.Add(request);
+
+        return Task.FromResult(new Contracts.GroupsListBansResult(
+            true, Contracts.GroupBanStatus.Ok, "Ban list loaded.",
+            "", []));
+    }
+
     /// <summary>
     /// Simulates the server pushing a groups.received event to the
     /// MessageReceived subscribers (M5-T4).
