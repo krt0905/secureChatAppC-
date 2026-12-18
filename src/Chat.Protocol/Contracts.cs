@@ -1073,6 +1073,20 @@ public static class Contracts
     public sealed record GroupDeleteRequest(
         long ConversationId);
 
+    /// <summary>Payload for "groups.transfer_admin" — the current
+    /// ACTIVE ADMIN transfers ownership to an ACTIVE MEMBER (single-
+    /// ADMIN ownership model). The caller and the successor BOTH
+    /// resolve server-side (authenticated identity / normalized
+    /// username) — client-supplied ids are never trusted. When
+    /// <see cref="LeaveAfterTransfer"/> is true the old ADMIN also
+    /// leaves the group in the SAME transaction (transfer-and-leave:
+    /// no intermediate ownerless state). Responds with the existing
+    /// groups.management_result.</summary>
+    public sealed record GroupsTransferAdminRequest(
+        long ConversationId,
+        string TargetUsername,
+        bool LeaveAfterTransfer = false);
+
     /// <summary>Payload for "groups.management_result" — the single
     /// response type for groups.leave, groups.remove_member,
     /// groups.set_role and groups.delete. Success=false carries an
@@ -1123,6 +1137,12 @@ public static class Contracts
         /// (O7).</summary>
         public const string AdminLimitReached = "admin_limit_reached";
 
+        /// <summary>The operation is no longer part of the approved
+        /// authorization model (single-ADMIN ownership): ad-hoc
+        /// promote/demote via groups.set_role was disabled — use
+        /// groups.transfer_admin instead.</summary>
+        public const string UnsupportedOperation = "unsupported_operation";
+
         /// <summary>Malformed request payload.</summary>
         public const string InvalidRequest = "invalid_request";
 
@@ -1151,7 +1171,13 @@ public static class Contracts
         string GroupName,
         string ActorUsername,
         string TargetUsername,
-        string? NewRole);
+        string? NewRole,
+        // Username privacy (P0 / RULE 15): additive, wire-compatible
+        // display names for the system notification. Empty when the
+        // profile has none — the client falls back to a neutral label.
+        // Login usernames are NEVER rendered by the client.
+        string ActorDisplayName = "",
+        string TargetDisplayName = "");
 
     /// <summary>Event types carried in <see cref="GroupEvent.EventType"/>
     /// (M6-T3, O3).</summary>
@@ -1171,6 +1197,80 @@ public static class Contracts
 
         /// <summary>The group was soft-deleted by an admin.</summary>
         public const string GroupDeleted = "group_deleted";
+
+        /// <summary>A member was banned by an admin (approved ban
+        /// decision).</summary>
+        public const string MemberBanned = "member_banned";
+
+        /// <summary>A ban was lifted by an admin (approved ban
+        /// decision).</summary>
+        public const string MemberUnbanned = "member_unbanned";
+    }
+
+    // ------------------------------------------------------------------
+    // Group bans (approved decision: sole ADMIN bans/unbans users)
+    // ------------------------------------------------------------------
+
+    /// <summary>Payload for "groups.ban" — ban a user from one live
+    /// GROUP. The caller (ACTIVE ADMIN) and the target both resolve
+    /// server-side. The ban INSERT and the target's membership end are
+    /// written atomically; a banned user cannot be re-added or re-join
+    /// while the ban is active.</summary>
+    public sealed record GroupsBanRequest(
+        long ConversationId,
+        string TargetUsername,
+        string? Reason = null);
+
+    /// <summary>Payload for "groups.unban" — lift an ACTIVE ban. The
+    /// target is NOT re-added as a member; a fresh add/invite is
+    /// required afterwards.</summary>
+    public sealed record GroupsUnbanRequest(
+        long ConversationId,
+        string TargetUsername);
+
+    /// <summary>Payload for "groups.list_bans" — list the ACTIVE bans
+    /// of one live GROUP. Only an ACTIVE member of that group may list
+    /// them.</summary>
+    public sealed record GroupsListBansRequest(long ConversationId);
+
+    /// <summary>One ACTIVE ban inside "groups.list_bans_result".
+    /// Public data only: username, display name, reason, banned-at.
+    /// Never account ids.</summary>
+    public sealed record GroupBanItem(
+        string Username,
+        string DisplayName,
+        string? Reason,
+        DateTimeOffset BannedAtUtc);
+
+    /// <summary>Payload for "groups.list_bans_result". Success=false
+    /// carries an ErrorCode (see GroupManagementStatus — the same code
+    /// family as the other group-management paths) and an empty
+    /// list.</summary>
+    public sealed record GroupsListBansResult(
+        bool Success,
+        string ErrorCode,
+        string Message,
+        string GroupName,
+        IReadOnlyList<GroupBanItem> Bans);
+
+    /// <summary>Outcome codes specific to the ban feature. Reuses the
+    /// GroupManagementStatus family where the semantics match; these
+    /// codes cover the ban-specific rejections.</summary>
+    public static class GroupBanStatus
+    {
+        /// <summary>The ban was applied / lifted and committed.</summary>
+        public const string Ok = GroupManagementStatus.Ok;
+
+        /// <summary>The target already has an ACTIVE ban in this
+        /// group.</summary>
+        public const string AlreadyBanned = "already_banned";
+
+        /// <summary>The target has no ACTIVE ban to lift.</summary>
+        public const string NotBanned = "not_banned";
+
+        /// <summary>An ACTIVE ADMIN cannot be banned (single-ADMIN
+        /// ownership model).</summary>
+        public const string AdminBanNotAllowed = "admin_ban_not_allowed";
     }
 
     // ------------------------------------------------------------------
