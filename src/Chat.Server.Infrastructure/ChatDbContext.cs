@@ -222,6 +222,43 @@ public sealed class ConversationHideEntity
 }
 
 /// <summary>
+/// Group ban (approved decision: sole ADMIN can ban/unban users from
+/// a specific group). One row per ban; unbanning sets unbanned_at
+/// (ban history is preserved). At most one ACTIVE ban per
+/// (conversation, banned account) is enforced by a partial unique
+/// index WHERE unbanned_at IS NULL. A banned user must not be an
+/// active member at ban time (the ban operation ends the membership
+/// atomically) and must not be re-added or re-join while the ban is
+/// active.
+/// </summary>
+public sealed class GroupBanEntity
+{
+    public long Id { get; set; }
+    public long ConversationId { get; set; }
+
+    /// <summary>The banned account.</summary>
+    public long BannedAccountId { get; set; }
+
+    /// <summary>The ADMIN who issued the ban.</summary>
+    public long BannedByAccountId { get; set; }
+
+    public DateTimeOffset BannedAt { get; set; }
+
+    /// <summary>Optional free-text reason (max 500 chars).</summary>
+    public string? Reason { get; set; }
+
+    /// <summary>Null while the ban is active; set when unbanned.</summary>
+    public DateTimeOffset? UnbannedAt { get; set; }
+
+    /// <summary>The ADMIN who lifted the ban; null while active.</summary>
+    public long? UnbannedByAccountId { get; set; }
+
+    public ConversationEntity Conversation { get; set; } = null!;
+    public AccountEntity BannedAccount { get; set; } = null!;
+    public AccountEntity BannedByAccount { get; set; } = null!;
+}
+
+/// <summary>
 /// Conversation header (M2-T2). Type is PRIVATE or GROUP.
 /// Private conversations carry no display name; groups may.
 /// Soft delete (deleted_at) is reserved for a later milestone.
@@ -388,6 +425,7 @@ public sealed class ChatDbContext : DbContext
     public DbSet<UserProfileEntity> UserProfiles => Set<UserProfileEntity>();
     public DbSet<UserSettingsEntity> UserSettings => Set<UserSettingsEntity>();
     public DbSet<ConversationHideEntity> ConversationHides => Set<ConversationHideEntity>();
+    public DbSet<GroupBanEntity> GroupBans => Set<GroupBanEntity>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -1228,6 +1266,89 @@ public sealed class ChatDbContext : DbContext
                 .OnDelete(DeleteBehavior.Cascade);
 
             entity.HasIndex(h => h.UserId);
+        });
+
+        // Group bans (approved decision: sole ADMIN bans/unbans users
+        // from a specific group). One row per ban; unbanning sets
+        // unbanned_at and preserves the history row. At most one
+        // ACTIVE ban per (conversation, banned account) via the
+        // partial unique index. FKs restrict-delete so bans survive
+        // membership changes and cannot dangle.
+        modelBuilder.Entity<GroupBanEntity>(entity =>
+        {
+            entity.ToTable("group_bans", "public");
+            entity.HasKey(b => b.Id);
+
+            entity.Property(b => b.Id)
+                .HasColumnName("id")
+                .HasColumnType("bigint")
+                .UseIdentityAlwaysColumn();
+
+            entity.Property(b => b.ConversationId)
+                .HasColumnName("conversation_id")
+                .HasColumnType("bigint")
+                .IsRequired();
+
+            entity.Property(b => b.BannedAccountId)
+                .HasColumnName("banned_account_id")
+                .HasColumnType("bigint")
+                .IsRequired();
+
+            entity.Property(b => b.BannedByAccountId)
+                .HasColumnName("banned_by_account_id")
+                .HasColumnType("bigint")
+                .IsRequired();
+
+            entity.Property(b => b.BannedAt)
+                .HasColumnName("banned_at")
+                .HasColumnType("timestamptz")
+                .IsRequired();
+
+            entity.Property(b => b.Reason)
+                .HasColumnName("reason")
+                .HasColumnType("varchar(500)");
+
+            entity.Property(b => b.UnbannedAt)
+                .HasColumnName("unbanned_at")
+                .HasColumnType("timestamptz");
+
+            entity.Property(b => b.UnbannedByAccountId)
+                .HasColumnName("unbanned_by_account_id")
+                .HasColumnType("bigint");
+
+            entity.HasOne(b => b.Conversation)
+                .WithMany()
+                .HasForeignKey(b => b.ConversationId)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            entity.HasOne(b => b.BannedAccount)
+                .WithMany()
+                .HasForeignKey(b => b.BannedAccountId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            entity.HasOne(b => b.BannedByAccount)
+                .WithMany()
+                .HasForeignKey(b => b.BannedByAccountId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            entity.HasIndex(b => b.BannedAccountId)
+                .HasDatabaseName("IX_group_bans_banned_account_id");
+
+            entity.HasIndex(b => new { b.ConversationId, b.BannedAccountId })
+                .IsUnique()
+                .HasDatabaseName("UX_group_bans_active")
+                .HasFilter("unbanned_at IS NULL");
+
+            entity.ToTable("group_bans", "public", t =>
+            {
+                t.HasCheckConstraint(
+                    "CK_group_bans_no_self",
+                    "banned_account_id <> banned_by_account_id");
+
+                t.HasCheckConstraint(
+                    "CK_group_bans_unban_metadata",
+                    "(unbanned_at IS NULL AND unbanned_by_account_id IS NULL) OR (unbanned_at IS NOT NULL AND unbanned_by_account_id IS NOT NULL)");
+            });
         });
     }
 }
