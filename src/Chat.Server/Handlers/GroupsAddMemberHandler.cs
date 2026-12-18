@@ -267,6 +267,15 @@ public class GroupsAddMemberHandler : MessageHandlerBase
                     "", 0);
                 break;
 
+            case GroupManagementOutcome.InvalidRequest:
+                // The repository maps the ACTIVE-ban rejection here
+                // (approved ban decision): a banned user cannot be
+                // re-added until the ADMIN lifts the ban.
+                SendResult(context, message.RequestId,
+                    false, Contracts.GroupBanStatus.AlreadyBanned,
+                    "This user is banned from the group.", "", 0);
+                break;
+
             case GroupManagementOutcome.Failed:
             default:
                 SendResult(context, message.RequestId,
