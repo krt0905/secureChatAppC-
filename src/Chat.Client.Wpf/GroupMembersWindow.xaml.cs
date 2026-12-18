@@ -20,7 +20,8 @@ public sealed record GroupMemberRow(
     string DisplayName,
     string Role,
     bool Online,
-    bool CanBeRemoved = false)
+    bool CanBeRemoved = false,
+    bool CanBeBanned = false)
 {
     public string Initial =>
         string.IsNullOrWhiteSpace(DisplayName)
@@ -50,6 +51,12 @@ public sealed record GroupMemberRow(
     /// is an eligible MEMBER (never the ADMIN row, never the
     /// viewer's own row).</summary>
     public Visibility RemoveVisibility => CanBeRemoved
+        ? Visibility.Visible : Visibility.Collapsed;
+
+    /// <summary>Approved ban decision: the ban (no-entry) icon is
+    /// shown under the same eligibility rules as the remove icon —
+    /// ADMIN viewer, MEMBER row, never the viewer's own row.</summary>
+    public Visibility BanVisibility => CanBeBanned
         ? Visibility.Visible : Visibility.Collapsed;
 
     private static Brush FrozenSuccessBrush()
@@ -154,6 +161,7 @@ public partial class GroupMembersWindow : Window
                         : m.DisplayName,
                     m.Role,
                     m.Online,
+                    canBeRemoved,
                     canBeRemoved));
             }
 
@@ -199,6 +207,81 @@ public partial class GroupMembersWindow : Window
     {
         StatusText.Text = text;
         StatusText.Visibility = Visibility.Visible;
+    }
+
+    /// <summary>Approved ban decision: the ban (no-entry) icon on an
+    /// eligible MEMBER row (ADMIN viewer only). Confirms, then calls
+    /// groups.ban, refreshes the list and notifies the host.</summary>
+    private async void BanMemberButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not System.Windows.Controls.Button button ||
+            button.Tag is not GroupMemberRow row ||
+            string.IsNullOrWhiteSpace(row.Username))
+        {
+            return;
+        }
+
+        MessageBoxResult confirm = MessageBox.Show(
+            this,
+            $"Người dùng này sẽ bị xóa khỏi nhóm và không thể được thêm lại cho đến khi trưởng nhóm bỏ chặn.\n\nChặn '{row.DisplayName}' khỏi nhóm?",
+            "Chặn khỏi nhóm?",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Warning);
+
+        if (confirm != MessageBoxResult.Yes)
+            return;
+
+        button.IsEnabled = false;
+
+        try
+        {
+            Contracts.GroupManagementResult result =
+                await _connection.BanGroupMemberAsync(
+                    _conversationId, row.Username);
+
+            if (result.Success)
+            {
+                ShowStatus($"Đã chặn '{row.DisplayName}' khỏi nhóm.");
+                await LoadMembersAsync();
+                MembersChanged?.Invoke(this, EventArgs.Empty);
+            }
+            else
+            {
+                ShowStatus(MemberErrorToVietnamese(
+                    result.ErrorCode, result.Message));
+                button.IsEnabled = true;
+            }
+        }
+        catch (Exception ex) when (
+            ex is IOException ||
+            ex is InvalidOperationException ||
+            ex is TimeoutException ||
+            ex is ObjectDisposedException)
+        {
+            ShowStatus("Không thực hiện được thao tác. Vui lòng thử lại.");
+            button.IsEnabled = true;
+        }
+    }
+
+    /// <summary>Approved ban decision: opens the ban-list window
+    /// ("Danh sách chặn").</summary>
+    private void BanListButton_Click(object sender, RoutedEventArgs e)
+    {
+        var window = new GroupBanListWindow(
+            _connection, _conversationId, _myUsername, _viewerRole)
+        {
+            Owner = this
+        };
+
+        window.ShowDialog();
+
+        // A ban or unban in the ban-list window may have changed the
+        // ACTIVE member set — refresh and notify the host.
+        if (window.BansChanged)
+        {
+            _ = LoadMembersAsync();
+            MembersChanged?.Invoke(this, EventArgs.Empty);
+        }
     }
 
     /// <summary>GROUP CHAT UI REDESIGN: the trash icon on an eligible
