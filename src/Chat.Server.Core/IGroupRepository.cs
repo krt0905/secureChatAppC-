@@ -251,6 +251,28 @@ public interface IGroupRepository
         CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Single-ADMIN ownership model: transfers ownership from the
+    /// current ACTIVE ADMIN (<paramref name="callerAccountId"/>) to
+    /// an ACTIVE MEMBER (<paramref name="successorAccountId"/>) in
+    /// ONE transaction — old ADMIN becomes MEMBER, successor becomes
+    /// ADMIN, exactly one ACTIVE ADMIN remains. When
+    /// <paramref name="leaveAfterTransfer"/> is true the old ADMIN's
+    /// membership is ALSO closed (left_at = now) in the same
+    /// transaction (transfer-and-leave: no intermediate ownerless
+    /// state is ever visible). The successor cannot equal the caller;
+    /// messages, attachments and remaining memberships are
+    /// untouched. Concurrent transfers serialize on the conversation
+    /// row FOR UPDATE lock — the loser re-reads committed state and
+    /// fails cleanly (multiple ADMINs can never be created).
+    /// </summary>
+    Task<GroupManagementOutcome> TransferAdminAsync(
+        long conversationId,
+        long callerAccountId,
+        long successorAccountId,
+        bool leaveAfterTransfer,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Lists every live GROUP conversation in which
     /// <paramref name="accountId"/> is an ACTIVE member (Round 3 UI
     /// sidebar). Returns the caller's own role, a last-message
@@ -295,7 +317,64 @@ public interface IGroupRepository
         long conversationId,
         long callerAccountId,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Bans a user from the group (approved decision: the sole ADMIN
+    /// model — only an ACTIVE ADMIN may ban). The ban INSERT and the
+    /// target's membership end (left_at = now) are written in ONE
+    /// transaction under the same serialization point as every other
+    /// membership-mutating operation (conversations row FOR UPDATE
+    /// FIRST). A banned user cannot be re-added or re-join while the
+    /// ban is active. Banning yourself, another ADMIN, or a user with
+    /// an already-ACTIVE ban is rejected.
+    /// </summary>
+    Task<GroupManagementOutcome> BanMemberAsync(
+        long conversationId,
+        long callerAccountId,
+        long targetAccountId,
+        string? reason,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Lifts an ACTIVE ban (only an ACTIVE ADMIN may unban). Sets
+    /// unbanned_at / unbanned_by on the newest ACTIVE ban row; the
+    /// history row is preserved. The target is NOT re-added as a
+    /// member — a fresh add/invite is required afterwards.
+    /// </summary>
+    Task<GroupManagementOutcome> UnbanMemberAsync(
+        long conversationId,
+        long callerAccountId,
+        long targetAccountId,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Returns the ACTIVE bans of the live GROUP (username, display
+    /// name, reason, banned-at). The caller must be an ACTIVE member
+    /// of the group — non-members are rejected with null.
+    /// </summary>
+    Task<IReadOnlyList<GroupBanDetail>?> ListBansAsync(
+        long conversationId,
+        long callerAccountId,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// True when the account has an ACTIVE ban in the group. Used by
+    /// the add-member / invitation-approval / join-request paths to
+    /// reject banned users with a clean outcome.
+    /// </summary>
+    Task<bool> IsBannedAsync(
+        long conversationId,
+        long accountId,
+        CancellationToken cancellationToken = default);
 }
+
+/// <summary>Public data of one ACTIVE group ban (approved ban
+/// decision). No account ids — username/display name only.</summary>
+public sealed record GroupBanDetail(
+    string Username,
+    string DisplayName,
+    string? Reason,
+    DateTimeOffset BannedAtUtc);
 
 /// <summary>Public data of one ACTIVE group member (Round 4 UI).
 /// No account ids, emails or membership metadata.</summary>
@@ -345,6 +424,12 @@ public enum GroupManagementOutcome
     /// <see cref="GroupRules.MaxActiveAdmins"/> (O7). Nothing was
     /// persisted.</summary>
     AdminLimitReached,
+
+    /// <summary>Semantically invalid request that is not a
+    /// role/membership problem — e.g. transferring ownership to
+    /// yourself (single-ADMIN ownership model). Nothing was
+    /// persisted.</summary>
+    InvalidRequest,
 
     /// <summary>The operation failed inside the transaction and was
     /// rolled back — no partial state exists. The caller may
