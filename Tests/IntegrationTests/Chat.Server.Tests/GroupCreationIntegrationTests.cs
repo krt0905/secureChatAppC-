@@ -232,7 +232,7 @@ public sealed class GroupCreationIntegrationTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task CreateGroup_MultipleAdmins_SchemaCompatible()
+    public async Task CreateGroup_SingleAdmin_SchemaEnforced()
     {
         SkipIfNoDatabase();
         long creator = await CreateAccountAsync("e");
@@ -242,9 +242,11 @@ public sealed class GroupCreationIntegrationTests : IAsyncLifetime
         Assert.Equal(GroupCreationStatus.Created, status);
         _conversationIds.Add(group!.ConversationId);
 
-        // A second ADMIN member is accepted by the schema (equal
-        // admins, no ownership transfer — approved decision).
-        await AddMemberAsync(group.ConversationId, second, "ADMIN");
+        // Single-ADMIN ownership model: the DB partial unique index
+        // UX_conversation_members_single_admin REJECTS a second
+        // ACTIVE ADMIN in the same group.
+        await Assert.ThrowsAnyAsync<DbUpdateException>(async () =>
+            await AddMemberAsync(group.ConversationId, second, "ADMIN"));
 
         await using var context = await _factory!.CreateDbContextAsync();
         var admins = await context.ConversationMembers
@@ -252,7 +254,8 @@ public sealed class GroupCreationIntegrationTests : IAsyncLifetime
                          cm.Role == "ADMIN" && cm.LeftAt == null)
             .ToListAsync();
 
-        Assert.Equal(2, admins.Count);
+        // Exactly ONE active ADMIN remains — the creator.
+        Assert.Single(admins);
     }
 
     // ------------------------------------------------------------------
