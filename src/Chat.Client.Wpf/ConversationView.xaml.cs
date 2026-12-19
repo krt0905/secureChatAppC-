@@ -15,6 +15,28 @@ using Chat.Protocol;
 namespace Chat.Client.Wpf;
 
 /// <summary>
+/// M7-01: minimal ICommand implementation for the reaction chips
+/// (the project has no shared RelayCommand). Always enabled — the
+/// toggle handler applies its own in-flight guard.
+/// </summary>
+internal sealed class SimpleRelayCommand : ICommand
+{
+    private readonly Action<object?> _execute;
+
+    public SimpleRelayCommand(Action<object?> execute) => _execute = execute;
+
+    public event EventHandler? CanExecuteChanged
+    {
+        add { CommandManager.RequerySuggested += value; }
+        remove { CommandManager.RequerySuggested -= value; }
+    }
+
+    public bool CanExecute(object? parameter) => true;
+
+    public void Execute(object? parameter) => _execute(parameter);
+}
+
+/// <summary>
 /// Round 3 UI: the shared, embeddable conversation workspace
 /// (features A/B/C/E). One control renders BOTH private and group
 /// conversations; ChatWindow hosts it inline instead of opening
@@ -74,7 +96,36 @@ public partial class ConversationView : UserControl
         /// id), never enter the dedup set, never reach the sidebar,
         /// pagination cursor, unread counts or download actions.</summary>
         public bool IsDateSeparator { get; init; }
+
+        /// <summary>M7-01: the viewer's own reaction emoji (null when
+        /// none) — drives the chip highlight and the toggle
+        /// semantics (clicking the same emoji removes).</summary>
+        public string? MyReaction { get; init; }
+
+        /// <summary>M7-01: shared reaction counts (only count &gt; 0,
+        /// canonical order). Null = no reactions — the strip is
+        /// hidden. Never mutated in place; a reaction change replaces
+        /// the whole line (with { }) so WPF re-renders.</summary>
+        public IReadOnlyList<Contracts.ReactionCountItem>? ReactionCounts { get; init; }
+
+        /// <summary>M7-01: computed chip list for the strip binding
+        /// (rebuilt on every line replacement).</summary>
+        public List<ReactionChip> ReactionChips =>
+            BuildReactionChips(ReactionCounts, MyReaction);
+
+        /// <summary>M7-01: computed strip visibility for the binding —
+        /// collapsed when the message carries no reactions.</summary>
+        public Visibility ReactionStripVisibility =>
+            ReactionStripVisibilityOf(ReactionCounts);
     }
+
+    /// <summary>M7-01: one clickable chip of the reaction strip.
+    /// IsMine drives the highlight; the command binding routes the
+    /// click to the view's toggle handler.</summary>
+    public sealed record ReactionChip(
+        string Emoji,
+        int Count,
+        bool IsMine);
 
     /// <summary>Username privacy (P0): presentation-only helper —
     /// returns the display name when present, otherwise a neutral
@@ -132,10 +183,26 @@ public partial class ConversationView : UserControl
     /// discarded.</summary>
     private int _conversationToken;
 
+    /// <summary>M7-01: in-flight reaction toggle guard — one request
+    /// at a time per view; a second click while a request is pending
+    /// is ignored (the ACK/push reconciles the final state).</summary>
+    private bool _reactionPending;
+
+    /// <summary>M7-01: the approved 6-emoji picker set (mirrors the
+    /// server's allowlist and canonical order).</summary>
+    internal static readonly string[] ReactionPickerEmojis =
+        { "👍", "❤️", "😂", "😮", "😢", "😡" };
+
     /// <summary>Raised after the caller-only delete (feature E)
     /// succeeds, so the host can refresh its sidebar and show the
     /// empty state.</summary>
     public event EventHandler? ConversationHidden;
+
+    /// <summary>M7-01: command bound by the reaction chips (XAML
+    /// resolves it through the ListBox's DataContext — this view).
+    /// Parameter is the clicked chip; the handler applies the
+    /// explicit set/remove semantics.</summary>
+    public System.Windows.Input.ICommand ToggleReactionCommand { get; }
 
     /// <summary>Round 4 feature D: the collapsible right sidebar
     /// (Ảnh / Tệp / Liên kết), hosted in SidebarHost.</summary>
@@ -159,6 +226,16 @@ public partial class ConversationView : UserControl
         _connection = connection;
         MessagesList.ItemsSource = _messages;
         MessagesList.MouseDoubleClick += MessagesList_MouseDoubleClick;
+        MessagesList.MouseRightButtonUp += MessagesList_MouseRightButtonUp;
+
+        // M7-01: the reaction chips' click command (XAML resolves it
+        // through the ListBox's DataContext — this view).
+        ToggleReactionCommand = new SimpleRelayCommand(
+            param =>
+            {
+                if (param is ReactionChip chip)
+                    _ = ToggleReactionAsync(chip);
+            });
 
         // R7.1: the compact attachment grid was never rendered before —
         // the ItemsControl had no ItemsSource.
@@ -1077,6 +1154,147 @@ public partial class ConversationView : UserControl
         _hasMoreHistory = true;
         HistoryButton.Visibility = Visibility.Visible;
         _ = LoadHistoryAsync(older: false);
+    }
+
+    // ------------------------------------------------------------------
+    // M7-01: message reactions
+    // ------------------------------------------------------------------
+
+    /// <summary>M7-01: builds the chip list for one line (binding
+    /// helpers — the strip binds to these computed values).</summary>
+    public static List<ReactionChip> BuildReactionChips(
+        IReadOnlyList<Contracts.ReactionCountItem>? counts,
+        string? myReaction)
+    {
+        if (counts is null || counts.Count == 0)
+            return [];
+
+        return counts
+            .Select(c => new ReactionChip(
+                c.Emoji, c.Count,
+                IsMine: myReaction is not null &&
+                        string.Equals(myReaction, c.Emoji, StringComparison.Ordinal)))
+            .ToList();
+    }
+
+    /// <summary>M7-01: strip visibility for one line — hidden when
+    /// the message carries no reactions (empty summary is never
+    /// rendered).</summary>
+    public static Visibility ReactionStripVisibilityOf(
+        IReadOnlyList<Contracts.ReactionCountItem>? counts)
+        => counts is null || counts.Count == 0
+            ? Visibility.Collapsed
+            : Visibility.Visible;
+
+    /// <summary>M7-01: applies a reaction summary to the line with the
+    /// given message id IN PLACE (UI thread). Reconciles by stable
+    /// message id; a stale update for a message no longer rendered is
+    /// a no-op. Date separators and scroll position are untouched
+    /// (the line object is replaced, not moved).</summary>
+    public void ApplyReactionSummary(
+        long messageId,
+        IReadOnlyList<Contracts.ReactionCountItem>? counts,
+        string? myReaction)
+    {
+        int index = FindLineIndexByMessageId(messageId);
+
+        if (index < 0)
+            return;
+
+        ConversationLine updated = _messages[index] with
+        {
+            ReactionCounts = counts is { Count: > 0 } ? counts : null,
+            MyReaction = myReaction,
+        };
+
+        _messages[index] = updated;
+
+        // Round 4 feature D: keep the sidebar gallery in sync (it
+        // reads the same collection).
+        _sidebar.Populate(_messages);
+    }
+
+    /// <summary>M7-01: handles an incoming messages.reaction_updated
+    /// push for the CURRENT conversation. The host window filters by
+    /// conversation id and mode; this method only guards staleness
+    /// and applies the summary. The push's MyEmoji is the
+    /// RECIPIENT's own reaction (resolved per viewer server-side) —
+    /// never the actor's selection, so no double-count from
+    /// ACK + push is possible.</summary>
+    public void HandleReactionUpdated(
+        long? conversationId,
+        long messageId,
+        IReadOnlyList<Contracts.ReactionCountItem>? counts,
+        string? myReaction)
+    {
+        if (conversationId is null || conversationId != _conversationId)
+            return;
+
+        ApplyReactionSummary(messageId, counts, myReaction);
+    }
+
+    /// <summary>M7-01: the chip click handler (command from XAML).
+    /// EXPLICIT desired-state semantics: clicking the chip's emoji
+    /// when it is the viewer's own sends a REMOVE; otherwise it sends
+    /// a SET of that emoji. The server never toggles — a retried
+    /// request is idempotent.</summary>
+    private async Task ToggleReactionAsync(ReactionChip chip)
+    {
+        if (chip is null || !_conversationId.HasValue)
+            return;
+
+        int index = FindLineIndexByChip(chip);
+
+        if (index < 0)
+            return;
+
+        ConversationLine line = _messages[index];
+
+        if (line.IsDateSeparator || line.IsSystem || line.Id <= 0)
+            return;
+
+        bool removing = chip.IsMine;
+
+        await SetReactionAsync(line.Id, removing ? null : chip.Emoji);
+    }
+
+    /// <summary>M7-01: locates the rendered line for a message id
+    /// (skips date separators, which carry Id 0).</summary>
+    private int FindLineIndexByMessageId(long messageId)
+    {
+        for (int i = 0; i < _messages.Count; i++)
+        {
+            if (_messages[i].Id == messageId && !_messages[i].IsDateSeparator)
+                return i;
+        }
+
+        return -1;
+    }
+
+    /// <summary>M7-01: locates the line that owns a clicked chip by
+    /// reference identity of the chip list (each line rebuilds its
+    /// chips, so the chip's containing list identifies the line).</summary>
+    private int FindLineIndexByChip(ReactionChip chip)
+    {
+        for (int i = 0; i < _messages.Count; i++)
+        {
+            IReadOnlyList<Contracts.ReactionCountItem>? counts =
+                _messages[i].ReactionCounts;
+
+            if (counts is null)
+                continue;
+
+            foreach (Contracts.ReactionCountItem c in counts)
+            {
+                if (string.Equals(c.Emoji, chip.Emoji, StringComparison.Ordinal) &&
+                    c.Count == chip.Count)
+                {
+                    return i;
+                }
+            }
+        }
+
+        return -1;
     }
 
     // ------------------------------------------------------------------
@@ -2201,6 +2419,92 @@ public partial class ConversationView : UserControl
             line.IsAttachment)
         {
             await DownloadAttachmentAsync(line);
+        }
+    }
+
+    /// <summary>M7-01: right-click on a message row opens the compact
+    /// 6-emoji picker (👍 ❤️ 😂 😮 😢 😡). Selecting an emoji sends
+    /// the explicit SET; selecting the viewer's CURRENT emoji sends
+    /// the explicit REMOVE (the server never toggles). Date
+    /// separators and SYSTEM rows never offer the picker.</summary>
+    private void MessagesList_MouseRightButtonUp(
+        object sender, MouseButtonEventArgs e)
+    {
+        if (MessagesList.SelectedItem is not ConversationLine line ||
+            line.IsDateSeparator || line.IsSystem ||
+            line.Id <= 0 || !_conversationId.HasValue)
+        {
+            return;
+        }
+
+        var menu = new ContextMenu();
+
+        foreach (string emoji in ReactionPickerEmojis)
+        {
+            string display = string.Equals(line.MyReaction, emoji, StringComparison.Ordinal)
+                ? $"{emoji} (bỏ)"
+                : emoji;
+
+            var item = new MenuItem { Header = display, FontSize = 14 };
+            string captured = emoji;
+
+            item.Click += async (_, _) =>
+            {
+                // Explicit desired state: clicking the current emoji
+                // removes; any other emoji sets/replaces.
+                bool removing = string.Equals(
+                    line.MyReaction, captured, StringComparison.Ordinal);
+
+                await SetReactionAsync(line.Id, removing ? null : captured);
+            };
+
+            menu.Items.Add(item);
+        }
+
+        menu.PlacementTarget = MessagesList;
+        menu.Placement = System.Windows.Controls.Primitives.PlacementMode.MousePoint;
+        menu.IsOpen = true;
+    }
+
+    /// <summary>M7-01: sends the explicit set/remove request for one
+    /// message and applies the ACK summary in place. Shared by the
+    /// picker and the chip toggle.</summary>
+    private async Task SetReactionAsync(long messageId, string? emoji)
+    {
+        if (_reactionPending || !_conversationId.HasValue)
+            return;
+
+        _reactionPending = true;
+
+        try
+        {
+            Contracts.ReactionResult result = await _connection.SetReactionAsync(
+                _conversationId.Value, messageId, emoji);
+
+            if (!result.Success)
+            {
+                StatusText.Text = ErrorToVietnamese(
+                    result.ErrorCode, result.Message);
+                return;
+            }
+
+            // The ACK carries the shared counts + the caller's own
+            // emoji after the commit. The actor is excluded from the
+            // server's push, so no double-count from ACK + push.
+            ApplyReactionSummary(
+                result.MessageId, result.Counts, result.MyEmoji);
+        }
+        catch (Exception ex) when (
+            ex is IOException ||
+            ex is InvalidOperationException ||
+            ex is TimeoutException ||
+            ex is ObjectDisposedException)
+        {
+            StatusText.Text = "Không cập nhật được biểu cảm. Vui lòng thử lại.";
+        }
+        finally
+        {
+            _reactionPending = false;
         }
     }
 
