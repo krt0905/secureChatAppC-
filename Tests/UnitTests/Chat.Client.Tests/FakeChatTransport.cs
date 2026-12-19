@@ -759,6 +759,66 @@ internal sealed class FakeChatTransport : IChatTransport
     }
 
     // ------------------------------------------------------------------
+    // M7-01: message reactions simulation
+    // ------------------------------------------------------------------
+
+    /// <summary>When non-empty, reaction requests fail with this
+    /// error code.</summary>
+    public string? ReactionErrorCode { get; set; }
+
+    /// <summary>In-memory reaction rows keyed by (conversationId,
+    /// messageId) → (accountId → emoji). Mirrors the server's one
+    /// reaction per user per message rule.</summary>
+    public ConcurrentDictionary<long, ConcurrentDictionary<long, string>> Reactions { get; } = new();
+
+    /// <summary>Test account id used as the "caller" of reaction
+    /// requests (the fake has no authenticated identity).</summary>
+    public long FakeViewerAccountId { get; set; } = 1;
+
+    /// <summary>The canonical picker order (mirrors the server).</summary>
+    private static readonly string[] ReactionOrder =
+        { "👍", "❤️", "😂", "😮", "😢", "😡" };
+
+    public Task<Contracts.ReactionResult> SetReactionAsync(
+        long conversationId,
+        long messageId,
+        string? emoji,
+        CancellationToken cancellationToken = default)
+    {
+        if (ReactionErrorCode is not null)
+        {
+            return Task.FromResult(new Contracts.ReactionResult(
+                false, ReactionErrorCode, "Reaction not allowed.",
+                messageId, conversationId, null, null));
+        }
+
+        var perMessage = Reactions.GetOrAdd(
+            messageId, _ => new ConcurrentDictionary<long, string>());
+
+        if (string.IsNullOrWhiteSpace(emoji))
+        {
+            perMessage.TryRemove(FakeViewerAccountId, out _);
+        }
+        else
+        {
+            perMessage[FakeViewerAccountId] = emoji.Trim();
+        }
+
+        var counts = ReactionOrder
+            .Select(e => new Contracts.ReactionCountItem(
+                e, perMessage.Values.Count(v => v == e)))
+            .Where(c => c.Count > 0)
+            .ToList();
+
+        string? my = perMessage.TryGetValue(
+            FakeViewerAccountId, out string? mine) ? mine : null;
+
+        return Task.FromResult(new Contracts.ReactionResult(
+            true, "ok", "Reaction updated.",
+            messageId, conversationId, counts, my));
+    }
+
+    // ------------------------------------------------------------------
     // M4-T5: private messaging simulation
     // ------------------------------------------------------------------
 
