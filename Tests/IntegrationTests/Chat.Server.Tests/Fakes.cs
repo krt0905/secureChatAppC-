@@ -413,4 +413,80 @@ internal sealed class FakeMessageRepository : IMessageRepository
 
         return Task.FromResult<long?>(count);
     }
+
+    // ------------------------------------------------------------------
+    // M7-01: message reactions simulation
+    // ------------------------------------------------------------------
+
+    /// <summary>Outcome returned by SetReactionAsync.</summary>
+    public ReactionSetStatus ReactionOutcome { get; set; } =
+        ReactionSetStatus.Success;
+
+    /// <summary>When true, SetReactionAsync throws (storage failure —
+    /// handlers map this to "unavailable").</summary>
+    public bool ThrowOnSetReaction { get; set; }
+
+    /// <summary>Recorded SetReactionAsync calls: (conversationId,
+    /// messageId, accountId, emoji, isGroup).</summary>
+    public List<(long ConversationId, long MessageId, long AccountId,
+        string? Emoji, bool IsGroup)> SetReactionCalls { get; } = new();
+
+    /// <summary>Reaction summaries returned by
+    /// GetReactionSummariesAsync, keyed by message id. When
+    /// ViewerSummaries contains an entry for the requesting viewer,
+    /// that per-viewer summary wins (the real repository resolves the
+    /// viewer's own emoji per account).</summary>
+    public Dictionary<long, ReactionSummary> ReactionSummaries { get; } = new();
+
+    /// <summary>Per-viewer reaction summaries, keyed by
+    /// (viewerAccountId, messageId) — mirrors the real repository's
+    /// per-viewer own-emoji resolution.</summary>
+    public Dictionary<(long ViewerId, long MessageId), ReactionSummary> ViewerSummaries { get; } = new();
+
+    /// <summary>When true, GetReactionSummariesAsync throws (the
+    /// history handlers must degrade to no summaries, never fail the
+    /// page).</summary>
+    public bool ThrowOnGetReactionSummaries { get; set; }
+
+    /// <summary>Message ids passed to GetReactionSummariesAsync (the
+    /// batched-per-page assertion).</summary>
+    public List<IReadOnlyList<long>> ReactionSummaryCalls { get; } = new();
+
+    public Task<ReactionSetStatus> SetReactionAsync(
+        long conversationId,
+        long messageId,
+        long accountId,
+        string? emoji,
+        bool isGroup,
+        CancellationToken cancellationToken = default)
+    {
+        if (ThrowOnSetReaction)
+            throw new Npgsql.NpgsqlException();
+
+        SetReactionCalls.Add((conversationId, messageId, accountId, emoji, isGroup));
+        return Task.FromResult(ReactionOutcome);
+    }
+
+    public Task<Dictionary<long, ReactionSummary>> GetReactionSummariesAsync(
+        IReadOnlyList<long> messageIds,
+        long viewerAccountId,
+        CancellationToken cancellationToken = default)
+    {
+        if (ThrowOnGetReactionSummaries)
+            throw new Npgsql.NpgsqlException();
+
+        ReactionSummaryCalls.Add(messageIds);
+
+        var result = new Dictionary<long, ReactionSummary>();
+
+        foreach (long id in messageIds)
+        {
+            if (ViewerSummaries.TryGetValue((viewerAccountId, id), out var viewerSummary))
+                result[id] = viewerSummary;
+            else if (ReactionSummaries.TryGetValue(id, out var summary))
+                result[id] = summary;
+        }
+
+        return Task.FromResult(result);
+    }
 }
