@@ -1445,4 +1445,195 @@ public sealed class EfMessageRepository : IMessageRepository
 
         return await query.CountAsync(cancellationToken);
     }
+
+    // ------------------------------------------------------------------
+    // M7-01: message reactions
+    // ------------------------------------------------------------------
+
+    /// <summary>The approved 6-emoji picker set (M7-01). The server
+    /// accepts ONLY these — anything else is invalid_request.</summary>
+    public static readonly string[] AllowedReactionEmojis =
+        { "👍", "❤️", "😂", "😮", "😢", "😡" };
+
+    /// <inheritdoc />
+    public async Task<ReactionSetStatus> SetReactionAsync(
+        long conversationId,
+        long messageId,
+        long accountId,
+        string? emoji,
+        bool isGroup,
+        CancellationToken cancellationToken = default)
+    {
+        // Normalize the desired state: null/whitespace = remove.
+        string? desired = string.IsNullOrWhiteSpace(emoji) ? null : emoji.Trim();
+
+        // Defense in depth: the handler validates the emoji first
+        // (invalid_request); the repository never persists anything
+        // outside the approved set.
+        if (desired is not null && !AllowedReactionEmojis.Contains(desired))
+            return ReactionSetStatus.Failed;
+
+        await using var context =
+            await _contextFactory.CreateDbContextAsync(cancellationToken);
+
+        await using IDbContextTransaction transaction =
+            await context.Database.BeginTransactionAsync(cancellationToken);
+
+        try
+        {
+            // FOR SHARE on the live conversation row: consistent with
+            // the S4 send path — a concurrent delete/revocation blocks
+            // until this transaction commits.
+            var lockedIds = await context.Database
+                .SqlQuery<long>($@"
+                    SELECT ""Id"" AS ""Value""
+                    FROM conversations
+                    WHERE ""Id"" = {conversationId}
+                      AND ""deleted_at"" IS NULL
+                    FOR SHARE")
+                .ToListAsync(cancellationToken);
+
+            if (lockedIds.Count == 0)
+                return await RollbackAsync(transaction,
+                    ReactionSetStatus.ConversationNotFound);
+
+            // ACTIVE membership INSIDE the transaction, AFTER the lock.
+            var membership = await context.ConversationMembers
+                .Where(cm =>
+                    cm.ConversationId == conversationId &&
+                    cm.AccountId == accountId &&
+                    cm.LeftAt == null)
+                .Select(cm => new { cm.HistoryAccessFrom })
+                .SingleOrDefaultAsync(cancellationToken);
+
+            if (membership is null)
+                return await RollbackAsync(transaction, ReactionSetStatus.NotMember);
+
+            // The target message: must be live, belong to THIS
+            // conversation, and not be a SYSTEM row (reactions on
+            // durable group event records are not allowed).
+            var message = await context.Messages
+                .Where(m =>
+                    m.Id == messageId &&
+                    m.ConversationId == conversationId &&
+                    m.DeletedAt == null &&
+                    m.MessageType != "SYSTEM")
+                .Select(m => new { m.Id, m.CreatedAt })
+                .SingleOrDefaultAsync(cancellationToken);
+
+            if (message is null)
+                return await RollbackAsync(transaction,
+                    ReactionSetStatus.MessageNotFound);
+
+            // Visible-range enforcement (reuse the history rules):
+            // - per-user hide boundary (Round 7.4): messages with
+            //   Id <= the boundary are permanently hidden from this
+            //   caller;
+            // - GROUP: the membership's history_access_from boundary
+            //   (created_at >= boundary, inclusive — M5-T3-D02).
+            var memberRow = await context.ConversationMembers
+                .Where(cm =>
+                    cm.ConversationId == conversationId &&
+                    cm.AccountId == accountId &&
+                    cm.LeftAt == null)
+                .Select(cm => new { cm.LastReadMessageId, cm.HistoryAccessFrom })
+                .SingleOrDefaultAsync(cancellationToken);
+
+            long? hideBoundary = await context.ConversationHides
+                .Where(h => h.ConversationId == conversationId && h.UserId == accountId)
+                .Select(h => h.LastHiddenMessageId)
+                .SingleOrDefaultAsync(cancellationToken);
+
+            if (hideBoundary.HasValue && messageId <= hideBoundary.Value)
+                return await RollbackAsync(transaction,
+                    ReactionSetStatus.MessageNotFound);
+
+            if (isGroup && memberRow is not null &&
+                memberRow.HistoryAccessFrom.HasValue &&
+                message.CreatedAt < memberRow.HistoryAccessFrom.Value)
+            {
+                return await RollbackAsync(transaction,
+                    ReactionSetStatus.MessageNotFound);
+            }
+
+            if (desired is null)
+            {
+                // REMOVE: idempotent delete — a no-op when the caller
+                // has no reaction row.
+                await context.MessageReactions
+                    .Where(r => r.MessageId == messageId && r.UserId == accountId)
+                    .ExecuteDeleteAsync(cancellationToken);
+            }
+            else
+            {
+                // SET/REPLACE: atomic upsert on the composite PK
+                // (message_id, user_id). Two concurrent sessions of the
+                // same account serialize on the PK — exactly one row
+                // survives, counts can never inflate.
+                await context.Database.ExecuteSqlAsync($@"
+                    INSERT INTO message_reactions (message_id, user_id, emoji, created_at)
+                    VALUES ({messageId}, {accountId}, {desired}, NOW())
+                    ON CONFLICT (message_id, user_id)
+                    DO UPDATE SET emoji = EXCLUDED.emoji, created_at = NOW()",
+                    cancellationToken);
+            }
+
+            await transaction.CommitAsync(cancellationToken);
+            return ReactionSetStatus.Success;
+        }
+        catch
+        {
+            await transaction.RollbackAsync(CancellationToken.None);
+            return ReactionSetStatus.Failed;
+        }
+    }
+
+    /// <summary>Rolls back and returns the given outcome (keeps the
+    /// happy path free of repeated rollback boilerplate).</summary>
+    private static async Task<ReactionSetStatus> RollbackAsync(
+        IDbContextTransaction transaction,
+        ReactionSetStatus status)
+    {
+        await transaction.RollbackAsync(CancellationToken.None);
+        return status;
+    }
+
+    /// <inheritdoc />
+    public async Task<Dictionary<long, ReactionSummary>> GetReactionSummariesAsync(
+        IReadOnlyList<long> messageIds,
+        long viewerAccountId,
+        CancellationToken cancellationToken = default)
+    {
+        var result = new Dictionary<long, ReactionSummary>();
+
+        if (messageIds.Count == 0)
+            return result;
+
+        await using var context =
+            await _contextFactory.CreateDbContextAsync(cancellationToken);
+
+        var rows = await context.MessageReactions
+            .AsNoTracking()
+            .Where(r => messageIds.Contains(r.MessageId))
+            .Select(r => new { r.MessageId, r.UserId, r.Emoji })
+            .ToListAsync(cancellationToken);
+
+        foreach (var group in rows.GroupBy(r => r.MessageId))
+        {
+            var counts = AllowedReactionEmojis
+                .Select(e => new ReactionCountEntry(
+                    e, group.Count(r => r.Emoji == e)))
+                .Where(c => c.Count > 0)
+                .ToList();
+
+            string? viewerEmoji = group
+                .Where(r => r.UserId == viewerAccountId)
+                .Select(r => (string?)r.Emoji)
+                .FirstOrDefault();
+
+            result[group.Key] = new ReactionSummary(counts, viewerEmoji);
+        }
+
+        return result;
+    }
 }
