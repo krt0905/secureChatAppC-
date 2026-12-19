@@ -123,6 +123,27 @@ public sealed class UserProfileEntity
     /// <summary>Stored for the future P1 bio-editing feature (USER-04).</summary>
     public string? Bio { get; set; }
 
+    /// <summary>Optional birth date (date only). Private biology data:
+    /// handlers must apply the friends-only visibility filter before
+    /// exposing it to non-owner viewers.</summary>
+    public DateOnly? BirthDate { get; set; }
+
+    /// <summary>Optional gender text (bounded server-side).</summary>
+    public string? Gender { get; set; }
+
+    /// <summary>Optional address text (bounded server-side).</summary>
+    public string? Address { get; set; }
+
+    /// <summary>Optional phone number, stored verbatim so leading
+    /// '+'/'0' are preserved (bounded server-side).</summary>
+    public string? PhoneNumber { get; set; }
+
+    /// <summary>Owner-controlled sharing flag: when true, ACCEPTED
+    /// friends may see the biology fields. Default false (private).
+    /// Re-evaluated on every profile fetch — never cached client-side
+    /// as an authorization decision.</summary>
+    public bool ShareBioWithFriends { get; set; }
+
     public DateTimeOffset UpdatedAt { get; set; }
 
     public AccountEntity User { get; set; } = null!;
@@ -1164,6 +1185,30 @@ public sealed class ChatDbContext : DbContext
             entity.Property(p => p.Bio)
                 .HasColumnName("bio")
                 .HasColumnType("text");
+
+            // Biology section (friends-only visibility enforced in the
+            // handler layer, never persisted per-viewer).
+            entity.Property(p => p.BirthDate)
+                .HasColumnName("birth_date")
+                .HasColumnType("date");
+
+            entity.Property(p => p.Gender)
+                .HasColumnName("gender")
+                .HasColumnType("varchar(32)");
+
+            entity.Property(p => p.Address)
+                .HasColumnName("address")
+                .HasColumnType("varchar(200)");
+
+            entity.Property(p => p.PhoneNumber)
+                .HasColumnName("phone_number")
+                .HasColumnType("varchar(32)");
+
+            entity.Property(p => p.ShareBioWithFriends)
+                .HasColumnName("share_bio_with_friends")
+                .HasColumnType("boolean")
+                .IsRequired()
+                .HasDefaultValue(false);
 
             entity.Property(p => p.UpdatedAt)
                 .HasColumnName("updated_at")
