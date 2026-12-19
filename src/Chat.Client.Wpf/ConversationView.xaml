@@ -136,20 +136,16 @@
                                 </Style.Triggers>
                             </Style>
                         </ContentControl.Style>
-                        <Border CornerRadius="10"
-                                Padding="10,6"
-                                Margin="4,2"
-                                MaxWidth="460">
+                        <!-- M7-01 refinement: a sizing container aligns
+                             the whole message block (bubble + reaction
+                             badge) to one side, so the badge anchors to
+                             the BUBBLE's bottom edge — not the
+                             full-width message row. -->
+                        <Border Margin="4,2">
                             <Border.Style>
                                 <Style TargetType="Border">
-                                    <!-- Round 4 feature A: BOTH bubble sides
-                                         share the same accent background and
-                                         text colors — only the alignment
-                                         (own = right, other = left) differs. -->
                                     <Setter Property="HorizontalAlignment"
                                             Value="Left"/>
-                                    <Setter Property="Background"
-                                            Value="{DynamicResource AccentBrush}"/>
                                     <Style.Triggers>
                                         <DataTrigger Binding="{Binding IsOwn}"
                                                      Value="True">
@@ -159,73 +155,151 @@
                                     </Style.Triggers>
                                 </Style>
                             </Border.Style>
-                            <StackPanel>
-                                <!-- Sender + time header (own lines show only
-                                     the time; group lines from others show the
-                                     sender name too). -->
-                                <!-- Round 4 feature A: the header and text
-                                     colors are identical on both sides — no
-                                     per-side trigger needed anymore. -->
-                                <TextBlock Text="{Binding HeaderText}"
-                                           FontSize="11"
-                                           Margin="0,0,0,2"
-                                           Foreground="{DynamicResource AccentForegroundBrush}"/>
+                            <Grid>
+                                <!-- The bubble: the extra bottom margin
+                                     reserves vertical space for the badge
+                                     so the badge is never clipped by the
+                                     next row, and its slight overlap stays
+                                     inside the bubble's bottom padding
+                                     (text/timestamps/attachment controls
+                                     are never covered). -->
+                                <Border CornerRadius="10"
+                                        Padding="10,6"
+                                        Margin="0,0,0,18"
+                                        MaxWidth="460">
+                                    <Border.Style>
+                                        <Style TargetType="Border">
+                                            <!-- Round 4 feature A: BOTH bubble
+                                                 sides share the same accent
+                                                 background and text colors —
+                                                 only the alignment (own =
+                                                 right, other = left) differs. -->
+                                            <Setter Property="HorizontalAlignment"
+                                                    Value="Left"/>
+                                            <Setter Property="Background"
+                                                    Value="{DynamicResource AccentBrush}"/>
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsOwn}"
+                                                             Value="True">
+                                                    <Setter Property="HorizontalAlignment"
+                                                            Value="Right"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Border.Style>
+                                    <StackPanel>
+                                        <!-- Sender + time header (own lines show only
+                                             the time; group lines from others show the
+                                             sender name too). -->
+                                        <!-- Round 4 feature A: the header and text
+                                             colors are identical on both sides — no
+                                             per-side trigger needed anymore. -->
+                                        <TextBlock Text="{Binding HeaderText}"
+                                                   FontSize="11"
+                                                   Margin="0,0,0,2"
+                                                   Foreground="{DynamicResource AccentForegroundBrush}"/>
 
-                                <TextBlock Text="{Binding Text}"
-                                           TextWrapping="Wrap"
-                                           Foreground="{DynamicResource AccentForegroundBrush}"/>
+                                        <TextBlock Text="{Binding Text}"
+                                                   TextWrapping="Wrap"
+                                                   Foreground="{DynamicResource AccentForegroundBrush}"/>
 
-                                <!-- Inline attachment preview (image thumbnail
-                                     or file card; Round 3 removed media
-                                     playback). -->
-                                <ContentControl Content="{Binding AttachmentCard}"
-                                                IsTabStop="False"/>
+                                        <!-- Inline attachment preview (image thumbnail
+                                             or file card; Round 3 removed media
+                                             playback). -->
+                                        <ContentControl Content="{Binding AttachmentCard}"
+                                                        IsTabStop="False"/>
+                                    </StackPanel>
+                                </Border>
 
-                                <!-- M7-01: reaction summary strip — emoji +
-                                     count chips below the bubble content.
-                                     Collapsed when the message carries no
-                                     reactions (empty summary is hidden).
-                                     Clicking a chip toggles the viewer's own
-                                     reaction (same emoji = remove). -->
-                                <ItemsControl ItemsSource="{Binding ReactionChips}"
-                                              IsTabStop="False"
-                                              Margin="0,3,0,1"
-                                              Visibility="{Binding ReactionStripVisibility}">
-                                    <ItemsControl.ItemsPanel>
-                                        <ItemsPanelTemplate>
-                                            <StackPanel Orientation="Horizontal"/>
-                                        </ItemsPanelTemplate>
-                                    </ItemsControl.ItemsPanel>
-                                    <ItemsControl.ItemTemplate>
-                                        <DataTemplate>
-                                            <Border CornerRadius="9"
-                                                    Padding="6,1"
-                                                    Margin="0,0,4,0"
-                                                    Cursor="Hand"
-                                                    Background="#33808080">
-                                                <Border.Style>
-                                                    <Style TargetType="Border">
-                                                        <Style.Triggers>
-                                                            <DataTrigger Binding="{Binding IsMine}" Value="True">
-                                                                <Setter Property="Background" Value="#66FFD54F"/>
-                                                            </DataTrigger>
-                                                        </Style.Triggers>
-                                                    </Style>
-                                                </Border.Style>
-                                                <TextBlock FontSize="12">
-                                                    <Run Text="{Binding Emoji, Mode=OneWay}"/>
-                                                    <Run Text="{Binding Count, Mode=OneWay}"/>
-                                                </TextBlock>
-                                                <Border.InputBindings>
-                                                    <MouseBinding Gesture="LeftClick"
-                                                                  Command="{Binding DataContext.ToggleReactionCommand, RelativeSource={RelativeSource AncestorType=ListBox}}"
-                                                                  CommandParameter="{Binding}"/>
-                                                </Border.InputBindings>
-                                            </Border>
-                                        </DataTemplate>
-                                    </ItemsControl.ItemTemplate>
-                                </ItemsControl>
-                            </StackPanel>
+                                <!-- M7-01: reaction summary badge — a small
+                                     rounded badge anchored to the bubble's
+                                     bottom edge, OUTSIDE it: incoming →
+                                     bottom-right, own → bottom-left (the small
+                                     negative margin hangs it just past the
+                                     bubble edge). Hidden when the message
+                                     carries no reactions. Clicking a chip
+                                     toggles the viewer's own reaction (same
+                                     emoji = remove). -->
+                                <Border CornerRadius="9"
+                                        Padding="6,2"
+                                        VerticalAlignment="Bottom"
+                                        Visibility="{Binding ReactionStripVisibility}">
+                                    <Border.Style>
+                                        <Style TargetType="Border">
+                                            <Setter Property="Background"
+                                                    Value="{DynamicResource ListBackgroundBrush}"/>
+                                            <Setter Property="BorderBrush"
+                                                    Value="{DynamicResource ListBorderBrush}"/>
+                                            <Setter Property="BorderThickness"
+                                                    Value="1"/>
+                                            <Setter Property="HorizontalAlignment"
+                                                    Value="Right"/>
+                                            <Setter Property="Margin"
+                                                    Value="0,0,-4,0"/>
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsOwn}"
+                                                             Value="True">
+                                                    <Setter Property="HorizontalAlignment"
+                                                            Value="Left"/>
+                                                    <Setter Property="Margin"
+                                                            Value="-4,0,0,0"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Border.Style>
+                                    <ItemsControl ItemsSource="{Binding ReactionChips}"
+                                                  IsTabStop="False">
+                                        <ItemsControl.ItemsPanel>
+                                            <ItemsPanelTemplate>
+                                                <StackPanel Orientation="Horizontal"/>
+                                            </ItemsPanelTemplate>
+                                        </ItemsControl.ItemsPanel>
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <!-- NOTE: the default Background
+                                                     lives in the Style (NOT a local
+                                                     attribute) — a local value would
+                                                     beat the IsMine style trigger and
+                                                     the highlight would never show. -->
+                                                <Border CornerRadius="8"
+                                                        Padding="5,1"
+                                                        Margin="1,0"
+                                                        Cursor="Hand">
+                                                    <Border.Style>
+                                                        <Style TargetType="Border">
+                                                            <Setter Property="Background"
+                                                                    Value="Transparent"/>
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding IsMine}" Value="True">
+                                                                    <Setter Property="Background" Value="#66FFD54F"/>
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </Border.Style>
+                                                    <!-- Full-color rendering: FontFamily
+                                                         Segoe UI Emoji + NO Foreground —
+                                                         WPF (.NET 8) draws the emoji
+                                                         glyphs through the font's COLR
+                                                         color table (DirectWrite color
+                                                         fonts). A Foreground brush would
+                                                         only tint monochrome fallback
+                                                         glyphs. -->
+                                                    <TextBlock FontSize="12"
+                                                               FontFamily="Segoe UI Emoji">
+                                                        <Run Text="{Binding Emoji, Mode=OneWay}"/>
+                                                        <Run Text="{Binding Count, Mode=OneWay}"/>
+                                                    </TextBlock>
+                                                    <Border.InputBindings>
+                                                        <MouseBinding Gesture="LeftClick"
+                                                                      Command="{Binding DataContext.ToggleReactionCommand, RelativeSource={RelativeSource AncestorType=ListBox}}"
+                                                                      CommandParameter="{Binding}"/>
+                                                    </Border.InputBindings>
+                                                </Border>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </Border>
+                            </Grid>
                         </Border>
                     </ContentControl>
                 </DataTemplate>
