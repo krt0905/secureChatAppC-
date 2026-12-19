@@ -372,6 +372,30 @@ public partial class ChatWindow : Window
                         break;
                     }
 
+                case "messages.deleted":
+                    {
+                        // M7-02: a post-commit recall push (the sender
+                        // deleted for everyone). Applied ONLY when the
+                        // affected conversation is the active one and
+                        // the mode matches — the guard mirrors
+                        // messages.reaction_updated. The row is replaced
+                        // in place with the neutral recalled placeholder.
+                        long? messageId = ReadLong(message.Payload, "messageId");
+                        long? conversationId = ReadLong(message.Payload, "conversationId");
+                        bool isGroup = ReadBool(message.Payload, "isGroup");
+
+                        if (_activeConversationId.HasValue &&
+                            conversationId.HasValue &&
+                            conversationId == _activeConversationId &&
+                            isGroup == _activeIsGroup)
+                        {
+                            Conversation.HandleMessageDeleted(
+                                conversationId.Value, messageId ?? 0);
+                        }
+
+                        break;
+                    }
+
                 case "error":
                     {
                         // Server errors surface in the embedded view's
