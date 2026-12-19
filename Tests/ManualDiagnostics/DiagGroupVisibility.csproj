@@ -13,11 +13,13 @@
     <ProjectReference Include="..\..\src\Chat.Client.Infrastructure\Chat.Client.Infrastructure.csproj" />
   </ItemGroup>
 
-  <!-- The default **/*.cs glob is recursive and would also pull in the
-       nested PackUriResolutionCheck project (its Program.cs and generated
-       obj files), causing duplicate-attribute and missing-WPF-type errors. -->
+  <!-- The default **/*.cs glob is recursive and would also pull in
+       the nested diagnostic projects (their Program.cs and generated
+       obj files), causing duplicate-attribute and missing-WPF-type
+       errors. -->
   <ItemGroup>
     <Compile Remove="PackUriResolutionCheck\**\*.cs" />
+    <Compile Remove="FullPickerCrashCheck\**\*.cs" />
   </ItemGroup>
 
 </Project>
