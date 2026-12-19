@@ -4,6 +4,10 @@ using Chat.Server.Core.Auth;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 
+// FormattableStringFactory (dynamic SQL parameter lists for the
+// bounded, validated deletion batch).
+using System.Runtime.CompilerServices;
+
 namespace Chat.Server.Infrastructure;
 
 /// <summary>
@@ -453,6 +457,7 @@ public sealed class EfMessageRepository : IMessageRepository
         long? beforeId,
         int limit,
         long? afterMessageId = null,
+        long? viewerAccountId = null,
         CancellationToken cancellationToken = default)
     {
         int fetchLimit = Math.Clamp(limit, 1, 50);
@@ -470,13 +475,20 @@ public sealed class EfMessageRepository : IMessageRepository
         // deletion boundary — only messages with Id > the boundary are
         // returned, enforced IN the database query (never by
         // client-side filtering). Null = no boundary.
+        //
+        // M7-02: viewerAccountId enables per-message visibility —
+        // messages hidden for THIS viewer (a message_deletions row)
+        // are EXCLUDED in the database query (anti-join), and
+        // recalled messages are returned as the neutral placeholder
+        // (Recalled=true, content withheld below). Null keeps the
+        // legacy behavior (no per-message filtering).
         var query = context.Messages
             .AsNoTracking()
             .Join(
                 context.Accounts.AsNoTracking(),
                 m => m.SenderAccountId,
                 a => a.Id,
-                (m, a) => new { m.Id, m.SenderAccountId, m.ConversationId, a.Username, m.Content, m.CreatedAt, m.DeletedAt, m.MessageType })
+                (m, a) => new { m.Id, m.SenderAccountId, m.ConversationId, a.Username, m.Content, m.CreatedAt, m.DeletedAt, m.MessageType, m.RecalledAt })
             // Username privacy (P0): resolve the sender's display name
             // from user_profiles (left join — empty when absent).
             .GroupJoin(
@@ -487,7 +499,10 @@ public sealed class EfMessageRepository : IMessageRepository
             .Where(y => y.x.ConversationId == conversationId &&
                         y.x.DeletedAt == null &&
                         (beforeId == null || y.x.Id < beforeId.Value) &&
-                        (afterMessageId == null || y.x.Id > afterMessageId.Value))
+                        (afterMessageId == null || y.x.Id > afterMessageId.Value) &&
+                        (viewerAccountId == null ||
+                         !context.MessageDeletions.Any(d =>
+                             d.MessageId == y.x.Id && d.UserId == viewerAccountId.Value)))
             .OrderByDescending(y => y.x.Id)
             .Take(fetchLimit + 1)
             .OrderBy(y => y.x.Id);
@@ -497,10 +512,13 @@ public sealed class EfMessageRepository : IMessageRepository
                 y.x.Id,
                 y.x.SenderAccountId,
                 y.x.Username,
-                y.x.Content,
+                // M7-02: a recalled row's original content is NEVER
+                // returned — the placeholder text is client-side.
+                y.x.RecalledAt != null ? "" : y.x.Content,
                 y.x.CreatedAt,
                 y.x.MessageType,
-                y.DisplayName ?? ""))
+                y.DisplayName ?? "",
+                y.x.RecalledAt != null))
             .ToListAsync(cancellationToken);
 
         bool hasMore = rows.Count > fetchLimit;
@@ -524,6 +542,7 @@ public sealed class EfMessageRepository : IMessageRepository
         int limit,
         DateTimeOffset? historyAccessFrom,
         long? afterMessageId = null,
+        long? viewerAccountId = null,
         CancellationToken cancellationToken = default)
     {
         int fetchLimit = Math.Clamp(limit, 1, 50);
@@ -549,13 +568,16 @@ public sealed class EfMessageRepository : IMessageRepository
         // deletion boundary — only messages with Id > the boundary are
         // returned, enforced IN the database query. Applied IN
         // ADDITION to historyAccessFrom (both must pass).
+        //
+        // M7-02: viewerAccountId enables per-message visibility (same
+        // semantics as the private history query above).
         var query = context.Messages
             .AsNoTracking()
             .Join(
                 context.Accounts.AsNoTracking(),
                 m => m.SenderAccountId,
                 a => a.Id,
-                (m, a) => new { m.Id, m.SenderAccountId, m.ConversationId, a.Username, m.Content, m.CreatedAt, m.DeletedAt, m.MessageType })
+                (m, a) => new { m.Id, m.SenderAccountId, m.ConversationId, a.Username, m.Content, m.CreatedAt, m.DeletedAt, m.MessageType, m.RecalledAt })
             // Username privacy (P0): resolve the sender's display name
             // from user_profiles (left join — empty when absent).
             .GroupJoin(
@@ -568,7 +590,10 @@ public sealed class EfMessageRepository : IMessageRepository
                         (beforeId == null || y.x.Id < beforeId.Value) &&
                         (historyAccessFrom == null ||
                          y.x.CreatedAt >= historyAccessFrom.Value) &&
-                        (afterMessageId == null || y.x.Id > afterMessageId.Value))
+                        (afterMessageId == null || y.x.Id > afterMessageId.Value) &&
+                        (viewerAccountId == null ||
+                         !context.MessageDeletions.Any(d =>
+                             d.MessageId == y.x.Id && d.UserId == viewerAccountId.Value)))
             .OrderByDescending(y => y.x.Id)
             .Take(fetchLimit + 1)
             .OrderBy(y => y.x.Id);
@@ -578,10 +603,13 @@ public sealed class EfMessageRepository : IMessageRepository
                 y.x.Id,
                 y.x.SenderAccountId,
                 y.x.Username,
-                y.x.Content,
+                // M7-02: a recalled row's original content is NEVER
+                // returned — the placeholder text is client-side.
+                y.x.RecalledAt != null ? "" : y.x.Content,
                 y.x.CreatedAt,
                 y.x.MessageType,
-                y.DisplayName ?? ""))
+                y.DisplayName ?? "",
+                y.x.RecalledAt != null))
             .ToListAsync(cancellationToken);
 
         bool hasMore = rows.Count > fetchLimit;
@@ -1544,11 +1572,15 @@ public sealed class EfMessageRepository : IMessageRepository
             // The target message: must be live, belong to THIS
             // conversation, and not be a SYSTEM row (reactions on
             // durable group event records are not allowed).
+            // M7-02: a RECALLED message also rejects every reaction —
+            // the placeholder cannot be reacted to, and a late
+            // reaction push must never resurrect a badge on it.
             var message = await context.Messages
                 .Where(m =>
                     m.Id == messageId &&
                     m.ConversationId == conversationId &&
                     m.DeletedAt == null &&
+                    m.RecalledAt == null &&
                     m.MessageType != "SYSTEM")
                 .Select(m => new { m.Id, m.CreatedAt })
                 .SingleOrDefaultAsync(cancellationToken);
@@ -1577,6 +1609,17 @@ public sealed class EfMessageRepository : IMessageRepository
                 .SingleOrDefaultAsync(cancellationToken);
 
             if (hideBoundary.HasValue && messageId <= hideBoundary.Value)
+                return await RollbackAsync(transaction,
+                    ReactionSetStatus.MessageNotFound);
+
+            // M7-02: a message the caller hid for themselves is no
+            // longer visible to them — reacting to it is rejected
+            // (the caller cannot see the message to react to).
+            bool hiddenForCaller = await context.MessageDeletions
+                .AnyAsync(d => d.MessageId == messageId && d.UserId == accountId,
+                    cancellationToken);
+
+            if (hiddenForCaller)
                 return await RollbackAsync(transaction,
                     ReactionSetStatus.MessageNotFound);
 
@@ -1644,9 +1687,25 @@ public sealed class EfMessageRepository : IMessageRepository
         await using var context =
             await _contextFactory.CreateDbContextAsync(cancellationToken);
 
+        // M7-02: recalled messages expose NO reaction summary (the
+        // badge is hidden completely) — filter them out in the same
+        // single query.
+        var recalledIds = await context.Messages
+            .AsNoTracking()
+            .Where(m => messageIds.Contains(m.Id) && m.RecalledAt != null)
+            .Select(m => m.Id)
+            .ToListAsync(cancellationToken);
+
+        var visibleIds = recalledIds.Count > 0
+            ? messageIds.Where(id => !recalledIds.Contains(id)).ToList()
+            : messageIds;
+
+        if (visibleIds.Count == 0)
+            return result;
+
         var rows = await context.MessageReactions
             .AsNoTracking()
-            .Where(r => messageIds.Contains(r.MessageId))
+            .Where(r => visibleIds.Contains(r.MessageId))
             .Select(r => new { r.MessageId, r.UserId, r.Emoji })
             .ToListAsync(cancellationToken);
 
@@ -1670,6 +1729,215 @@ public sealed class EfMessageRepository : IMessageRepository
 
             result[group.Key] = new ReactionSummary(counts, viewerEmoji);
         }
+
+        return result;
+    }
+
+    /// <inheritdoc />
+    public async Task<MessageDeletionOutcome> DeleteMessagesAsync(
+        long conversationId,
+        IReadOnlyList<long> messageIds,
+        long accountId,
+        bool forEveryone,
+        bool isGroup,
+        CancellationToken cancellationToken = default)
+    {
+        // Deduplicate (the handler also dedups; defense in depth) and
+        // keep a stable order for the outcome.
+        List<long> ids = messageIds.Distinct().ToList();
+
+        if (ids.Count == 0)
+            return MessageDeletionOutcome.Failure(MessageDeletionStatus.MessageNotFound);
+
+        await using var context =
+            await _contextFactory.CreateDbContextAsync(cancellationToken);
+
+        await using IDbContextTransaction transaction =
+            await context.Database.BeginTransactionAsync(cancellationToken);
+
+        try
+        {
+            // FOR SHARE on the live conversation row (same shape as
+            // SetReactionAsync): a concurrent delete/revocation blocks
+            // until this transaction commits.
+            var lockedIds = await context.Database
+                .SqlQuery<long>($@"
+                    SELECT ""Id"" AS ""Value""
+                    FROM conversations
+                    WHERE ""Id"" = {conversationId}
+                      AND ""deleted_at"" IS NULL
+                    FOR SHARE")
+                .ToListAsync(cancellationToken);
+
+            if (lockedIds.Count == 0)
+                return await RollbackDeletionAsync(transaction,
+                    MessageDeletionStatus.ConversationNotFound);
+
+            // ACTIVE membership INSIDE the transaction, AFTER the lock.
+            var membership = await context.ConversationMembers
+                .Where(cm =>
+                    cm.ConversationId == conversationId &&
+                    cm.AccountId == accountId &&
+                    cm.LeftAt == null)
+                .Select(cm => new { cm.HistoryAccessFrom })
+                .SingleOrDefaultAsync(cancellationToken);
+
+            if (membership is null)
+                return await RollbackDeletionAsync(transaction,
+                    MessageDeletionStatus.NotMember);
+
+            // Validate the COMPLETE batch before writing anything
+            // (atomicity): every target must be live, belong to THIS
+            // conversation, not be a SYSTEM row, and be within the
+            // caller's visible range.
+            var memberRow = await context.ConversationMembers
+                .Where(cm =>
+                    cm.ConversationId == conversationId &&
+                    cm.AccountId == accountId &&
+                    cm.LeftAt == null)
+                .Select(cm => new { cm.HistoryAccessFrom })
+                .SingleOrDefaultAsync(cancellationToken);
+
+            long? hideBoundary = await context.ConversationHides
+                .Where(h => h.ConversationId == conversationId && h.UserId == accountId)
+                .Select(h => h.LastHiddenMessageId)
+                .SingleOrDefaultAsync(cancellationToken);
+
+            var targets = await context.Messages
+                .Where(m => ids.Contains(m.Id) &&
+                            m.ConversationId == conversationId &&
+                            m.DeletedAt == null &&
+                            m.MessageType != "SYSTEM")
+                .Select(m => new { m.Id, m.SenderAccountId, m.CreatedAt })
+                .ToListAsync(cancellationToken);
+
+            // Every requested id must resolve — a missing/foreign/
+            // soft-deleted/SYSTEM target rejects the WHOLE batch.
+            if (targets.Count != ids.Count)
+                return await RollbackDeletionAsync(transaction,
+                    MessageDeletionStatus.MessageNotFound);
+
+            foreach (var target in targets)
+            {
+                // Per-user hide boundary (Round 7.4).
+                if (hideBoundary.HasValue && target.Id <= hideBoundary.Value)
+                    return await RollbackDeletionAsync(transaction,
+                        MessageDeletionStatus.MessageNotFound);
+
+                // GROUP: history_access_from boundary (inclusive).
+                if (isGroup && memberRow is not null &&
+                    memberRow.HistoryAccessFrom.HasValue &&
+                    target.CreatedAt < memberRow.HistoryAccessFrom.Value)
+                {
+                    return await RollbackDeletionAsync(transaction,
+                        MessageDeletionStatus.MessageNotFound);
+                }
+
+                // Recall authorization: ONLY the original sender may
+                // recall. Mixed-owner batches are rejected completely —
+                // never silently downgraded to a per-user hide.
+                if (forEveryone && target.SenderAccountId != accountId)
+                    return await RollbackDeletionAsync(transaction,
+                        MessageDeletionStatus.Forbidden);
+            }
+
+            DateTimeOffset now = DateTimeOffset.UtcNow;
+
+            if (forEveryone)
+            {
+                // RECALL: mark in place. Idempotent — an already
+                // recalled target keeps its original recalled_at (the
+                // UPDATE only touches live rows; repeating an applied
+                // deletion never corrupts state or re-fires events).
+                await context.Messages
+                    .Where(m => ids.Contains(m.Id) &&
+                                m.ConversationId == conversationId &&
+                                m.DeletedAt == null &&
+                                m.RecalledAt == null)
+                    .ExecuteUpdateAsync(s => s
+                        .SetProperty(m => m.RecalledAt, now),
+                        cancellationToken);
+            }
+            else
+            {
+                // HIDE FOR ME: one message_deletions row per (message,
+                // caller). ON CONFLICT DO NOTHING — an already-hidden
+                // target is a no-op (idempotent retry). The shared
+                // message, reactions and attachments are untouched.
+                // The id list is interpolated as a parameter list
+                // (ids are longs from a bounded, validated batch —
+                // never raw strings).
+                var idParams = ids.Select((id, i) =>
+                    (Placeholder: FormattableString.Invariant($"{{{i}}}"), Value: id)).ToList();
+
+                var idPlaceholders = string.Join(", ",
+                    idParams.Select(p => p.Placeholder));
+
+                var sql = FormattableStringFactory.Create(                    $@"
+                    INSERT INTO message_deletions (message_id, user_id, deleted_at)
+                    SELECT m.""Id"", {{0}}, {{1}}
+                    FROM messages m
+                    WHERE m.""Id"" IN ({idPlaceholders})
+                    ON CONFLICT (message_id, user_id) DO NOTHING",
+                    new object[2] { accountId, now }
+                        .Concat(idParams.Select(p => (object)p.Value))
+                        .ToArray());
+
+                await context.Database.ExecuteSqlAsync(sql, cancellationToken);
+            }
+
+            await transaction.CommitAsync(cancellationToken);
+
+            // All requested ids are now in the deleted state (already-
+            // applied ones included) — retries report the same set.
+            return new MessageDeletionOutcome(MessageDeletionStatus.Success, ids);
+        }
+        catch
+        {
+            await transaction.RollbackAsync(CancellationToken.None);
+            return MessageDeletionOutcome.Failure(MessageDeletionStatus.Failed);
+        }
+    }
+
+    /// <summary>Rolls back and returns a deletion failure outcome
+    /// (keeps the happy path free of repeated rollback
+    /// boilerplate).</summary>
+    private static async Task<MessageDeletionOutcome> RollbackDeletionAsync(
+        IDbContextTransaction transaction,
+        MessageDeletionStatus status)
+    {
+        await transaction.RollbackAsync(CancellationToken.None);
+        return MessageDeletionOutcome.Failure(status);
+    }
+
+    /// <inheritdoc />
+    public async Task<HashSet<long>> GetHiddenOrRecalledMessageIdsAsync(
+        IReadOnlyList<long> messageIds,
+        long viewerAccountId,
+        CancellationToken cancellationToken = default)
+    {
+        var result = new HashSet<long>();
+
+        if (messageIds.Count == 0)
+            return result;
+
+        await using var context =
+            await _contextFactory.CreateDbContextAsync(cancellationToken);
+
+        // One batched query for the whole page — never N+1. A message
+        // is invisible-as-live for this viewer when EITHER a per-user
+        // deletion row exists OR the row was recalled.
+        var hidden = await context.Messages
+            .AsNoTracking()
+            .Where(m => messageIds.Contains(m.Id) &&
+                        (m.RecalledAt != null ||
+                         context.MessageDeletions.Any(d =>
+                             d.MessageId == m.Id && d.UserId == viewerAccountId)))
+            .Select(m => m.Id)
+            .ToListAsync(cancellationToken);
+
+        foreach (long id in hidden)
+            result.Add(id);
 
         return result;
     }
