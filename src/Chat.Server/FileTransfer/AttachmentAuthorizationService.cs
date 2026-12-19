@@ -195,6 +195,15 @@ public sealed class AttachmentAuthorizationService
                     return (AttachmentAuthorizationStatus.NotMember, null);
                 }
 
+                // M7-02: the caller hid THIS message for themselves —
+                // its attachments are not downloadable by them (other
+                // viewers are unaffected).
+                if (await _conversations.IsMessageHiddenForUserAsync(
+                        messageId, caller.Id, cancellationToken))
+                {
+                    return (AttachmentAuthorizationStatus.NotMember, null);
+                }
+
                 long otherId = scope.UserLowId == caller.Id
                     ? scope.UserHighId!.Value
                     : scope.UserLowId!.Value;
@@ -254,6 +263,14 @@ public sealed class AttachmentAuthorizationService
             if (await IsHiddenByDeletionBoundaryAsync(
                     caller.Id, scope.ConversationId, messageId,
                     cancellationToken))
+            {
+                return (AttachmentAuthorizationStatus.NotMember, null);
+            }
+
+            // M7-02: the caller hid THIS message for themselves (same
+            // per-message rule as the PRIVATE path).
+            if (await _conversations.IsMessageHiddenForUserAsync(
+                    messageId, caller.Id, cancellationToken))
             {
                 return (AttachmentAuthorizationStatus.NotMember, null);
             }
