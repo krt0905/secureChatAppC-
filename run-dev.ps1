@@ -58,9 +58,23 @@ function Write-Step($message) {
 # Step 1: Build
 # -----------------------------------------------------------------------------
 if (-not $SkipBuild) {
-    Write-Step 'Building solution'
-    dotnet build ChatApp.sln -p:EnableWindowsTargeting=true --nologo -v q
-    if ($LASTEXITCODE -ne 0) { throw 'Build FAILED.' }
+    Write-Step 'Building app projects (server + client, no test/diagnostic projects)'
+
+    # Build ONLY the runnable app projects instead of the whole
+    # solution: the solution also contains unit-test and manual-
+    # diagnostic projects that are irrelevant for a dev run and can
+    # break the build (e.g. nested diagnostic folders globbed by a
+    # non-WPF csproj). The WPF client build also produces the exe
+    # both clients run with --no-build below.
+    dotnet build src/Chat.Server/Chat.Server.csproj -p:EnableWindowsTargeting=true --nologo -v q
+    if ($LASTEXITCODE -ne 0) { throw 'Server build FAILED.' }
+
+    dotnet build src/Chat.Client.Wpf/Chat.Client.Wpf.csproj -p:EnableWindowsTargeting=true --nologo -v q
+    if ($LASTEXITCODE -ne 0) { throw 'Client build FAILED.' }
+
+    dotnet build src/PfxDiagnostic/PfxDiagnostic.csproj -p:EnableWindowsTargeting=true --nologo -v q
+    if ($LASTEXITCODE -ne 0) { throw 'PfxDiagnostic build FAILED.' }
+
     Write-Host 'Build succeeded.' -ForegroundColor Green
 }
 else {
