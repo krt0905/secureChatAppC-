@@ -762,4 +762,8 @@ internal sealed class FakeReactionConversationRepository : IConversationReposito
     public Task<long?> GetHideBoundaryAsync(
         long conversationId, long accountId, CancellationToken cancellationToken = default)
         => throw new NotSupportedException();
+
+    public Task<bool> IsMessageHiddenForUserAsync(
+        long messageId, long accountId, CancellationToken cancellationToken = default)
+        => throw new NotSupportedException();
 }
