@@ -22,8 +22,11 @@ namespace Chat.Server.Handlers;
 ///   (message_id, user_id) plus the repository's atomic upsert
 ///   guarantee that two concurrent sessions of the same account can
 ///   never create duplicate rows or inflate counts.
-/// - only the approved 6-emoji picker set is accepted
-///   (👍 ❤️ 😂 😮 😢 😡) — anything else is invalid_request.
+/// - only reactions in the packaged emoji catalog are accepted
+///   (M7-01 full catalog: every RGI emoji of the pinned Twemoji
+///   release — skin tones, flags and ZWJ sequences are distinct
+///   reactions; the legacy six remain a subset) — anything else is
+///   invalid_request.
 /// - authorization reuses the history visibility rules: ACTIVE
 ///   membership of a live conversation, live non-SYSTEM message in
 ///   THAT conversation, within the caller's visible range (per-user
@@ -101,7 +104,7 @@ public class ReactionMessageHandler : MessageHandlerBase
             : request.Emoji.Trim();
 
         if (desired is not null &&
-            !EfMessageRepository.AllowedReactionEmojis.Contains(desired))
+            !EfMessageRepository.IsReactionSupported(desired))
         {
             SendResult(context, message.RequestId,
                 false, Contracts.ReactionStatus.InvalidRequest,
