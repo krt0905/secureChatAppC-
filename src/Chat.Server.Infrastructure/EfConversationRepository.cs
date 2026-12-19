@@ -321,11 +321,18 @@ public sealed class EfConversationRepository : IConversationRepository
         // conversation row (null for GROUP). The storage name is the
         // server-generated attachments.storage_name — never client
         // input.
+        //
+        // M7-02: a RECALLED message never authorizes a download —
+        // the scope resolves to null (generic attachment_not_found),
+        // so both the token-issuance and the transfer-start checks
+        // reject it. The stored file itself is NOT deleted (it may
+        // be referenced by other rows / retention policy).
         return await context.Messages
             .AsNoTracking()
             .Where(m =>
                 m.Id == messageId &&
                 m.DeletedAt == null &&
+                m.RecalledAt == null &&
                 m.ConversationId != null &&
                 m.Conversation!.DeletedAt == null &&
                 m.Attachments.Any())
@@ -451,6 +458,22 @@ public sealed class EfConversationRepository : IConversationRepository
                         h.UserId == accountId)
             .Select(h => h.LastHiddenMessageId)
             .FirstOrDefaultAsync(cancellationToken);
+    }
+
+    /// <inheritdoc />
+    public async Task<bool> IsMessageHiddenForUserAsync(
+        long messageId,
+        long accountId,
+        CancellationToken cancellationToken = default)
+    {
+        await using var context =
+            await _contextFactory.CreateDbContextAsync(cancellationToken);
+
+        // M7-02: per-message per-user hiding (message_deletions).
+        return await context.MessageDeletions
+            .AsNoTracking()
+            .AnyAsync(d => d.MessageId == messageId && d.UserId == accountId,
+                cancellationToken);
     }
 
     /// <summary>
