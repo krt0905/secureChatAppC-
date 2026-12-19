@@ -128,7 +128,23 @@
                                         <Setter Property="Template">
                                             <Setter.Value>
                                                 <ControlTemplate TargetType="ContentControl">
-                                                    <TextBlock Text="{Binding Text}"
+                                                    <!-- M7-03: binds
+                                                         SystemEventText
+                                                         ("HH:mm <event
+                                                         text>") instead of
+                                                         the raw Text — the
+                                                         prefix comes from the
+                                                         row's stored creation
+                                                         timestamp (CreatedUtc,
+                                                         same ToLocalTime()
+                                                         zone as message
+                                                         headers), computed at
+                                                         render time so reloads
+                                                         never duplicate it.
+                                                         Appearance unchanged:
+                                                         centered, gray,
+                                                         same font/margins. -->
+                                                    <TextBlock Text="{Binding SystemEventText}"
                                                                HorizontalAlignment="Center"
                                                                TextAlignment="Center"
                                                                TextWrapping="Wrap"
