@@ -37,6 +37,31 @@ internal sealed class SimpleRelayCommand : ICommand
 }
 
 /// <summary>
+/// M7-01 (Twemoji): XAML value converter mapping a reaction code
+/// (👍 ❤️ 😂 😮 😢 😡) to its embedded color PNG pack URI. Uses the
+/// SAME mapping as the picker popup
+/// (<see cref="ConversationView.ReactionEmojiImageSources"/>).
+/// An unknown code converts to DependencyProperty.UnsetValue so the
+/// image renders empty rather than throwing.
+/// </summary>
+public sealed class ReactionEmojiSourceConverter : System.Windows.Data.IValueConverter
+{
+    public object Convert(object value, Type targetType, object parameter, System.Globalization.CultureInfo culture)
+    {
+        string? source = value is string emoji
+            ? ConversationView.ReactionImageSource(emoji)
+            : null;
+
+        return source is not null
+            ? new System.Windows.Media.Imaging.BitmapImage(new Uri(source))
+            : System.Windows.DependencyProperty.UnsetValue;
+    }
+
+    public object ConvertBack(object value, Type targetType, object parameter, System.Globalization.CultureInfo culture)
+        => System.Windows.Data.Binding.DoNothing;
+}
+
+/// <summary>
 /// Round 3 UI: the shared, embeddable conversation workspace
 /// (features A/B/C/E). One control renders BOTH private and group
 /// conversations; ChatWindow hosts it inline instead of opening
@@ -192,6 +217,30 @@ public partial class ConversationView : UserControl
     /// server's allowlist and canonical order).</summary>
     internal static readonly string[] ReactionPickerEmojis =
         { "👍", "❤️", "😂", "😮", "😢", "😡" };
+
+    /// <summary>M7-01 (Twemoji): maps a reaction code to its embedded
+    /// color PNG (pack URI). Assets are unmodified Twemoji v17.0.3
+    /// 72x72 PNGs, embedded as WPF Resource items in this assembly —
+    /// no runtime fetching, no emoji font dependency. Used by BOTH
+    /// the picker popup and the reaction badge.</summary>
+    internal static readonly Dictionary<string, string> ReactionEmojiImageSources =
+        new()
+        {
+            ["👍"] = "pack://application:,,,/Chat.Client.Wpf;component/Assets/Emoji/thumbsup.png",
+            ["❤️"] = "pack://application:,,,/Chat.Client.Wpf;component/Assets/Emoji/heart.png",
+            ["😂"] = "pack://application:,,,/Chat.Client.Wpf;component/Assets/Emoji/joy.png",
+            ["😮"] = "pack://application:,,,/Chat.Client.Wpf;component/Assets/Emoji/openmouth.png",
+            ["😢"] = "pack://application:,,,/Chat.Client.Wpf;component/Assets/Emoji/cry.png",
+            ["😡"] = "pack://application:,,,/Chat.Client.Wpf;component/Assets/Emoji/rage.png",
+        };
+
+    /// <summary>M7-01 (Twemoji): resolves the image source for one
+    /// reaction code (null when the code has no packaged asset — the
+    /// caller decides how to handle an unknown code).</summary>
+    internal static string? ReactionImageSource(string emoji)
+        => ReactionEmojiImageSources.TryGetValue(emoji, out string? uri)
+            ? uri
+            : null;
 
     /// <summary>Raised after the caller-only delete (feature E)
     /// succeeds, so the host can refresh its sidebar and show the
@@ -2475,12 +2524,29 @@ public partial class ConversationView : UserControl
             bool isMine = string.Equals(
                 line.MyReaction, emoji, StringComparison.Ordinal);
 
+            // M7-01 (Twemoji): the color PNG is the item's content —
+            // no TextBlock glyph, no monochrome fallback. A missing
+            // asset would surface as an empty item (investigated, not
+            // masked): all six pack URIs are verified at build time.
+            var image = new System.Windows.Controls.Image
+            {
+                Width = 24,
+                Height = 24,
+                Source = new System.Windows.Media.Imaging.BitmapImage(
+                    new Uri(ReactionImageSource(emoji)!)),
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+
             var item = new System.Windows.Controls.Border
             {
                 CornerRadius = new CornerRadius(6),
-                Padding = new Thickness(7, 4, 7, 4),
+                Padding = new Thickness(6, 5, 6, 5),
                 Margin = new Thickness(1, 0, 1, 0),
                 Cursor = Cursors.Hand,
+                Child = image,
+                // Comfortable click target around the 24 DIP image.
+                MinWidth = 36,
+                MinHeight = 34,
                 Background = isMine
                     ? new System.Windows.Media.SolidColorBrush(
                         System.Windows.Media.Color.FromArgb(0x66, 0xFF, 0xD5, 0x4F))
@@ -2523,15 +2589,6 @@ public partial class ConversationView : UserControl
             BorderThickness = new Thickness(1),
             Child = row,
         };
-
-        // Full-color rendering: FontFamily Segoe UI Emoji + NO
-        // Foreground — WPF (.NET 8) draws the emoji glyphs through the
-        // font's COLR color table (DirectWrite color fonts). A
-        // Foreground brush would only tint monochrome fallback glyphs.
-        // Applied on the card so every emoji item inherits it.
-        card.SetValue(System.Windows.Documents.TextElement.FontFamilyProperty,
-            new System.Windows.Media.FontFamily("Segoe UI Emoji"));
-        card.SetValue(System.Windows.Documents.TextElement.FontSizeProperty, 18.0);
 
         popup.Child = card;
 
