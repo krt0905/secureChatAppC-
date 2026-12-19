@@ -132,6 +132,13 @@ public partial class ConversationView : UserControl
         /// the whole line (with { }) so WPF re-renders.</summary>
         public IReadOnlyList<Contracts.ReactionCountItem>? ReactionCounts { get; init; }
 
+        /// <summary>M7-02: true when the message was recalled ("delete
+        /// for everyone") — the row renders the neutral "Tin nhắn đã
+        /// được thu hồi" placeholder: no content, no attachment, no
+        /// reaction strip, no reaction picker, no download. The id
+        /// and chronological position are preserved.</summary>
+        public bool IsRecalled { get; init; }
+
         /// <summary>M7-01: computed chip list for the strip binding
         /// (rebuilt on every line replacement).</summary>
         public List<ReactionChip> ReactionChips =>
@@ -287,6 +294,9 @@ public partial class ConversationView : UserControl
         MessagesList.ItemsSource = _messages;
         MessagesList.MouseDoubleClick += MessagesList_MouseDoubleClick;
         MessagesList.MouseRightButtonUp += MessagesList_MouseRightButtonUp;
+        // M7-02: in selection mode a plain left click toggles the
+        // clicked row's selection (by stable MessageId).
+        MessagesList.PreviewMouseLeftButtonUp += MessagesList_PreviewMouseLeftButtonUp;
 
         // M7-01: the reaction chips' click command (XAML resolves it
         // through the ListBox's DataContext — this view).
@@ -418,6 +428,10 @@ public partial class ConversationView : UserControl
         // M7-01 refinement: a picker left open belongs to the previous
         // conversation's message — never carry it over.
         CloseReactionPopup();
+
+        // M7-02: selection mode belongs to the previous conversation —
+        // exit it (restores the composer, clears the selection set).
+        ExitSelectionMode();
 
         _messages.Clear();
         _knownMessageIds.Clear();
@@ -694,7 +708,8 @@ public partial class ConversationView : UserControl
                         .Select(m => (Id: m.MessageId, Sender: m.SenderUsername,
                                       SenderDisplay: m.SenderDisplayName,
                                       Text: m.Text, Type: m.MessageType,
-                                      Created: m.CreatedAtUtc))
+                                      Created: m.CreatedAtUtc,
+                                      Recalled: m.Recalled))
                         .ToList(),
                     older,
                     result.HasMore);
@@ -726,7 +741,8 @@ public partial class ConversationView : UserControl
                         .Select(m => (Id: m.MessageId, Sender: m.SenderUsername,
                                       SenderDisplay: m.SenderDisplayName,
                                       Text: m.Text, Type: m.MessageType,
-                                      Created: m.CreatedAtUtc))
+                                      Created: m.CreatedAtUtc,
+                                      Recalled: m.Recalled))
                         .ToList(),
                     older,
                     result.HasMore);
@@ -773,7 +789,7 @@ public partial class ConversationView : UserControl
     /// as having more history.</summary>
     private void MergeHistoryPage(
         List<(long Id, string Sender, string SenderDisplay, string Text,
-            string Type, DateTimeOffset Created)> page,
+            string Type, DateTimeOffset Created, bool Recalled)> page,
         bool older,
         bool serverHasMore)
     {
@@ -785,7 +801,12 @@ public partial class ConversationView : UserControl
                 // server-formatted event records — rendered centered
                 // and gray with no header, no bubble, no actions.
                 bool isSystem = m.Type == "SYSTEM";
-                string rendered = isAttachment ? $"📎 {m.Text}" : m.Text;
+                // M7-02: a recalled row renders the neutral placeholder
+                // — no content, no attachment, no reactions.
+                bool isRecalled = m.Recalled;
+                string rendered = isRecalled
+                    ? "Tin nhắn đã được thu hồi"
+                    : isAttachment ? $"📎 {m.Text}" : m.Text;
                 bool isOwn = !isSystem && string.Equals(
                     m.Sender, _myUsername, StringComparison.Ordinal);
 
@@ -800,10 +821,11 @@ public partial class ConversationView : UserControl
                         : $"{ResolveDisplayName(m.SenderDisplay)} · {m.Created.ToLocalTime().ToString("HH:mm")}";
 
                 return new ConversationLine(
-                    m.Id, rendered, isOwn, isAttachment, header)
+                    m.Id, rendered, isOwn, isRecalled ? false : isAttachment, header)
                 {
                     IsSystem = isSystem,
-                    AttachmentCard = isAttachment
+                    IsRecalled = isRecalled,
+                    AttachmentCard = isAttachment && !isRecalled
                         ? CreateAttachmentCard(m.Id, m.Text)
                         : null,
 
@@ -962,7 +984,7 @@ public partial class ConversationView : UserControl
                 long beforeId = _oldestMessageId.Value;
 
                 List<(long Id, string Sender, string SenderDisplay, string Text,
-                    string Type, DateTimeOffset Created)> page;
+                    string Type, DateTimeOffset Created, bool Recalled)> page;
 
                 if (_mode == ConversationMode.Private)
                 {
@@ -984,7 +1006,8 @@ public partial class ConversationView : UserControl
                                       SenderDisplay: m.SenderDisplayName,
                                       Text: m.Text,
                                       Type: m.MessageType,
-                                      Created: m.CreatedAtUtc))
+                                      Created: m.CreatedAtUtc,
+                                      Recalled: m.Recalled))
                         .ToList();
                 }
                 else
@@ -1007,7 +1030,8 @@ public partial class ConversationView : UserControl
                                       SenderDisplay: m.SenderDisplayName,
                                       Text: m.Text,
                                       Type: m.MessageType,
-                                      Created: m.CreatedAtUtc))
+                                      Created: m.CreatedAtUtc,
+                                      Recalled: m.Recalled))
                         .ToList();
                 }
 
@@ -1021,7 +1045,8 @@ public partial class ConversationView : UserControl
                 // the keyset cursor, and refresh ONLY the sidebar. The
                 // message list and its scroll position are untouched.
                 foreach ((long Id, string Sender, string SenderDisplay,
-                    string Text, string Type, DateTimeOffset Created) row in page)
+                    string Text, string Type, DateTimeOffset Created,
+                    bool Recalled) row in page)
                 {
                     _knownMessageIds.Add(row.Id);
                 }
@@ -1061,7 +1086,7 @@ public partial class ConversationView : UserControl
     /// rows become plain lines (so the sidebar extracts links).</summary>
     private List<ConversationLine> BuildGalleryLines(
         List<(long Id, string Sender, string SenderDisplay, string Text,
-            string Type, DateTimeOffset Created)> page)
+            string Type, DateTimeOffset Created, bool Recalled)> page)
     {
         return page
             .Select(m =>
@@ -1071,7 +1096,12 @@ public partial class ConversationView : UserControl
                 // records — never gallery lines (no image/file/link
                 // extraction from their formatted text).
                 bool isSystem = m.Type == "SYSTEM";
-                string rendered = isAttachment ? $"📎 {m.Text}" : m.Text;
+                // M7-02: recalled rows NEVER reach the gallery — no
+                // content, filename or link extraction from them.
+                bool isRecalled = m.Recalled;
+                string rendered = isRecalled
+                    ? "Tin nhắn đã được thu hồi"
+                    : isAttachment ? $"📎 {m.Text}" : m.Text;
 
                 // Username privacy (P0): display name (neutral
                 // fallback) — never the login username. SYSTEM rows
@@ -1081,9 +1111,11 @@ public partial class ConversationView : UserControl
                     : $"{ResolveDisplayName(m.SenderDisplay)} · {m.Created.ToLocalTime():HH:mm}";
 
                 return new ConversationLine(
-                    m.Id, rendered, IsOwn: false, isAttachment, header)
+                    m.Id, rendered, IsOwn: false,
+                    isAttachment && !isRecalled, header)
                 {
                     IsSystem = isSystem,
+                    IsRecalled = isRecalled,
                 };
             })
             .ToList();
@@ -2483,11 +2515,52 @@ public partial class ConversationView : UserControl
         // M6-T3 Phase D: only ATTACHMENT lines start a download —
         // double-clicking a TEXT line no longer fires a doomed token
         // request.
+        // M7-02: recalled rows never download (no attachment card, no
+        // token request — the server rejects them anyway).
         if (MessagesList.SelectedItem is ConversationLine line &&
-            line.IsAttachment)
+            line.IsAttachment && !line.IsRecalled)
         {
             await DownloadAttachmentAsync(line);
         }
+    }
+
+    /// <summary>M7-02: in selection mode a plain left click toggles
+    /// the clicked row's selection (by stable MessageId). Recalled
+    /// rows, date separators and SYSTEM rows are never selectable.
+    /// Attachment interactions are suppressed while selecting — no
+    /// accidental downloads. Outside selection mode this is a no-op
+    /// (normal click/selection behavior is untouched).</summary>
+    private void MessagesList_PreviewMouseLeftButtonUp(
+        object sender, MouseButtonEventArgs e)
+    {
+        if (!_selectionMode)
+            return;
+
+        // Resolve the row under the mouse from the hit-test source —
+        // SelectionChanged may not have fired yet at preview time.
+        if (e.OriginalSource is System.Windows.DependencyObject source)
+        {
+            var item = System.Windows.Media.VisualTreeHelper
+                .GetParent(source);
+            while (item is not null && item is not System.Windows.Controls.ListBoxItem)
+                item = System.Windows.Media.VisualTreeHelper.GetParent(item);
+
+            if (item is System.Windows.Controls.ListBoxItem container &&
+                container.Content is ConversationLine line &&
+                !line.IsDateSeparator && !line.IsSystem &&
+                !line.IsRecalled && line.Id > 0)
+            {
+                if (!_selectedMessageIds.Add(line.Id))
+                    _selectedMessageIds.Remove(line.Id);
+
+                UpdateSelectionCount();
+                RefreshSelectionVisuals();
+            }
+        }
+
+        // Swallow the click in selection mode: no selection change,
+        // no double-click chain, no attachment activation.
+        e.Handled = true;
     }
 
     /// <summary>M7-01 refinement: the currently open reaction picker
@@ -2509,7 +2582,10 @@ public partial class ConversationView : UserControl
     {
         if (MessagesList.SelectedItem is not ConversationLine line ||
             line.IsDateSeparator || line.IsSystem ||
-            line.Id <= 0 || !_conversationId.HasValue)
+            line.Id <= 0 || !_conversationId.HasValue ||
+            // M7-02: recalled messages never open the reaction/deletion
+            // popup — no reactions, no recall of a recall.
+            line.IsRecalled)
         {
             return;
         }
@@ -2589,6 +2665,10 @@ public partial class ConversationView : UserControl
         }
 
         // Compact popup card: light surface, rounded, subtle border.
+        // M7-02: the card is now a vertical StackPanel — the reaction
+        // row on top, then a visually separated actions section
+        // ("Chọn nhiều tin nhắn" / "Xóa tin nhắn"). The reaction row
+        // and the full picker are unchanged.
         var card = new System.Windows.Controls.Border
         {
             CornerRadius = new CornerRadius(10),
@@ -2598,8 +2678,40 @@ public partial class ConversationView : UserControl
             BorderBrush = new System.Windows.Media.SolidColorBrush(
                 System.Windows.Media.Color.FromRgb(0xD0, 0xD5, 0xDD)),
             BorderThickness = new Thickness(1),
-            Child = row,
         };
+
+        var cardPanel = new StackPanel();
+        card.Child = cardPanel;
+        cardPanel.Children.Add(row);
+
+        // ---- M7-02 actions section (below the reaction row) -------
+        cardPanel.Children.Add(new System.Windows.Controls.Border
+        {
+            Height = 1,
+            Margin = new Thickness(4, 3, 4, 3),
+            Background = new System.Windows.Media.SolidColorBrush(
+                System.Windows.Media.Color.FromRgb(0xE4, 0xE8, 0xEE)),
+        });
+
+        var actionsPanel = new StackPanel();
+
+        var selectManyItem = CreatePopupActionItem("Chọn nhiều tin nhắn");
+        selectManyItem.MouseLeftButtonUp += (_, _) =>
+        {
+            popup.IsOpen = false;
+            EnterSelectionMode(line.Id);
+        };
+        actionsPanel.Children.Add(selectManyItem);
+
+        var deleteItem = CreatePopupActionItem("Xóa tin nhắn");
+        deleteItem.MouseLeftButtonUp += async (_, _) =>
+        {
+            popup.IsOpen = false;
+            await ShowSingleDeleteDialogAsync(line);
+        };
+        actionsPanel.Children.Add(deleteItem);
+
+        cardPanel.Children.Add(actionsPanel);
 
         // M7-01 (full catalog): the "+" button opens the scrollable
         // full-catalog picker for the SAME message (same line, same
@@ -3042,6 +3154,507 @@ public partial class ConversationView : UserControl
             popup.IsOpen = false;
 
         _reactionPopup = null;
+    }
+
+    // ------------------------------------------------------------------
+    // M7-02: message deletion (single + bulk)
+    // ------------------------------------------------------------------
+
+    /// <summary>M7-02: builds one compact action row of the right-click
+    /// popup (hover highlight, hand cursor, Vietnamese label).</summary>
+    private static System.Windows.Controls.Border CreatePopupActionItem(
+        string label)
+    {
+        var item = new System.Windows.Controls.Border
+        {
+            CornerRadius = new CornerRadius(6),
+            Padding = new Thickness(10, 6, 10, 6),
+            Margin = new Thickness(2, 1, 2, 1),
+            Cursor = Cursors.Hand,
+            Background = System.Windows.Media.Brushes.Transparent,
+            Child = new System.Windows.Controls.TextBlock
+            {
+                Text = label,
+                FontSize = 12,
+                Foreground = new System.Windows.Media.SolidColorBrush(
+                    System.Windows.Media.Color.FromRgb(0x33, 0x3B, 0x45)),
+            },
+        };
+
+        item.SetValue(System.Windows.Automation.AutomationProperties.NameProperty,
+            label);
+
+        item.MouseEnter += (_, _) => item.Background =
+            new System.Windows.Media.SolidColorBrush(
+                System.Windows.Media.Color.FromRgb(0xF0, 0xF3, 0xF7));
+        item.MouseLeave += (_, _) => item.Background =
+            System.Windows.Media.Brushes.Transparent;
+
+        return item;
+    }
+
+    /// <summary>M7-02: single-message deletion confirmation. Own
+    /// message → "Xóa ở phía bạn" + "Xóa đối với mọi người" + "Hủy";
+    /// another user's message → "Xóa ở phía bạn" + "Hủy" only. Hủy
+    /// mutates nothing. Duplicate submissions are prevented by the
+    /// shared _deletionPending guard.</summary>
+    private async Task ShowSingleDeleteDialogAsync(ConversationLine line)
+    {
+        if (_deletionPending || !_conversationId.HasValue)
+            return;
+
+        string messageText = line.IsOwn
+            ? "Chọn cách xóa tin nhắn này:"
+            : "Tin nhắn của người khác chỉ có thể xóa ở phía bạn.";
+
+        var dialog = new System.Windows.Window
+        {
+            Title = "Xóa tin nhắn",
+            Width = 380,
+            SizeToContent = SizeToContent.Height,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            ResizeMode = ResizeMode.NoResize,
+            Owner = Window.GetWindow(this),
+            Background = System.Windows.Media.Brushes.White,
+        };
+
+        var panel = new StackPanel { Margin = new Thickness(16) };
+        panel.Children.Add(new System.Windows.Controls.TextBlock
+        {
+            Text = messageText,
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 0, 0, 10),
+        });
+
+        panel.Children.Add(CreateDeleteOptionButton(dialog,
+            "Xóa ở phía bạn",
+            "Tin nhắn sẽ chỉ bị xóa ở phía bạn.",
+            async () => await DeleteMessagesCoreAsync(
+                _conversationId.Value, [line.Id], "for_me")));
+
+        if (line.IsOwn)
+        {
+            panel.Children.Add(CreateDeleteOptionButton(dialog,
+                "Xóa đối với mọi người",
+                "Tin nhắn sẽ được thu hồi đối với tất cả thành viên trong cuộc trò chuyện.",
+                async () => await DeleteMessagesCoreAsync(
+                    _conversationId.Value, [line.Id], "for_everyone")));
+        }
+
+        var cancel = new System.Windows.Controls.Button
+        {
+            Content = "Hủy",
+            Margin = new Thickness(0, 4, 0, 0),
+            Padding = new Thickness(10, 6, 10, 6),
+        };
+        cancel.Click += (_, _) => dialog.DialogResult = false;
+        panel.Children.Add(cancel);
+
+        dialog.Content = panel;
+        dialog.ShowDialog();
+    }
+
+    /// <summary>M7-02: one option button of the deletion dialog —
+    /// label + consequence text; clicking closes the dialog and runs
+    /// the deletion.</summary>
+    private System.Windows.Controls.Button CreateDeleteOptionButton(
+        System.Windows.Window dialog,
+        string label,
+        string consequence,
+        Func<Task> run)
+    {
+        var button = new System.Windows.Controls.Button
+        {
+            HorizontalContentAlignment = HorizontalAlignment.Left,
+            Padding = new Thickness(10, 6, 10, 6),
+            Margin = new Thickness(0, 0, 0, 6),
+            Cursor = Cursors.Hand,
+        };
+
+        var stack = new StackPanel();
+        stack.Children.Add(new System.Windows.Controls.TextBlock
+        {
+            Text = label,
+            FontWeight = FontWeights.SemiBold,
+        });
+        stack.Children.Add(new System.Windows.Controls.TextBlock
+        {
+            Text = consequence,
+            FontSize = 11,
+            Foreground = new System.Windows.Media.SolidColorBrush(
+                System.Windows.Media.Color.FromRgb(0x5F, 0x6B, 0x7A)),
+            TextWrapping = TextWrapping.Wrap,
+        });
+
+        button.Content = stack;
+        button.Click += async (_, _) =>
+        {
+            dialog.DialogResult = true;
+            await run();
+        };
+
+        return button;
+    }
+
+    /// <summary>M7-02: shared deletion request guard — one deletion
+    /// request at a time (single or bulk), preventing duplicate
+    /// submissions while one is pending.</summary>
+    private bool _deletionPending;
+
+    /// <summary>M7-02: sends the batch deletion request and applies
+    /// the result. Idempotent on the server; the UI only mutates
+    /// after a successful ACK. Failures surface in StatusText and
+    /// keep the state untouched (bulk selection stays available for
+    /// retry).</summary>
+    private async Task DeleteMessagesCoreAsync(
+        long conversationId,
+        IReadOnlyList<long> messageIds,
+        string mode)
+    {
+        if (_deletionPending)
+            return;
+
+        _deletionPending = true;
+
+        try
+        {
+            Contracts.MessagesDeleteResult result = await _connection.DeleteMessagesAsync(
+                conversationId, messageIds, mode);
+
+            if (!result.Success)
+            {
+                StatusText.Text = DeleteErrorToVietnamese(result.ErrorCode);
+                return;
+            }
+
+            if (mode == "for_everyone")
+            {
+                // Recall: replace every deleted row in place with the
+                // neutral placeholder (stable id + position kept).
+                foreach (long id in result.DeletedIds)
+                    ApplyRecalledState(id);
+            }
+            else
+            {
+                // Delete for me: the messages disappear from THIS
+                // account's view only.
+                foreach (long id in result.DeletedIds)
+                    RemoveLineByMessageId(id);
+            }
+
+            StatusText.Text = "";
+        }
+        catch (Exception ex)
+        {
+            StatusText.Text = "Không thể xóa tin nhắn. Vui lòng thử lại.";
+            System.Diagnostics.Debug.WriteLine(
+                $"DeleteMessagesAsync failed: {ex.Message}");
+        }
+        finally
+        {
+            _deletionPending = false;
+        }
+    }
+
+    /// <summary>M7-02: Vietnamese text for deletion error codes
+    /// (generic codes only — mirrors HideErrorToVietnamese).</summary>
+    private string DeleteErrorToVietnamese(string errorCode) => errorCode switch
+    {
+        "unauthorized" => "Bạn cần đăng nhập để xóa tin nhắn.",
+        "invalid_request" => "Yêu cầu xóa không hợp lệ.",
+        "conversation_not_found" => "Không tìm thấy cuộc trò chuyện.",
+        "not_member" => "Bạn không thể xóa tin nhắn trong cuộc trò chuyện này.",
+        "message_not_found" => "Một hoặc nhiều tin nhắn không còn tồn tại.",
+        "forbidden" => "Bạn chỉ có thể thu hồi tin nhắn của chính mình.",
+        _ => "Không thể xóa tin nhắn. Vui lòng thử lại.",
+    };
+
+    /// <summary>M7-02: replaces one message row in place with the
+    /// recalled placeholder (stable id, chronological position and
+    /// sender header kept; content, attachment and reactions
+    /// cleared). Idempotent — an already-recalled row is a no-op.</summary>
+    private void ApplyRecalledState(long messageId)
+    {
+        int index = FindLineIndexByMessageId(messageId);
+        if (index < 0)
+            return;
+
+        ConversationLine current = _messages[index];
+
+        if (current.IsRecalled)
+            return;
+
+        _messages[index] = current with
+        {
+            Text = "Tin nhắn đã được thu hồi",
+            IsAttachment = false,
+            AttachmentCard = null,
+            MyReaction = null,
+            ReactionCounts = null,
+            IsRecalled = true,
+        };
+    }
+
+    /// <summary>M7-02: removes one message row from the list (delete
+    /// for me). Date separators around it are re-normalized.</summary>
+    private void RemoveLineByMessageId(long messageId)
+    {
+        int index = FindLineIndexByMessageId(messageId);
+        if (index < 0)
+            return;
+
+        _knownMessageIds.Remove(messageId);
+        _messages.RemoveAt(index);
+        NormalizeDateSeparators();
+    }
+
+    // ------------------------------------------------------------------
+    // M7-02: multiple-message selection mode
+    // ------------------------------------------------------------------
+
+    /// <summary>M7-02: ids of the messages selected in selection mode
+    /// (stable MessageIds — never list indices).</summary>
+    private readonly HashSet<long> _selectedMessageIds = new();
+
+    /// <summary>M7-02: true while selection mode is active (the
+    /// composer is replaced by the selection toolbar).</summary>
+    private bool _selectionMode;
+
+    /// <summary>M7-02: the selection toolbar (built once, swapped in
+    /// place of the composer).</summary>
+    private System.Windows.Controls.Border? _selectionToolbar;
+
+    /// <summary>M7-02: the "Đã chọn N tin nhắn" label of the
+    /// toolbar.</summary>
+    private System.Windows.Controls.TextBlock? _selectionCountText;
+
+    /// <summary>M7-02: the Xóa button — disabled when nothing is
+    /// selected.</summary>
+    private System.Windows.Controls.Button? _selectionDeleteButton;
+
+    /// <summary>M7-02: enters selection mode with the popup's message
+    /// pre-selected. The composer area is temporarily replaced by the
+    /// selection toolbar; the draft and pending attachments are
+    /// preserved (they are only hidden, never cleared).</summary>
+    private void EnterSelectionMode(long initialMessageId)
+    {
+        if (_selectionMode || !_conversationId.HasValue)
+            return;
+
+        _selectionMode = true;
+        _selectedMessageIds.Clear();
+        _selectedMessageIds.Add(initialMessageId);
+
+        BuildSelectionToolbar();
+
+        // Swap the composer out (visibility only — the draft text and
+        // pending attachments stay intact).
+        ComposerPanel.Visibility = Visibility.Collapsed;
+        _selectionToolbar!.Visibility = Visibility.Visible;
+
+        RefreshSelectionVisuals();
+        UpdateSelectionCount();
+    }
+
+    /// <summary>M7-02: exits selection mode and restores the composer
+    /// (draft + pending attachments untouched). Clears the selection
+    /// highlight.</summary>
+    private void ExitSelectionMode()
+    {
+        _selectionMode = false;
+        _selectedMessageIds.Clear();
+
+        if (_selectionToolbar is not null)
+            _selectionToolbar.Visibility = Visibility.Collapsed;
+        ComposerPanel.Visibility = Visibility.Visible;
+
+        RefreshSelectionVisuals();
+    }
+
+    /// <summary>M7-02: builds the selection toolbar once —
+    /// "Đã chọn N tin nhắn" + "Xóa" + "Hủy".</summary>
+    private void BuildSelectionToolbar()
+    {
+        if (_selectionToolbar is not null)
+            return;
+
+        _selectionCountText = new System.Windows.Controls.TextBlock
+        {
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(4, 0, 8, 0),
+        };
+
+        _selectionDeleteButton = new System.Windows.Controls.Button
+        {
+            Content = "Xóa",
+            Padding = new Thickness(12, 5, 12, 5),
+            Margin = new Thickness(0, 0, 6, 0),
+        };
+
+        _selectionDeleteButton.Click += async (_, _) => await ShowBulkDeleteDialogAsync();
+
+        var cancel = new System.Windows.Controls.Button
+        {
+            Content = "Hủy",
+            Padding = new Thickness(12, 5, 12, 5),
+        };
+        cancel.Click += (_, _) => ExitSelectionMode();
+
+        var panel = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            HorizontalAlignment = HorizontalAlignment.Right,
+        };
+        panel.Children.Add(_selectionCountText);
+        panel.Children.Add(_selectionDeleteButton);
+        panel.Children.Add(cancel);
+
+        _selectionToolbar = new System.Windows.Controls.Border
+        {
+            Padding = new Thickness(6, 4, 6, 4),
+            CornerRadius = new CornerRadius(8),
+            Background = new System.Windows.Media.SolidColorBrush(
+                System.Windows.Media.Color.FromRgb(0xF0, 0xF3, 0xF7)),
+            Child = panel,
+            Visibility = Visibility.Collapsed,
+        };
+
+        // The toolbar occupies the composer's slot in the XAML grid
+        // (same row) — find the composer's parent and insert there.
+        if (ComposerPanel.Parent is System.Windows.Controls.Panel host)
+        {
+            int index = host.Children.IndexOf(ComposerPanel);
+            host.Children.Insert(index, _selectionToolbar);
+        }
+    }
+
+    /// <summary>M7-02: updates "Đã chọn N tin nhắn" and the Xóa
+    /// enabled state (disabled at zero valid selections).</summary>
+    private void UpdateSelectionCount()
+    {
+        if (_selectionCountText is null || _selectionDeleteButton is null)
+            return;
+
+        int count = _selectedMessageIds.Count;
+
+        _selectionCountText.Text = count == 1
+            ? "Đã chọn 1 tin nhắn"
+            : $"Đã chọn {count} tin nhắn";
+
+        _selectionDeleteButton.IsEnabled = count > 0;
+    }
+
+    /// <summary>M7-02: re-renders the selection highlight on every
+    /// eligible row (checkbox visibility + background). Rows that are
+    /// date separators or SYSTEM notifications never show a
+    /// checkbox.</summary>
+    private void RefreshSelectionVisuals()
+    {
+        MessagesList.Items.Refresh();
+    }
+
+    /// <summary>M7-02: bulk-deletion confirmation. The available
+    /// options come from the COMPLETE selection: all-own → both
+    /// modes; any other-owner message → "Xóa ở phía bạn" only (never
+    /// a mixed "for_everyone").</summary>
+    private async Task ShowBulkDeleteDialogAsync()
+    {
+        if (_deletionPending || !_conversationId.HasValue)
+            return;
+
+        // Snapshot the selection; only ids still present in the list
+        // are deletable (a selected message may have been recalled or
+        // removed meanwhile — reconcile with the current state).
+        var ids = _selectedMessageIds
+            .Where(id => FindLineIndexByMessageId(id) >= 0)
+            .ToList();
+
+        if (ids.Count == 0)
+            return;
+
+        bool allOwn = ids.All(id =>
+        {
+            int index = FindLineIndexByMessageId(id);
+            return index >= 0 && _messages[index].IsOwn;
+        });
+
+        int count = ids.Count;
+
+        var dialog = new System.Windows.Window
+        {
+            Title = count == 1 ? "Xóa 1 tin nhắn" : $"Xóa {count} tin nhắn",
+            Width = 380,
+            SizeToContent = SizeToContent.Height,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            ResizeMode = ResizeMode.NoResize,
+            Owner = Window.GetWindow(this),
+            Background = System.Windows.Media.Brushes.White,
+        };
+
+        var panel = new StackPanel { Margin = new Thickness(16) };
+        panel.Children.Add(new System.Windows.Controls.TextBlock
+        {
+            Text = allOwn
+                ? "Chọn cách xóa các tin nhắn đã chọn:"
+                : "Có tin nhắn của người khác trong lựa chọn — chỉ có thể xóa ở phía bạn.",
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 0, 0, 10),
+        });
+
+        panel.Children.Add(CreateDeleteOptionButton(dialog,
+            "Xóa ở phía bạn",
+            "Các tin nhắn sẽ chỉ bị xóa ở phía bạn.",
+            async () =>
+            {
+                await DeleteMessagesCoreAsync(
+                    _conversationId.Value, ids, "for_me");
+                ExitSelectionMode();
+            }));
+
+        if (allOwn)
+        {
+            panel.Children.Add(CreateDeleteOptionButton(dialog,
+                "Xóa đối với mọi người",
+                "Các tin nhắn sẽ được thu hồi đối với tất cả thành viên trong cuộc trò chuyện.",
+                async () =>
+                {
+                    await DeleteMessagesCoreAsync(
+                        _conversationId.Value, ids, "for_everyone");
+                    ExitSelectionMode();
+                }));
+        }
+
+        var cancel = new System.Windows.Controls.Button
+        {
+            Content = "Hủy",
+            Margin = new Thickness(0, 4, 0, 0),
+            Padding = new Thickness(10, 6, 10, 6),
+        };
+        cancel.Click += (_, _) => dialog.DialogResult = false;
+        panel.Children.Add(cancel);
+
+        dialog.Content = panel;
+        dialog.ShowDialog();
+    }
+
+    /// <summary>M7-02: handles the "messages.deleted" push — replaces
+    /// the recalled row in place. Idempotent; guarded against pushes
+    /// for other conversations and post-switch arrivals. Called by
+    /// ChatWindow when the connection delivers the push.</summary>
+    public void HandleMessageDeleted(long conversationId, long messageId)
+    {
+        if (_selectionMode)
+        {
+            // A selected message was recalled by someone (its sender):
+            // reconcile the selection with the updated state.
+            _selectedMessageIds.Remove(messageId);
+            UpdateSelectionCount();
+        }
+
+        if (conversationId != _conversationId)
+            return;
+
+        ApplyRecalledState(messageId);
     }
 
     /// <summary>M7-01: sends the explicit set/remove request for one
