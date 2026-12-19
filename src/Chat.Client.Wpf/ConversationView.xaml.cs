@@ -141,13 +141,25 @@ public partial class ConversationView : UserControl
 
         /// <summary>M7-02 (selection indicators): true while the row
         /// is selected in multi-message selection mode. Bound by the
-        /// circular indicator's template (blue inner dot when true).
+        /// circular indicator's IsChecked (blue inner dot when true).
         /// The authoritative state stays in
         /// <see cref="_selectedMessageIds"/> — this property is the
         /// per-row mirror updated by
         /// <see cref="RefreshSelectionVisuals"/> so the template can
         /// bind without a separate selection state.</summary>
         public bool IsSelected { get; init; }
+
+        /// <summary>M7-02 (P1 fix): true while the row is ELIGIBLE for
+        /// selection and selection mode is active — independent of
+        /// whether the row is actually selected. Bound by the
+        /// circular indicator's Visibility: the circle stays visible
+        /// (empty) after the message is deselected, and collapses
+        /// only when selection mode exits. Ineligible rows (date
+        /// separators, SYSTEM notifications, recalled placeholders)
+        /// are always false. Maintained by
+        /// <see cref="RefreshSelectionVisuals"/> alongside
+        /// <see cref="IsSelected"/>.</summary>
+        public bool IsSelectionIndicatorVisible { get; init; }
 
         /// <summary>M7-01: computed chip list for the strip binding
         /// (rebuilt on every line replacement).</summary>
@@ -3778,24 +3790,39 @@ public partial class ConversationView : UserControl
     }
 
     /// <summary>M7-02 (selection indicators): mirrors the selection
-    /// set into each eligible row's <see cref="ConversationLine.IsSelected"/>
-    /// (line objects are replaced, never mutated, so WPF re-renders)
-    /// and refreshes the list. Ineligible rows (date separators,
-    /// SYSTEM notifications, recalled placeholders) always get
-    /// IsSelected=false — they never show an indicator.</summary>
+    /// state into each eligible row's per-row properties (line
+    /// objects are replaced, never mutated, so WPF re-renders) and
+    /// refreshes the list. Two INDEPENDENT mirrors:
+    /// <see cref="ConversationLine.IsSelectionIndicatorVisible"/> =
+    /// (selection mode active AND row eligible) — drives the
+    /// indicator's Visibility, so a deselected message keeps its
+    /// (empty) circle; <see cref="ConversationLine.IsSelected"/> =
+    /// that AND actually in <see cref="_selectedMessageIds"/> —
+    /// drives IsChecked (blue dot) only. Ineligible rows (date
+    /// separators, SYSTEM notifications, recalled placeholders)
+    /// always get both = false.</summary>
     private void RefreshSelectionVisuals()
     {
         for (int i = 0; i < _messages.Count; i++)
         {
             ConversationLine row = _messages[i];
 
-            bool selected = _selectionMode &&
+            bool eligible = _selectionMode &&
                 !row.IsDateSeparator && !row.IsSystem &&
-                !row.IsRecalled && row.Id > 0 &&
-                _selectedMessageIds.Contains(row.Id);
+                !row.IsRecalled && row.Id > 0;
 
-            if (row.IsSelected != selected)
-                _messages[i] = row with { IsSelected = selected };
+            bool indicatorVisible = eligible;
+            bool selected = eligible && _selectedMessageIds.Contains(row.Id);
+
+            if (row.IsSelectionIndicatorVisible != indicatorVisible ||
+                row.IsSelected != selected)
+            {
+                _messages[i] = row with
+                {
+                    IsSelectionIndicatorVisible = indicatorVisible,
+                    IsSelected = selected,
+                };
+            }
         }
 
         MessagesList.Items.Refresh();
