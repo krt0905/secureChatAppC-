@@ -819,6 +819,37 @@ internal sealed class FakeChatTransport : IChatTransport
     }
 
     // ------------------------------------------------------------------
+    // M7-02: message deletion simulation
+    // ------------------------------------------------------------------
+
+    /// <summary>When non-null, DeleteMessagesAsync fails with this
+    /// error code (simulates a server rejection).</summary>
+    public string? DeleteErrorCode { get; set; }
+
+    /// <summary>Message ids reported as deleted by
+    /// DeleteMessagesAsync (defaults to the requested ids).</summary>
+    public IReadOnlyList<long>? DeletedIdsResult { get; set; }
+
+    public Task<Contracts.MessagesDeleteResult> DeleteMessagesAsync(
+        long conversationId,
+        IReadOnlyList<long> messageIds,
+        string mode,
+        CancellationToken cancellationToken = default)
+    {
+        if (DeleteErrorCode is not null)
+        {
+            return Task.FromResult(new Contracts.MessagesDeleteResult(
+                false, DeleteErrorCode, "Deletion rejected.",
+                conversationId, mode, Array.Empty<long>()));
+        }
+
+        IReadOnlyList<long> deleted = DeletedIdsResult ?? messageIds;
+        return Task.FromResult(new Contracts.MessagesDeleteResult(
+            true, "ok", "Messages deleted.",
+            conversationId, mode, deleted));
+    }
+
+    // ------------------------------------------------------------------
     // M4-T5: private messaging simulation
     // ------------------------------------------------------------------
 
