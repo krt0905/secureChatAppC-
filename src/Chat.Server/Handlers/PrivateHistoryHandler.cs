@@ -132,6 +132,10 @@ public class PrivateHistoryHandler : MessageHandlerBase
                 request.BeforeMessageId,
                 request.Limit ?? DefaultLimit,
                 afterMessageId: hideBoundary,
+                // M7-02: per-message visibility — messages hidden for
+                // THIS viewer are excluded in the query; recalled
+                // messages come back as the neutral placeholder.
+                viewerAccountId: caller.Id,
                 cancellationToken: context.CancellationToken);
         }
         catch (Exception ex) when (ex is InvalidOperationException or DbException)
@@ -187,7 +191,11 @@ public class PrivateHistoryHandler : MessageHandlerBase
                     summary?.Counts
                         .Select(c => new Contracts.ReactionCountItem(c.Emoji, c.Count))
                         .ToList(),
-                    summary?.ViewerEmoji);
+                    summary?.ViewerEmoji,
+                    // M7-02: recalled rows carry no content and no
+                    // reaction summary — the client renders the
+                    // neutral placeholder.
+                    m.Recalled);
             })
             .ToList();
 
