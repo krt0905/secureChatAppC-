@@ -36,7 +36,12 @@ public sealed class EfUserProfileRepository : IUserProfileRepository
                 p.User.Username,
                 p.DisplayName,
                 p.AvatarPath,
-                p.Bio
+                p.Bio,
+                p.BirthDate,
+                p.Gender,
+                p.Address,
+                p.PhoneNumber,
+                p.ShareBioWithFriends
             })
             .SingleOrDefaultAsync(cancellationToken);
 
@@ -47,7 +52,12 @@ public sealed class EfUserProfileRepository : IUserProfileRepository
                 row.Username,
                 row.DisplayName,
                 row.AvatarPath,
-                row.Bio);
+                row.Bio,
+                row.BirthDate,
+                row.Gender,
+                row.Address,
+                row.PhoneNumber,
+                row.ShareBioWithFriends);
     }
 
     public async Task<UserProfileRecord?> GetByUsernameAsync(
@@ -68,7 +78,12 @@ public sealed class EfUserProfileRepository : IUserProfileRepository
                 p.User.Username,
                 p.DisplayName,
                 p.AvatarPath,
-                p.Bio
+                p.Bio,
+                p.BirthDate,
+                p.Gender,
+                p.Address,
+                p.PhoneNumber,
+                p.ShareBioWithFriends
             })
             .SingleOrDefaultAsync(cancellationToken);
 
@@ -79,7 +94,12 @@ public sealed class EfUserProfileRepository : IUserProfileRepository
                 row.Username,
                 row.DisplayName,
                 row.AvatarPath,
-                row.Bio);
+                row.Bio,
+                row.BirthDate,
+                row.Gender,
+                row.Address,
+                row.PhoneNumber,
+                row.ShareBioWithFriends);
     }
 
     public async Task<bool> UpdateDisplayNameAsync(
@@ -97,6 +117,49 @@ public sealed class EfUserProfileRepository : IUserProfileRepository
             return false;
 
         profile.DisplayName = displayName;
+        profile.UpdatedAt = DateTimeOffset.UtcNow;
+
+        try
+        {
+            await context.SaveChangesAsync(cancellationToken);
+            return true;
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            // Profile row deleted concurrently.
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Biology section update (owner-only; the handler resolves the
+    /// target id from the authenticated identity). Replaces the whole
+    /// biology set in one write so partial saves can never leave a
+    /// half-updated row. Null fields clear the stored value.
+    /// </summary>
+    public async Task<bool> UpdateBiologyAsync(
+        long userId,
+        DateOnly? birthDate,
+        string? gender,
+        string? address,
+        string? phoneNumber,
+        bool shareBioWithFriends,
+        CancellationToken cancellationToken = default)
+    {
+        await using var context =
+            await _contextFactory.CreateDbContextAsync(cancellationToken);
+
+        var profile = await context.UserProfiles
+            .SingleOrDefaultAsync(p => p.UserId == userId, cancellationToken);
+
+        if (profile is null)
+            return false;
+
+        profile.BirthDate = birthDate;
+        profile.Gender = gender;
+        profile.Address = address;
+        profile.PhoneNumber = phoneNumber;
+        profile.ShareBioWithFriends = shareBioWithFriends;
         profile.UpdatedAt = DateTimeOffset.UtcNow;
 
         try
@@ -207,7 +270,12 @@ public sealed class EfUserProfileRepository : IUserProfileRepository
                 p.User.Username,
                 p.DisplayName,
                 p.AvatarPath,
-                p.Bio))
+                p.Bio,
+                p.BirthDate,
+                p.Gender,
+                p.Address,
+                p.PhoneNumber,
+                p.ShareBioWithFriends))
             .ToListAsync(cancellationToken);
 
         return rows;
