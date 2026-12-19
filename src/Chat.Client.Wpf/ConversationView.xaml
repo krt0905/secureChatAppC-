@@ -191,10 +191,24 @@
                                           Focusable="False"
                                           VerticalAlignment="Center"
                                           Margin="8,0"
-                                          Visibility="Collapsed"
                                           AutomationProperties.AutomationId="MessageSelectionIndicator">
                                     <CheckBox.Style>
                                         <Style TargetType="CheckBox">
+                                            <!-- M7-02 (DP precedence fix): the
+                                                 default Collapsed lives in a
+                                                 STYLE SETTER, not a local
+                                                 attribute. WPF dependency
+                                                 property precedence is
+                                                 Local value > Style trigger —
+                                                 the previous local
+                                                 Visibility="Collapsed" beat the
+                                                 DataTrigger's Visible, so the
+                                                 indicator could never appear
+                                                 even in selection mode. A style
+                                                 setter is BELOW triggers, so the
+                                                 trigger can override it. -->
+                                            <Setter Property="Visibility"
+                                                    Value="Collapsed"/>
                                             <Setter Property="Template">
                                                 <Setter.Value>
                                                     <ControlTemplate TargetType="CheckBox">
@@ -223,22 +237,15 @@
                                                 </Setter.Value>
                                             </Setter>
                                             <Style.Triggers>
-                                                <!-- M7-02 (visibility fix): the
-                                                     indicator is Collapsed by
-                                                     DEFAULT (normal chat mode
-                                                     shows nothing and reserves
-                                                     no space). IsSelected is
-                                                     the per-row mirror of
+                                                <!-- M7-02: IsSelected is the
+                                                     per-row mirror of
                                                      (selection mode active AND
                                                      row eligible), maintained by
                                                      RefreshSelectionVisuals — so
                                                      Visible here means BOTH
-                                                     conditions hold. The previous
-                                                     trigger was inverted
-                                                     (False → Visible), which kept
-                                                     every unselected row's
-                                                     indicator on screen even in
-                                                     normal mode. -->
+                                                     conditions hold. IsChecked
+                                                     binds the same property and
+                                                     drives the blue dot only. -->
                                                 <DataTrigger Binding="{Binding IsSelected}" Value="True">
                                                     <Setter Property="Visibility" Value="Visible"/>
                                                 </DataTrigger>
