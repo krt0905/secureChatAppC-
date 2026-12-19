@@ -2703,12 +2703,20 @@ public partial class ConversationView : UserControl
         const double pickerWidth = 320;
         const double pickerHeight = 300;
 
-        // Shared grid width: derived from the EMOJI TILE sizing, not
-        // from the tab labels or the popup — the tab strip and the
-        // emoji tile grid share these exact left/right edges (the
-        // grid's vertical scrollbar sits OUTSIDE this width).
-        const double emojiTileSize = 24.0;   // matches the item template image
-        const int emojiColumnCount = 12;     // tiles per row in the grid
+        // M7-01 (clipping fix): tile vs. image are SEPARATE constants.
+        // The 24 DIP image sits centered inside a 32 DIP tile, so
+        // sub-pixel layout rounding can never clip a glyph edge.
+        const double emojiTileSize = 32.0;
+
+        // Column count from COMPLETE tile widths: the grid's outer
+        // width is pickerWidth - 12 (card margins) = 308; the thin
+        // (4 DIP) vertical scrollbar is reserved INSIDE that width,
+        // leaving ~304 of viewport. 304 / 32 = 9.5 → 9 complete
+        // columns (reducing the count instead of squeezing tiles).
+        const int emojiColumnCount = 9;   // floor((308 - 4) / 32) = 9
+
+        // Shared width: complete tiles only — the tab strip and the
+        // tile grid share these exact left/right edges.
         const double sharedGridWidth = emojiColumnCount * emojiTileSize;
 
         var searchBox = new System.Windows.Controls.TextBox
@@ -2742,6 +2750,14 @@ public partial class ConversationView : UserControl
 
         tabsHost.Content = tabsPanel;
 
+        // M7-01 (thin scrollbars): the picker-scoped ScrollBar style
+        // (4 DIP, rounded thumb, no arrows) is attached to the picker
+        // panel's Resources ONLY — global app scrollbar styles are
+        // untouched. Both ScrollViewers (tab strip + emoji grid)
+        // inherit it through the visual tree.
+        var pickerPanel = new System.Windows.Controls.StackPanel();
+        pickerPanel.Resources.Add(typeof(System.Windows.Controls.Primitives.ScrollBar), CreateThinScrollBarStyle());
+
         // ---- Emoji grid: ONLY the active category ------------------
         var categoryList = new System.Windows.Controls.ListBox
         {
@@ -2771,7 +2787,7 @@ public partial class ConversationView : UserControl
         // compact. Vertical scrolling stays INSIDE this list; each
         // category is its own item source, so scrolling can never
         // continue into the next category. The tile size matches the
-        // shared width math above (12 columns × 24 DIP).
+        // shared width math above (9 columns × 32 DIP).
         categoryList.ItemsPanel = ItemsPanelTemplateForGrid(emojiTileSize);
 
         // ---- State --------------------------------------------------
@@ -2931,7 +2947,7 @@ public partial class ConversationView : UserControl
             ApplyItemsSource();
         };
 
-        var panel = new System.Windows.Controls.StackPanel();
+        var panel = pickerPanel;
         panel.Children.Add(searchBox);
         panel.Children.Add(tabsHost);
         panel.Children.Add(categoryList);
@@ -2954,13 +2970,20 @@ public partial class ConversationView : UserControl
     /// directly — a XamlReader-parsed template cannot resolve
     /// {StaticResource} keys from the view's resource dictionary
     /// (fresh parse context), which crashed template realization
-    /// with XamlParseException.</summary>
+    /// with XamlParseException. M7-01 (clipping fix): the image is
+    /// centered BOTH ways inside its 32 DIP tile and uses
+    /// Stretch=Uniform so no glyph edge is ever clipped.</summary>
     private static System.Windows.DataTemplate CreateEmojiItemTemplate()
     {
         var imageFactory = new System.Windows.FrameworkElementFactory(
             typeof(System.Windows.Controls.Image));
         imageFactory.SetValue(System.Windows.Controls.Image.WidthProperty, 24.0);
         imageFactory.SetValue(System.Windows.Controls.Image.HeightProperty, 24.0);
+        imageFactory.SetValue(System.Windows.Controls.Image.StretchProperty,
+            System.Windows.Media.Stretch.Uniform);
+        imageFactory.SetValue(
+            System.Windows.FrameworkElement.HorizontalAlignmentProperty,
+            HorizontalAlignment.Center);
         imageFactory.SetValue(
             System.Windows.FrameworkElement.VerticalAlignmentProperty,
             VerticalAlignment.Center);
@@ -2974,6 +2997,63 @@ public partial class ConversationView : UserControl
             });
 
         return new System.Windows.DataTemplate { VisualTree = imageFactory };
+    }
+
+    /// <summary>M7-01 (thin scrollbars): a picker-scoped ScrollBar
+    /// style — 4 DIP thick, rounded thumb, no arrow buttons, subtle
+    /// track. Thumb is light gray, darker on hover and while dragged.
+    /// Colors are mid-tone so they stay visible on both light and
+    /// dark surfaces. Applied ONLY to the emoji picker's panel
+    /// resources; the rest of the app keeps the default scrollbars.
+    /// The template is parsed from XAML (same pattern as the grid's
+    /// ItemsPanelTemplate) because Track/Thumb wiring needs the
+    /// named PART_Track contract, which a code-built factory tree
+    /// cannot express for both orientations.</summary>
+    private static System.Windows.Style CreateThinScrollBarStyle()
+    {
+        const string xaml =
+            "<Style xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation'"
+            + " xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml'"
+            + " TargetType='{x:Type ScrollBar}'>"
+            + "  <Setter Property='Background' Value='Transparent'/>"
+            + "  <Setter Property='Width' Value='4'/>"
+            + "  <Setter Property='Template'>"
+            + "   <Setter.Value>"
+            + "    <ControlTemplate TargetType='{x:Type ScrollBar}'>"
+            + "     <Grid Background='Transparent'>"
+            + "      <Track x:Name='PART_Track' IsDirectionReversed='True'>"
+            + "       <Track.DecreaseRepeatButton>"
+            + "        <RepeatButton Command='ScrollBar.PageUpCommand' Opacity='0' Focusable='False'/>"
+            + "       </Track.DecreaseRepeatButton>"
+            + "       <Track.IncreaseRepeatButton>"
+            + "        <RepeatButton Command='ScrollBar.PageDownCommand' Opacity='0' Focusable='False'/>"
+            + "       </Track.IncreaseRepeatButton>"
+            + "       <Track.Thumb>"
+            + "        <Thumb>"
+            + "         <Thumb.Template>"
+            + "          <ControlTemplate TargetType='{x:Type Thumb}'>"
+            + "           <Border x:Name='ThumbBorder' CornerRadius='2'"
+            + "                   Background='#C4C9D0'/>"
+            + "           <ControlTemplate.Triggers>"
+            + "            <Trigger Property='IsMouseOver' Value='True'>"
+            + "             <Setter TargetName='ThumbBorder' Property='Background' Value='#9AA2AC'/>"
+            + "            </Trigger>"
+            + "            <Trigger Property='IsDragging' Value='True'>"
+            + "             <Setter TargetName='ThumbBorder' Property='Background' Value='#8A929C'/>"
+            + "            </Trigger>"
+            + "           </ControlTemplate.Triggers>"
+            + "          </ControlTemplate>"
+            + "         </Thumb.Template>"
+            + "        </Thumb>"
+            + "       </Track.Thumb>"
+            + "      </Track>"
+            + "     </Grid>"
+            + "    </ControlTemplate>"
+            + "   </Setter.Value>"
+            + "  </Setter>"
+            + "</Style>";
+
+        return (System.Windows.Style)System.Windows.Markup.XamlReader.Parse(xaml);
     }
 
     /// <summary>M7-01 (full catalog): the emoji items panel — a
