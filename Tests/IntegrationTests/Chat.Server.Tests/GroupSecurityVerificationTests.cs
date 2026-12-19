@@ -768,8 +768,10 @@ public sealed class GroupSecurityVerificationTests : IAsyncLifetime
         Assert.Equal(GroupManagementOutcome.LastAdmin,
             await _groups!.LeaveGroupAsync(groupId, admin));
 
-        // Last ADMIN cannot self-demote.
-        Assert.Equal(GroupManagementOutcome.LastAdmin,
+        // Direct self-demote is DISABLED (single-ADMIN ownership
+        // model) — the repository returns InvalidRole without any
+        // DB work.
+        Assert.Equal(GroupManagementOutcome.InvalidRole,
             await _groups.SetMemberRoleAsync(
                 groupId, admin, admin, "MEMBER"));
 
@@ -783,30 +785,39 @@ public sealed class GroupSecurityVerificationTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Mgmt_AdminCap_ThreeMax_FourthPromotionRejected()
+    public async Task Mgmt_AdminCap_SingleAdmin_TransferReplacesInsteadOfAdds()
     {
         SkipIfNoDatabase();
         long admin = await CreateAccountAsync("qd");
         long m2 = await CreateAccountAsync("qe");
         long m3 = await CreateAccountAsync("qf");
-        long m4 = await CreateAccountAsync("qg");
         long groupId = await CreateGroupAsync(admin, "g");
         await AddMemberAsync(groupId, m2, "MEMBER");
         await AddMemberAsync(groupId, m3, "MEMBER");
-        await AddMemberAsync(groupId, m4, "MEMBER");
 
-        Assert.Equal(GroupManagementOutcome.Success,
+        // Direct promotion is DISABLED — no second ADMIN can ever be
+        // created that way.
+        Assert.Equal(GroupManagementOutcome.InvalidRole,
             await _groups!.SetMemberRoleAsync(groupId, admin, m2, "ADMIN"));
+
+        // The ONLY way to change ownership is the atomic transfer:
+        // the successor REPLACES the caller (never adds to them).
         Assert.Equal(GroupManagementOutcome.Success,
-            await _groups.SetMemberRoleAsync(groupId, admin, m3, "ADMIN"));
+            await _groups.TransferAdminAsync(groupId, admin, m2, false));
 
-        // Fourth promotion exceeds MaxActiveAdmins = 3.
-        Assert.Equal(GroupManagementOutcome.AdminLimitReached,
-            await _groups.SetMemberRoleAsync(groupId, admin, m4, "ADMIN"));
+        // Exactly ONE active ADMIN — m2.
+        await using var context = await _factory!.CreateDbContextAsync();
+        var admins = await context.ConversationMembers
+            .Where(cm => cm.ConversationId == groupId &&
+                         cm.Role == "ADMIN" &&
+                         cm.LeftAt == null)
+            .ToListAsync();
+        var adminRow = Assert.Single(admins);
+        Assert.Equal(m2, adminRow.AccountId);
 
-        // m4 is still a MEMBER.
+        // The old admin is now a MEMBER.
         Assert.Equal("MEMBER",
-            await _groups.GetActiveMemberRoleAsync(groupId, m4));
+            await _groups.GetActiveMemberRoleAsync(groupId, admin));
     }
 
     [Fact]
@@ -882,7 +893,7 @@ public sealed class GroupSecurityVerificationTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Mgmt_RoleChange_PreservesIntervalFields()
+    public async Task Mgmt_Transfer_PreservesIntervalFields()
     {
         SkipIfNoDatabase();
         long admin = await CreateAccountAsync("ql");
@@ -895,24 +906,25 @@ public sealed class GroupSecurityVerificationTests : IAsyncLifetime
             var before = await context.ConversationMembers
                 .SingleAsync(cm => cm.ConversationId == groupId &&
                                    cm.AccountId == bob);
-            await _groups!.SetMemberRoleAsync(groupId, admin, bob, "ADMIN");
+            await _groups!.TransferAdminAsync(groupId, admin, bob, false);
             await context.Entry(before).ReloadAsync();
 
-            // Only role changed; interval fields untouched.
+            // The successor's interval fields are untouched by the
+            // promotion (no left_at, same joined_at row).
             Assert.Equal("ADMIN", before.Role);
             Assert.Null(before.LeftAt);
         }
 
-        // Demote back — same invariants.
+        // Transfer back — same invariants.
         Assert.Equal(GroupManagementOutcome.Success,
-            await _groups!.SetMemberRoleAsync(groupId, admin, bob, "MEMBER"));
+            await _groups!.TransferAdminAsync(groupId, bob, admin, false));
 
         await using (var context = await _factory.CreateDbContextAsync())
         {
             var row = await context.ConversationMembers
                 .SingleAsync(cm => cm.ConversationId == groupId &&
-                                   cm.AccountId == bob);
-            Assert.Equal("MEMBER", row.Role);
+                                   cm.AccountId == admin);
+            Assert.Equal("ADMIN", row.Role);
             Assert.Null(row.LeftAt);
         }
     }
