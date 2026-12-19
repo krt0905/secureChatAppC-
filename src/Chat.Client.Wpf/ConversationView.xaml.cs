@@ -37,10 +37,9 @@ internal sealed class SimpleRelayCommand : ICommand
 }
 
 /// <summary>
-/// M7-01 (Twemoji): XAML value converter mapping a reaction code
-/// (👍 ❤️ 😂 😮 😢 😡) to its embedded color PNG pack URI. Uses the
-/// SAME mapping as the picker popup
-/// (<see cref="ConversationView.ReactionEmojiImageSources"/>).
+/// M7-01 (Twemoji): XAML value converter mapping a reaction code to
+/// its embedded color PNG pack URI. Uses the SAME mapping as the
+/// pickers (<see cref="ConversationView.ReactionImageSource"/>).
 /// An unknown code converts to DependencyProperty.UnsetValue so the
 /// image renders empty rather than throwing.
 /// </summary>
@@ -218,29 +217,41 @@ public partial class ConversationView : UserControl
     internal static readonly string[] ReactionPickerEmojis =
         { "👍", "❤️", "😂", "😮", "😢", "😡" };
 
-    /// <summary>M7-01 (Twemoji): maps a reaction code to its embedded
-    /// color PNG (pack URI). Assets are unmodified Twemoji v17.0.3
-    /// 72x72 PNGs, embedded as WPF Resource items in this assembly —
-    /// no runtime fetching, no emoji font dependency. Used by BOTH
-    /// the picker popup and the reaction badge.</summary>
-    internal static readonly Dictionary<string, string> ReactionEmojiImageSources =
+    /// <summary>M7-01 (Twemoji): legacy asset names for the six
+    /// original quick reactions (their PNGs predate the catalog and
+    /// keep their friendly file names).</summary>
+    private static readonly Dictionary<string, string> LegacyEmojiAssetNames =
         new()
         {
-            ["👍"] = "pack://application:,,,/Chat.Client.Wpf;component/Assets/Emoji/thumbsup.png",
-            ["❤️"] = "pack://application:,,,/Chat.Client.Wpf;component/Assets/Emoji/heart.png",
-            ["😂"] = "pack://application:,,,/Chat.Client.Wpf;component/Assets/Emoji/joy.png",
-            ["😮"] = "pack://application:,,,/Chat.Client.Wpf;component/Assets/Emoji/openmouth.png",
-            ["😢"] = "pack://application:,,,/Chat.Client.Wpf;component/Assets/Emoji/cry.png",
-            ["😡"] = "pack://application:,,,/Chat.Client.Wpf;component/Assets/Emoji/rage.png",
+            ["👍"] = "thumbsup",
+            ["❤️"] = "heart",
+            ["😂"] = "joy",
+            ["😮"] = "openmouth",
+            ["😢"] = "cry",
+            ["😡"] = "rage",
         };
 
-    /// <summary>M7-01 (Twemoji): resolves the image source for one
-    /// reaction code (null when the code has no packaged asset — the
-    /// caller decides how to handle an unknown code).</summary>
+    /// <summary>M7-01 (full catalog): resolves the embedded color PNG
+    /// pack URI for ANY catalog reaction. The six legacy reactions
+    /// keep their original asset names; every other catalog entry
+    /// resolves through the catalog's AssetName (Twemoji naming).
+    /// Assets are unmodified Twemoji v17.0.3 72x72 PNGs, embedded as
+    /// WPF Resource items in this assembly — no runtime fetching, no
+    /// emoji font dependency. Used by BOTH the pickers and the
+    /// reaction badge.</summary>
     internal static string? ReactionImageSource(string emoji)
-        => ReactionEmojiImageSources.TryGetValue(emoji, out string? uri)
-            ? uri
+    {
+        if (LegacyEmojiAssetNames.TryGetValue(emoji, out string? legacy))
+        {
+            return "pack://application:,,,/Chat.Client.Wpf;component/Assets/Emoji/"
+                + legacy + ".png";
+        }
+
+        return EmojiCatalog.ById.TryGetValue(emoji,
+                out EmojiCatalog.EmojiEntry? entry)
+            ? entry.PackUri
             : null;
+    }
 
     /// <summary>Raised after the caller-only delete (feature E)
     /// succeeds, so the host can refresh its sidebar and show the
@@ -2590,6 +2601,46 @@ public partial class ConversationView : UserControl
             Child = row,
         };
 
+        // M7-01 (full catalog): the "+" button opens the scrollable
+        // full-catalog picker for the SAME message (same line, same
+        // set/remove semantics as the quick row). Created after the
+        // card so the click handler can swap the card's content.
+        var moreButton = new System.Windows.Controls.Border
+        {
+            CornerRadius = new CornerRadius(6),
+            Padding = new Thickness(6, 5, 6, 5),
+            Margin = new Thickness(1, 0, 1, 0),
+            Cursor = Cursors.Hand,
+            MinWidth = 36,
+            MinHeight = 34,
+            Background = System.Windows.Media.Brushes.Transparent,
+            Child = new System.Windows.Controls.TextBlock
+            {
+                Text = "+",
+                FontSize = 18,
+                FontWeight = FontWeights.Bold,
+                Foreground = new System.Windows.Media.SolidColorBrush(
+                    System.Windows.Media.Color.FromRgb(0x5F, 0x6B, 0x7A)),
+                VerticalAlignment = VerticalAlignment.Center,
+                HorizontalAlignment = HorizontalAlignment.Center,
+            },
+            ToolTip = "Thêm emoji",
+        };
+
+        moreButton.SetValue(System.Windows.Automation.AutomationProperties.NameProperty,
+            "Thêm emoji");
+
+        moreButton.MouseLeftButtonUp += (_, _) =>
+        {
+            // Swap the popup content in place: the quick row becomes
+            // the full catalog picker for the same message. The popup
+            // stays open; Escape and click-away dismissal are
+            // unchanged (StaysOpen=false + the card's KeyDown).
+            ShowFullPicker(popup, card, line);
+        };
+
+        row.Children.Add(moreButton);
+
         popup.Child = card;
 
         // Escape dismisses the popup (StaysOpen=false already covers
@@ -2613,6 +2664,190 @@ public partial class ConversationView : UserControl
         // without requiring the user to click inside first.
         card.Focusable = true;
         card.Focus();
+    }
+
+    /// <summary>M7-01 (full catalog): swaps the quick-row popup's
+    /// content to the scrollable full-catalog picker for the SAME
+    /// message. Categories in CLDR order, a search box filtering on
+    /// catalog names/keywords, and lazy image decoding (each emoji's
+    /// BitmapImage is created only when its container renders —
+    /// virtualization keeps opening instant; the catalog data itself
+    /// is static and already loaded). Selecting an emoji applies the
+    /// same explicit set/remove semantics as the quick row.</summary>
+    private void ShowFullPicker(
+        System.Windows.Controls.Primitives.Popup popup,
+        System.Windows.Controls.Border card,
+        ConversationLine line)
+    {
+
+        // Keep the popup within the window: cap the picker height and
+        // let the popup re-position itself at the same anchor.
+        const double pickerWidth = 320;
+        const double pickerHeight = 300;
+
+        var searchBox = new System.Windows.Controls.TextBox
+        {
+            Margin = new Thickness(6, 6, 6, 4),
+            Padding = new Thickness(4, 3, 4, 3),
+            FontSize = 12,
+        };
+
+        searchBox.SetValue(System.Windows.Automation.AutomationProperties.NameProperty,
+            "Tìm emoji");
+
+        var categoryList = new System.Windows.Controls.ListBox
+        {
+            Margin = new Thickness(6, 0, 6, 6),
+            BorderThickness = new Thickness(0),
+            Background = System.Windows.Media.Brushes.Transparent,
+            Width = pickerWidth - 12,
+            Height = pickerHeight - 40,
+        };
+
+        // Virtualization keeps opening instant: containers (and their
+        // images) are realized only for the visible viewport.
+        System.Windows.Controls.VirtualizingPanel.SetIsVirtualizing(
+            categoryList, true);
+        System.Windows.Controls.VirtualizingPanel.SetVirtualizationMode(
+            categoryList,
+            System.Windows.Controls.VirtualizationMode.Recycling);
+        categoryList.SetValue(System.Windows.Controls.ScrollViewer.HorizontalScrollBarVisibilityProperty,
+            ScrollBarVisibility.Disabled);
+
+        // One flattened item list: category headers + emoji items.
+        // Built ONCE from the static catalog (no per-open decode).
+        var allItems = new List<object>();
+
+        foreach (EmojiCatalog.EmojiEntry entry in EmojiCatalog.Entries)
+        {
+            allItems.Add(entry);
+        }
+
+        // M7-01 P0 fix: a plain CollectionView over a List<object>
+        // throws NullReferenceException when a GroupDescription is
+        // added (grouping requires change-notification support).
+        // ListCollectionView is the correct view for IList sources.
+        var view = new System.Windows.Data.ListCollectionView(allItems);
+
+        // Group by category (CLDR order — Entries is already ordered).
+        var groupDescription = new System.Windows.Data.PropertyGroupDescription(
+            nameof(EmojiCatalog.EmojiEntry.Group));
+        view.GroupDescriptions.Add(groupDescription);
+
+        string filterText = string.Empty;
+
+        view.Filter = o =>
+        {
+            if (o is not EmojiCatalog.EmojiEntry entry)
+                return false;
+
+            if (filterText.Length == 0)
+                return true;
+
+            return entry.Name.Contains(filterText, StringComparison.OrdinalIgnoreCase)
+                || entry.Keywords.Contains(filterText, StringComparison.OrdinalIgnoreCase);
+        };
+
+        categoryList.ItemsSource = view;
+
+        // Category headers: plain label rows.
+        categoryList.GroupStyle.Add(new System.Windows.Controls.GroupStyle
+        {
+            HeaderTemplate = CreateCategoryHeaderTemplate(),
+        });
+
+        // Each emoji item: its color PNG via the shared converter
+        // (same mapping as the badge — image decoded only when the
+        // item's container is realized, not for the whole catalog).
+        categoryList.ItemTemplate = CreateEmojiItemTemplate();
+
+        // Emoji grid inside each group.
+        categoryList.ItemsPanel = ItemsPanelTemplateForGrid();
+
+        categoryList.MouseLeftButtonUp += async (_, _) =>
+        {
+            if (categoryList.SelectedItem is not EmojiCatalog.EmojiEntry selected)
+                return;
+
+            popup.IsOpen = false;
+
+            // Same explicit desired-state semantics as the quick row:
+            // clicking the viewer's CURRENT emoji removes it; any
+            // other catalog emoji sets/replaces.
+            bool removing = string.Equals(
+                line.MyReaction, selected.ReactionId, StringComparison.Ordinal);
+
+            await SetReactionAsync(line.Id, removing ? null : selected.ReactionId);
+        };
+
+        searchBox.TextChanged += (_, _) =>
+        {
+            filterText = searchBox.Text.Trim();
+            view.Refresh();
+        };
+
+        var panel = new System.Windows.Controls.StackPanel();
+        panel.Children.Add(searchBox);
+        panel.Children.Add(categoryList);
+
+        card.Child = panel;
+
+        // Focus the search box so typing filters immediately; Escape
+        // still reaches the card's KeyDown (bubbling from the box).
+        searchBox.Focus();
+    }
+
+    /// <summary>M7-01 (full catalog): the emoji item template — a
+    /// 24 DIP color PNG per item, resolved through the shared
+    /// converter (same source as the badge chips). M7-01 P0 fix: the
+    /// template is built in CODE with the converter instance bound
+    /// directly — a XamlReader-parsed template cannot resolve
+    /// {StaticResource} keys from the view's resource dictionary
+    /// (fresh parse context), which crashed template realization
+    /// with XamlParseException.</summary>
+    private static System.Windows.DataTemplate CreateEmojiItemTemplate()
+    {
+        var imageFactory = new System.Windows.FrameworkElementFactory(
+            typeof(System.Windows.Controls.Image));
+        imageFactory.SetValue(System.Windows.Controls.Image.WidthProperty, 24.0);
+        imageFactory.SetValue(System.Windows.Controls.Image.HeightProperty, 24.0);
+        imageFactory.SetValue(
+            System.Windows.FrameworkElement.VerticalAlignmentProperty,
+            VerticalAlignment.Center);
+        imageFactory.SetBinding(
+            System.Windows.Controls.Image.SourceProperty,
+            new System.Windows.Data.Binding
+            {
+                Path = new System.Windows.PropertyPath("ReactionId"),
+                Converter = new ReactionEmojiSourceConverter(),
+                ConverterParameter = null,
+            });
+
+        return new System.Windows.DataTemplate { VisualTree = imageFactory };
+    }
+
+    /// <summary>M7-01 (full catalog): the category header template —
+    /// a small bold label above each emoji group.</summary>
+    private static System.Windows.DataTemplate CreateCategoryHeaderTemplate()
+    {
+        const string xaml =
+            "<DataTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation'>"
+            + "<TextBlock Text='{Binding Name}' FontSize='11' FontWeight='SemiBold'"
+            + " Foreground='#5F6B7A' Margin='4,6,0,2'/></DataTemplate>";
+
+        return (System.Windows.DataTemplate)System.Windows.Markup.XamlReader.Parse(xaml);
+    }
+
+    /// <summary>M7-01 (full catalog): the emoji items panel — a
+    /// uniformly sized wrap grid so the picker stays compact.</summary>
+    private static System.Windows.Controls.ItemsPanelTemplate ItemsPanelTemplateForGrid()
+    {
+        const string xaml =
+            "<ItemsPanelTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation'"
+            + " xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml'>"
+            + "<WrapPanel/></ItemsPanelTemplate>";
+
+        return (System.Windows.Controls.ItemsPanelTemplate)System.Windows.Markup.XamlReader.Parse(xaml);
     }
 
     /// <summary>M7-01 refinement: closes the reaction picker popup if
