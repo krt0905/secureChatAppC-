@@ -162,6 +162,7 @@ internal sealed class FakeMessageRepository : IMessageRepository
     public Task<PrivateHistoryPage> GetPrivateHistoryAsync(
         long conversationId, long? beforeId, int limit,
         long? afterMessageId = null,
+        long? viewerAccountId = null,
         CancellationToken cancellationToken = default)
     {
         if (ThrowOnGetPrivateHistory)
@@ -191,6 +192,7 @@ internal sealed class FakeMessageRepository : IMessageRepository
         long conversationId, long? beforeId, int limit,
         DateTimeOffset? historyAccessFrom,
         long? afterMessageId = null,
+        long? viewerAccountId = null,
         CancellationToken cancellationToken = default)
     {
         if (ThrowOnGetGroupHistory)
@@ -485,6 +487,51 @@ internal sealed class FakeMessageRepository : IMessageRepository
                 result[id] = viewerSummary;
             else if (ReactionSummaries.TryGetValue(id, out var summary))
                 result[id] = summary;
+        }
+
+        return Task.FromResult(result);
+    }
+
+    // ------------------------------------------------------------------
+    // M7-02: message deletion simulation (stubs for interface members)
+    // ------------------------------------------------------------------
+
+    /// <summary>Outcome returned by DeleteMessagesAsync.</summary>
+    public MessageDeletionOutcome DeletionOutcome { get; set; } =
+        new(MessageDeletionStatus.Success, Array.Empty<long>());
+
+    /// <summary>Recorded DeleteMessagesAsync calls: (conversationId,
+    /// messageIds, accountId, forEveryone, isGroup).</summary>
+    public List<(long ConversationId, IReadOnlyList<long> MessageIds,
+        long AccountId, bool ForEveryone, bool IsGroup)> DeleteCalls { get; } = new();
+
+    public Task<MessageDeletionOutcome> DeleteMessagesAsync(
+        long conversationId,
+        IReadOnlyList<long> messageIds,
+        long accountId,
+        bool forEveryone,
+        bool isGroup,
+        CancellationToken cancellationToken = default)
+    {
+        DeleteCalls.Add((conversationId, messageIds, accountId, forEveryone, isGroup));
+        return Task.FromResult(DeletionOutcome);
+    }
+
+    /// <summary>Message ids reported as hidden (per-user) or recalled
+    /// for the viewer — returned by
+    /// GetHiddenOrRecalledMessageIdsAsync.</summary>
+    public HashSet<long> HiddenOrRecalledIds { get; } = new();
+
+    public Task<HashSet<long>> GetHiddenOrRecalledMessageIdsAsync(
+        IReadOnlyList<long> messageIds,
+        long viewerAccountId,
+        CancellationToken cancellationToken = default)
+    {
+        var result = new HashSet<long>();
+        foreach (long id in messageIds)
+        {
+            if (HiddenOrRecalledIds.Contains(id))
+                result.Add(id);
         }
 
         return Task.FromResult(result);
