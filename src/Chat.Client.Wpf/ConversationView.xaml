@@ -237,16 +237,18 @@
                                                 </Setter.Value>
                                             </Setter>
                                             <Style.Triggers>
-                                                <!-- M7-02: IsSelected is the
-                                                     per-row mirror of
-                                                     (selection mode active AND
-                                                     row eligible), maintained by
-                                                     RefreshSelectionVisuals — so
-                                                     Visible here means BOTH
-                                                     conditions hold. IsChecked
-                                                     binds the same property and
-                                                     drives the blue dot only. -->
-                                                <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                                                <!-- M7-02 (P1 fix): Visibility
+                                                     follows
+                                                     IsSelectionIndicatorVisible
+                                                     = (selection mode active
+                                                     AND row eligible) — NOT
+                                                     IsSelected. A deselected
+                                                     message keeps its (empty)
+                                                     circle; only exiting
+                                                     selection mode collapses
+                                                     it. IsChecked separately
+                                                     binds IsSelected. -->
+                                                <DataTrigger Binding="{Binding IsSelectionIndicatorVisible}" Value="True">
                                                     <Setter Property="Visibility" Value="Visible"/>
                                                 </DataTrigger>
                                             </Style.Triggers>
