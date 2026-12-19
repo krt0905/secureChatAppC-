@@ -60,6 +60,15 @@ public sealed class MessageEntity
     /// <summary>Soft-delete marker; null while the message is live.</summary>
     public DateTimeOffset? DeletedAt { get; set; }
 
+    /// <summary>M7-02 recall marker ("delete for everyone"); null
+    /// while the message is live. Unlike DeletedAt (invisible
+    /// everywhere), a recalled row STAYS in history for every
+    /// authorized viewer as the neutral "Tin nhắn đã được thu hồi"
+    /// placeholder: content, attachment metadata and reactions are
+    /// withheld by every query that honors RecalledAt, but the row's
+    /// id and chronological position are preserved.</summary>
+    public DateTimeOffset? RecalledAt { get; set; }
+
     public AccountEntity? Sender { get; set; }
     public ConversationEntity? Conversation { get; set; }
     public MessageEntity? ReplyTo { get; set; }
@@ -592,6 +601,16 @@ public sealed class ChatDbContext : DbContext
             entity.Property(m => m.DeletedAt)
                 .HasColumnName("deleted_at")
                 .HasColumnType("timestamptz");
+
+            // M7-02 recall marker ("delete for everyone"). Indexed so
+            // history queries can filter/transform recalled rows
+            // cheaply; nullable — null while the message is live.
+            entity.Property(m => m.RecalledAt)
+                .HasColumnName("recalled_at")
+                .HasColumnType("timestamptz");
+
+            entity.HasIndex(m => m.RecalledAt)
+                .HasDatabaseName("IX_messages_recalled_at");
         });
 
         modelBuilder.Entity<ConversationEntity>(entity =>
