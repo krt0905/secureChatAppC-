@@ -100,6 +100,7 @@ public static class ServerServiceConfig
         // messages.reaction_set; the reaction_updated push is sent
         // from the same handler after the commit).
         services.AddSingleton<ReactionMessageHandler>();
+        services.AddSingleton<MessagesDeleteHandler>();
 
         // M4-T6: conversation list (one message type —
         // conversations.list).
@@ -235,6 +236,7 @@ public static class ServerServiceConfig
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<MarkReadHandler>());
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<UnreadCountHandler>());
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<ReactionMessageHandler>());
+        services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<MessagesDeleteHandler>());
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<ConversationsListHandler>());
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<GroupsCreateHandler>());
         services.AddSingleton<IMessageHandler>(sp => sp.GetRequiredService<ConversationsHideHandler>());
