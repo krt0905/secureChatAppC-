@@ -1113,6 +1113,30 @@ public sealed class TlsChatConnection : IChatTransport
     }
 
     /// <summary>
+    /// Deletes a BATCH of messages in one conversation (M7-02).
+    /// mode "for_me" hides them for the caller only; "for_everyone"
+    /// recalls them (only the sender's own messages are accepted by
+    /// the server). The response is correlated by RequestId like the
+    /// profile flow.
+    /// </summary>
+    public async Task<Contracts.MessagesDeleteResult> DeleteMessagesAsync(
+        long conversationId,
+        IReadOnlyList<long> messageIds,
+        string mode,
+        CancellationToken cancellationToken = default)
+    {
+        ChatMessage response = await SendProfileRequestAsync(
+            MessageTypes.MessagesDelete,
+            new Contracts.MessagesDeleteRequest(conversationId, messageIds, mode),
+            cancellationToken);
+
+        return response.GetPayload<Contracts.MessagesDeleteResult>()
+            ?? new Contracts.MessagesDeleteResult(
+                false, "unavailable", "Empty response from server.",
+                conversationId, mode, []);
+    }
+
+    /// <summary>
     /// M3-T4.1: the advertised host wins when present; otherwise the
     /// host of the authenticated chat connection is reused. Throws
     /// when neither is available (never falls back to a hardcoded
@@ -1346,7 +1370,15 @@ public sealed class TlsChatConnection : IChatTransport
                     // messages.reaction_updated remains NOT whitelisted
                     // — it is an unsolicited server-push event and must
                     // reach the MessageReceived subscribers.
-                    message.Type == MessageTypes.MessagesReactionResult)
+                    message.Type == MessageTypes.MessagesReactionResult ||
+                    // M7-02: messages.delete_result is the solicited
+                    // response to messages.delete. Without this entry
+                    // the ACK fell through to MessageReceived and every
+                    // deletion call timed out client-side (15 s).
+                    // messages.deleted remains NOT whitelisted — it is
+                    // an unsolicited server-push event (recall) and
+                    // must reach the MessageReceived subscribers.
+                    message.Type == MessageTypes.MessagesDeleteResult)
                 {
                     if (_pendingProfile.TryGetValue(
                             message.RequestId, out var profileWaiter))
