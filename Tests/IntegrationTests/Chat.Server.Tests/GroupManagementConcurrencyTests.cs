@@ -444,7 +444,11 @@ public class GroupManagementConcurrencyTests : IDisposable
         var result = ReadManagementResult(context);
         Assert.NotNull(result);
         Assert.False(result!.Success);
-        Assert.Equal(Contracts.GroupManagementStatus.InvalidRole, result.ErrorCode);
+        // Single-ADMIN ownership model: direct role changes are
+        // DISABLED — every request gets unsupported_operation.
+        Assert.Equal(
+            Contracts.GroupManagementStatus.UnsupportedOperation,
+            result.ErrorCode);
     }
 
     [Fact]
@@ -464,12 +468,13 @@ public class GroupManagementConcurrencyTests : IDisposable
 
         var result = ReadManagementResult(context);
         Assert.NotNull(result);
-        // The fake repository throws NotSupported for management
-        // operations in this suite — the handler maps the storage
-        // failure to unavailable, proving the request reached the
-        // repository with the normalized role.
+        // Single-ADMIN ownership model: even a syntactically valid
+        // role change is rejected with unsupported_operation — the
+        // repository is never reached.
         Assert.False(result!.Success);
-        Assert.Equal(Contracts.GroupManagementStatus.Unavailable, result.ErrorCode);
+        Assert.Equal(
+            Contracts.GroupManagementStatus.UnsupportedOperation,
+            result.ErrorCode);
     }
 
     [Fact]
