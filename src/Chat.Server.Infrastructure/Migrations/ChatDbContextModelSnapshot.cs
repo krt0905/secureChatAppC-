@@ -554,6 +554,10 @@ namespace Chat.Server.Infrastructure.Migrations
                         .HasColumnType("text")
                         .HasColumnName("avatar_path");
 
+                    b.Property<DateOnly?>("BirthDate")
+                        .HasColumnType("date")
+                        .HasColumnName("birth_date");
+
                     b.Property<string>("Bio")
                         .HasColumnType("text")
                         .HasColumnName("bio");
@@ -562,6 +566,24 @@ namespace Chat.Server.Infrastructure.Migrations
                         .IsRequired()
                         .HasColumnType("varchar(100)")
                         .HasColumnName("display_name");
+
+                    b.Property<string>("Gender")
+                        .HasColumnType("varchar(32)")
+                        .HasColumnName("gender");
+
+                    b.Property<string>("Address")
+                        .HasColumnType("varchar(200)")
+                        .HasColumnName("address");
+
+                    b.Property<string>("PhoneNumber")
+                        .HasColumnType("varchar(32)")
+                        .HasColumnName("phone_number");
+
+                    b.Property<bool>("ShareBioWithFriends")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasColumnName("share_bio_with_friends")
+                        .HasDefaultValue(false);
 
                     b.Property<DateTimeOffset>("UpdatedAt")
                         .ValueGeneratedOnAdd()
