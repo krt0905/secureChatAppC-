@@ -485,8 +485,10 @@
             </ItemsControl>
         </Border>
 
-        <!-- Composer -->
-        <Grid Grid.Row="6">
+        <!-- Composer. M7-02: named so selection mode can swap this
+             area with the selection toolbar (visibility only — the
+             draft and pending attachments are preserved). -->
+        <Grid x:Name="ComposerPanel" Grid.Row="6">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*"/>
                 <ColumnDefinition Width="Auto"/>
