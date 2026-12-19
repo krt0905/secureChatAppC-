@@ -300,7 +300,106 @@ public interface IMessageRepository
         long conversationId,
         long accountId,
         CancellationToken cancellationToken = default);
+
+    // ------------------------------------------------------------------
+    // M7-01: message reactions
+    // ------------------------------------------------------------------
+
+    /// <summary>
+    /// Sets, replaces or removes the caller's ONE reaction on a message
+    /// (M7-01, approved decision: one emoji per user per message).
+    /// EXPLICIT desired-state semantics — never a toggle:
+    /// - <paramref name="emoji"/> non-empty: insert the reaction, or
+    ///   atomically replace the caller's previous emoji (a concurrent
+    ///   duplicate insert from two sessions of the same account cannot
+    ///   create a second row — the composite PK (message_id, user_id)
+    ///   plus the upsert guarantee at most one row);
+    /// - <paramref name="emoji"/> null/empty: delete the caller's
+    ///   reaction row (a no-op when none exists — idempotent).
+    ///
+    /// Authorization is enforced INSIDE the transaction: the caller
+    /// must be an ACTIVE member of a live conversation, the message
+    /// must be live (not soft-deleted), must belong to that
+    /// conversation, must not be a SYSTEM row, and must be within the
+    /// caller's visible range (per-user hide boundary for PRIVATE and
+    /// GROUP; the GROUP membership's history_access_from boundary).
+    /// COMMIT is the authorization linearization point.
+    /// </summary>
+    /// <param name="conversationId">The conversation that owns the
+    /// message (the client-supplied pairing is verified — a message id
+    /// from another conversation is rejected).</param>
+    /// <param name="messageId">The target message.</param>
+    /// <param name="accountId">The caller's account id (resolved from
+    /// the authenticated identity by the handler).</param>
+    /// <param name="emoji">The desired emoji, or null/empty to
+    /// remove.</param>
+    /// <param name="isGroup">True for GROUP conversations (selects the
+    /// history_access_from boundary check), false for PRIVATE.</param>
+    Task<ReactionSetStatus> SetReactionAsync(
+        long conversationId,
+        long messageId,
+        long accountId,
+        string? emoji,
+        bool isGroup,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Returns the reaction summaries for a BATCH of messages (M7-01):
+    /// one query for the whole history page — never per message.
+    /// <paramref name="viewerAccountId"/> selects which viewer's own
+    /// reaction to include per message (the summary counts themselves
+    /// are shared and viewer-independent). Only emojis with count &gt; 0
+    /// are returned, in the canonical picker order
+    /// (👍 ❤️ 😂 😮 😢 😡); messages without reactions are absent from
+    /// the result.
+    /// </summary>
+    Task<Dictionary<long, ReactionSummary>> GetReactionSummariesAsync(
+        IReadOnlyList<long> messageIds,
+        long viewerAccountId,
+        CancellationToken cancellationToken = default);
 }
+
+/// <summary>Outcome of a reaction set/remove request (M7-01). Generic
+/// codes only — the handler maps them without disclosing why a target
+/// is inaccessible.</summary>
+public enum ReactionSetStatus
+{
+    /// <summary>The reaction was set, replaced or removed (a remove
+    /// with no existing row is still Success — idempotent).</summary>
+    Success,
+
+    /// <summary>The conversation does not exist, is of the wrong type,
+    /// or is soft-deleted. Nothing was written.</summary>
+    ConversationNotFound,
+
+    /// <summary>The caller has no ACTIVE membership (or is banned).
+    /// Nothing was written.</summary>
+    NotMember,
+
+    /// <summary>The message does not exist, is soft-deleted, is a
+    /// SYSTEM row, belongs to a different conversation, or is outside
+    /// the caller's visible range. Nothing was written.</summary>
+    MessageNotFound,
+
+    /// <summary>The transaction failed and was rolled back. The
+    /// caller may retry.</summary>
+    Failed
+}
+
+/// <summary>Reaction summary of ONE message (M7-01): the shared
+/// emoji → count rows (only count &gt; 0, canonical order) plus the
+/// requesting viewer's own emoji (null when they have none).</summary>
+public sealed record ReactionSummary(
+    IReadOnlyList<ReactionCountEntry> Counts,
+    string? ViewerEmoji);
+
+/// <summary>One emoji → count row of a reaction summary (M7-01).
+/// Core-side twin of the protocol's ReactionCountItem — the
+/// infrastructure layer maps between them without coupling Core to
+/// the protocol assembly.</summary>
+public sealed record ReactionCountEntry(
+    string Emoji,
+    int Count);
 
 /// <summary>Outcome of a mark-read request (M6-T3, NOTI-04).</summary>
 public enum MarkReadStatus
