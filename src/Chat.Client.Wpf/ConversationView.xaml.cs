@@ -290,6 +290,10 @@ public partial class ConversationView : UserControl
         _dateRefreshTimer.Start();
 
         this.Loaded += (_, _) => HookWindowLifecycle();
+
+        // M7-01 refinement: the popup is a top-layer element — it must
+        // not outlive the view (window close / host swap).
+        this.Unloaded += (_, _) => CloseReactionPopup();
     }
 
     /// <summary>Date separators: attaches the resume/focus refresh
@@ -350,6 +354,10 @@ public partial class ConversationView : UserControl
         // Stale-result guard: invalidate any in-flight history load
         // from the previous conversation.
         _conversationToken++;
+
+        // M7-01 refinement: a picker left open belongs to the previous
+        // conversation's message — never carry it over.
+        CloseReactionPopup();
 
         _messages.Clear();
         _knownMessageIds.Clear();
@@ -2422,11 +2430,20 @@ public partial class ConversationView : UserControl
         }
     }
 
-    /// <summary>M7-01: right-click on a message row opens the compact
-    /// 6-emoji picker (👍 ❤️ 😂 😮 😢 😡). Selecting an emoji sends
-    /// the explicit SET; selecting the viewer's CURRENT emoji sends
-    /// the explicit REMOVE (the server never toggles). Date
-    /// separators and SYSTEM rows never offer the picker.</summary>
+    /// <summary>M7-01 refinement: the currently open reaction picker
+    /// popup (null when closed). A Popup is used instead of a
+    /// ContextMenu so the six emojis render as one horizontal row of
+    /// full-color glyphs with room for a separate actions section
+    /// later; Escape and click-away dismissal are wired explicitly.</summary>
+    private System.Windows.Controls.Primitives.Popup? _reactionPopup;
+
+    /// <summary>M7-01 refinement: right-click on a message row opens
+    /// the compact horizontal 6-emoji picker (👍 ❤️ 😂 😮 😢 😡).
+    /// Selecting an emoji sends the explicit SET; selecting the
+    /// viewer's CURRENT emoji sends the explicit REMOVE (the server
+    /// never toggles) — removal is communicated via the item's
+    /// accessible tooltip, never by appending "(bỏ)" to the row.
+    /// Date separators and SYSTEM rows never offer the picker.</summary>
     private void MessagesList_MouseRightButtonUp(
         object sender, MouseButtonEventArgs e)
     {
@@ -2437,19 +2454,52 @@ public partial class ConversationView : UserControl
             return;
         }
 
-        var menu = new ContextMenu();
+        CloseReactionPopup();
+
+        var popup = new System.Windows.Controls.Primitives.Popup
+        {
+            PlacementTarget = MessagesList,
+            Placement = System.Windows.Controls.Primitives.PlacementMode.MousePoint,
+            StaysOpen = false,
+            AllowsTransparency = true,
+            PopupAnimation = System.Windows.Controls.Primitives.PopupAnimation.Fade,
+        };
+
+        // Reaction row: the six approved emojis in one horizontal
+        // row. The Border below is the placeholder for a separate
+        // actions section (M7-02+); nothing is added to it now.
+        var row = new StackPanel { Orientation = Orientation.Horizontal };
 
         foreach (string emoji in ReactionPickerEmojis)
         {
-            string display = string.Equals(line.MyReaction, emoji, StringComparison.Ordinal)
-                ? $"{emoji} (bỏ)"
-                : emoji;
+            bool isMine = string.Equals(
+                line.MyReaction, emoji, StringComparison.Ordinal);
 
-            var item = new MenuItem { Header = display, FontSize = 14 };
+            var item = new System.Windows.Controls.Border
+            {
+                CornerRadius = new CornerRadius(6),
+                Padding = new Thickness(7, 4, 7, 4),
+                Margin = new Thickness(1, 0, 1, 0),
+                Cursor = Cursors.Hand,
+                Background = isMine
+                    ? new System.Windows.Media.SolidColorBrush(
+                        System.Windows.Media.Color.FromArgb(0x66, 0xFF, 0xD5, 0x4F))
+                    : System.Windows.Media.Brushes.Transparent,
+                // Accessible removal hint: the tooltip (and automation
+                // name) tells the viewer that clicking their current
+                // reaction removes it — no "(bỏ)" text in the row.
+                ToolTip = isMine ? "Bỏ biểu cảm này" : "Thả biểu cảm",
+            };
+
+            item.SetValue(System.Windows.Automation.AutomationProperties.NameProperty,
+                isMine ? "Bỏ biểu cảm này" : "Thả biểu cảm");
+
             string captured = emoji;
 
-            item.Click += async (_, _) =>
+            item.MouseLeftButtonUp += async (_, _) =>
             {
+                popup.IsOpen = false;
+
                 // Explicit desired state: clicking the current emoji
                 // removes; any other emoji sets/replaces.
                 bool removing = string.Equals(
@@ -2458,12 +2508,64 @@ public partial class ConversationView : UserControl
                 await SetReactionAsync(line.Id, removing ? null : captured);
             };
 
-            menu.Items.Add(item);
+            row.Children.Add(item);
         }
 
-        menu.PlacementTarget = MessagesList;
-        menu.Placement = System.Windows.Controls.Primitives.PlacementMode.MousePoint;
-        menu.IsOpen = true;
+        // Compact popup card: light surface, rounded, subtle border.
+        var card = new System.Windows.Controls.Border
+        {
+            CornerRadius = new CornerRadius(10),
+            Padding = new Thickness(6, 3, 6, 3),
+            Background = new System.Windows.Media.SolidColorBrush(
+                System.Windows.Media.Color.FromRgb(0xFF, 0xFF, 0xFF)),
+            BorderBrush = new System.Windows.Media.SolidColorBrush(
+                System.Windows.Media.Color.FromRgb(0xD0, 0xD5, 0xDD)),
+            BorderThickness = new Thickness(1),
+            Child = row,
+        };
+
+        // Full-color rendering: FontFamily Segoe UI Emoji + NO
+        // Foreground — WPF (.NET 8) draws the emoji glyphs through the
+        // font's COLR color table (DirectWrite color fonts). A
+        // Foreground brush would only tint monochrome fallback glyphs.
+        // Applied on the card so every emoji item inherits it.
+        card.SetValue(System.Windows.Documents.TextElement.FontFamilyProperty,
+            new System.Windows.Media.FontFamily("Segoe UI Emoji"));
+        card.SetValue(System.Windows.Documents.TextElement.FontSizeProperty, 18.0);
+
+        popup.Child = card;
+
+        // Escape dismisses the popup (StaysOpen=false already covers
+        // click-away: any mouse press outside the popup closes it).
+        card.KeyDown += (_, args) =>
+        {
+            if (args.Key == Key.Escape)
+                popup.IsOpen = false;
+        };
+
+        popup.Closed += (_, _) =>
+        {
+            if (ReferenceEquals(_reactionPopup, popup))
+                _reactionPopup = null;
+        };
+
+        _reactionPopup = popup;
+        popup.IsOpen = true;
+
+        // Focus the card so Escape reaches the KeyDown handler
+        // without requiring the user to click inside first.
+        card.Focusable = true;
+        card.Focus();
+    }
+
+    /// <summary>M7-01 refinement: closes the reaction picker popup if
+    /// it is open (conversation switch, new popup, view unload).</summary>
+    private void CloseReactionPopup()
+    {
+        if (_reactionPopup is { IsOpen: true } popup)
+            popup.IsOpen = false;
+
+        _reactionPopup = null;
     }
 
     /// <summary>M7-01: sends the explicit set/remove request for one
