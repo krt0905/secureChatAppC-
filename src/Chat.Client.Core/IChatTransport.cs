@@ -594,6 +594,20 @@ public interface IChatTransport : IAsyncDisposable
         long conversationId,
         CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Sets, replaces or removes the caller's ONE reaction on a
+    /// message (messages.reaction_set → messages.reaction_result, 15 s
+    /// timeout). M7-01. EXPLICIT desired-state semantics: pass the
+    /// emoji to set/replace, or null/empty to remove — never a toggle.
+    /// On success the result carries the shared counts and the
+    /// caller's own emoji after the commit.
+    /// </summary>
+    Task<Contracts.ReactionResult> SetReactionAsync(
+        long conversationId,
+        long messageId,
+        string? emoji,
+        CancellationToken cancellationToken = default);
+
     /// <summary>Sends a framed message to the server.</summary>
     Task SendAsync(
         ChatMessage message,
