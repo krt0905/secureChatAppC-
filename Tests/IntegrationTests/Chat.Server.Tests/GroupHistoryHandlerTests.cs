@@ -538,6 +538,11 @@ public class GroupHistoryHandlerTests : IDisposable
             CancellationToken cancellationToken = default)
             => Task.FromResult<long?>(null);
 
+        public Task<bool> IsMessageHiddenForUserAsync(
+            long messageId, long accountId,
+            CancellationToken cancellationToken = default)
+            => Task.FromResult(false);
+
         public Task<(PrivateConversationStatus, PrivateConversation?)>
             FindOrCreatePrivateAsync(long userA, long userB,
                 CancellationToken cancellationToken = default)
