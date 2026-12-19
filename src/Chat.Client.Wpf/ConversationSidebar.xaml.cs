@@ -315,31 +315,67 @@ public partial class ConversationSidebar : UserControl
     /// groups.delete).</summary>
     public event EventHandler? DeleteGroupRequested;
 
-    /// <summary>Shows or hides the "QUẢN LÝ NHÓM" section and applies
-    /// the role-gated visibility. GROUP conversations only — PRIVATE
-    /// conversations never see this section.
-    /// - ADMIN: all four actions;
-    /// - MEMBER: Xem thành viên + Rời nhóm only.</summary>
+    /// <summary>Shows or hides the "QUẢN LÝ NHÓM" section. GROUP
+    /// conversations only — PRIVATE conversations never see this
+    /// section.
+    ///
+    /// Role gating (stale-role fix): "Đổi Admin" and "Xóa nhóm" keep
+    /// the SAME positions, labels, icons and dimensions for ADMIN and
+    /// MEMBER — the role gates their IsEnabled, not their visibility.
+    /// ADMIN: both enabled. MEMBER (or a role that is not yet
+    /// confirmed): both visible but disabled — a disabled WPF button
+    /// can be activated by neither mouse nor keyboard. The enabled
+    /// state is recomputed from the confirmed role AND the
+    /// connection-level enable flag (see
+    /// <see cref="SetGroupManagementEnabled"/>).</summary>
     public void ShowGroupManagement(bool isGroup, bool isAdmin)
     {
         GroupManagementSection.Visibility = isGroup
             ? Visibility.Visible : Visibility.Collapsed;
 
-        SidebarChangeAdminButton.Visibility = (isGroup && isAdmin)
+        SidebarChangeAdminButton.Visibility = isGroup
             ? Visibility.Visible : Visibility.Collapsed;
-        SidebarDeleteGroupButton.Visibility = (isGroup && isAdmin)
+        SidebarDeleteGroupButton.Visibility = isGroup
             ? Visibility.Visible : Visibility.Collapsed;
+
+        _isAdminRole = isAdmin;
+        ApplyManagementEnabledState();
     }
 
     /// <summary>Enables or disables the group-management buttons while
     /// the host runs the corresponding server call (prevents double
-    /// submits).</summary>
+    /// submits). The admin-only actions additionally require the
+    /// confirmed ADMIN role — a connection re-enable can never
+    /// resurrect them for a MEMBER.</summary>
     public void SetGroupManagementEnabled(bool enabled)
     {
-        SidebarViewMembersButton.IsEnabled = enabled;
-        SidebarChangeAdminButton.IsEnabled = enabled;
-        SidebarLeaveGroupButton.IsEnabled = enabled;
-        SidebarDeleteGroupButton.IsEnabled = enabled;
+        _managementEnabled = enabled;
+        ApplyManagementEnabledState();
+    }
+
+    /// <summary>Whether the caller's role for the current group is a
+    /// CONFIRMED ADMIN (ShowGroupManagement). False for MEMBERs and
+    /// for a not-yet-confirmed or failed-refresh role — the admin
+    /// actions stay disabled until the role is confirmed.</summary>
+    private bool _isAdminRole;
+
+    /// <summary>Connection-level enable flag (double-submit guard).
+    /// Kept separate so the role gating and the connection state
+    /// compose instead of overwriting each other.</summary>
+    private bool _managementEnabled = true;
+
+    /// <summary>Recomputes IsEnabled from the composed state:
+    /// Xem thành viên / Rời nhóm need only an active connection;
+    /// Đổi Admin / Xóa nhóm need the connection AND the confirmed
+    /// ADMIN role.</summary>
+    private void ApplyManagementEnabledState()
+    {
+        SidebarViewMembersButton.IsEnabled = _managementEnabled;
+        SidebarLeaveGroupButton.IsEnabled = _managementEnabled;
+
+        bool adminActions = _managementEnabled && _isAdminRole;
+        SidebarChangeAdminButton.IsEnabled = adminActions;
+        SidebarDeleteGroupButton.IsEnabled = adminActions;
     }
 
     private void SidebarViewMembersButton_Click(object sender, RoutedEventArgs e)
