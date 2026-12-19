@@ -326,6 +326,52 @@ public partial class ChatWindow : Window
                         break;
                     }
 
+                case "messages.reaction_updated":
+                    {
+                        // M7-01: a post-commit reaction push. Applied
+                        // ONLY when the affected conversation is the
+                        // active one and the mode matches — a stale
+                        // update after a conversation switch is dropped
+                        // (the guard mirrors private.received /
+                        // groups.received). The payload's MyEmoji is
+                        // THIS viewer's own reaction (resolved
+                        // per-recipient server-side), so applying it
+                        // never double-counts the actor's ACK.
+                        long? messageId = ReadLong(message.Payload, "messageId");
+                        long? conversationId = ReadLong(message.Payload, "conversationId");
+                        bool isGroup = ReadBool(message.Payload, "isGroup");
+                        string? myReaction = ReadString(message.Payload, "myEmoji");
+
+                        List<Contracts.ReactionCountItem>? counts = null;
+
+                        if (message.Payload.TryGetProperty(
+                                "counts", out JsonElement countsEl) &&
+                            countsEl.ValueKind == JsonValueKind.Array)
+                        {
+                            counts = new List<Contracts.ReactionCountItem>();
+
+                            foreach (JsonElement c in countsEl.EnumerateArray())
+                            {
+                                string? emoji = ReadString(c, "emoji");
+                                int count = ReadInt(c, "count");
+
+                                if (!string.IsNullOrEmpty(emoji))
+                                    counts.Add(new(emoji, count));
+                            }
+                        }
+
+                        if (_activeConversationId.HasValue &&
+                            conversationId == _activeConversationId &&
+                            isGroup == _activeIsGroup)
+                        {
+                            Conversation.HandleReactionUpdated(
+                                conversationId, messageId ?? 0,
+                                counts, myReaction);
+                        }
+
+                        break;
+                    }
+
                 case "error":
                     {
                         // Server errors surface in the embedded view's
@@ -1073,6 +1119,16 @@ public partial class ChatWindow : Window
     {
         return payload.TryGetProperty(name, out var value) &&
                value.ValueKind == JsonValueKind.True;
+    }
+
+    /// <summary>M7-01: reads an int property (reaction counts).</summary>
+    private static int ReadInt(JsonElement payload, string name)
+    {
+        return payload.TryGetProperty(name, out var value) &&
+               value.ValueKind == JsonValueKind.Number &&
+               value.TryGetInt32(out int result)
+            ? result
+            : 0;
     }
 
     protected override async void OnClosed(EventArgs e)
