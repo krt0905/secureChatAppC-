@@ -189,6 +189,27 @@ internal sealed class FakeChatTransport : IChatTransport
             "self", displayName, null, null));
     }
 
+    public Task<Contracts.UsersProfileResult> UpdateBiologyAsync(
+        string displayName,
+        string? birthDate,
+        string? gender,
+        string? address,
+        string? phoneNumber,
+        bool shareBioWithFriends,
+        CancellationToken cancellationToken = default)
+    {
+        if (FailProfileRequests)
+        {
+            return Task.FromResult(new Contracts.UsersProfileResult(
+                false, "unauthorized", "Authentication required.",
+                null, null, null, null));
+        }
+
+        return Task.FromResult(new Contracts.UsersProfileResult(
+            true, "updated", "Profile updated.",
+            "self", displayName, null, null));
+    }
+
     // ------------------------------------------------------------------
     // M4-T1: user search simulation
     // ------------------------------------------------------------------
