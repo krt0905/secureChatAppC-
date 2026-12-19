@@ -1090,6 +1090,29 @@ public sealed class TlsChatConnection : IChatTransport
     }
 
     /// <summary>
+    /// Sets, replaces or removes the caller's ONE reaction on a
+    /// message (M7-01). The token response is correlated by
+    /// RequestId like the profile flow. EXPLICIT desired-state
+    /// semantics: emoji non-empty = set/replace, null/empty = remove.
+    /// </summary>
+    public async Task<Contracts.ReactionResult> SetReactionAsync(
+        long conversationId,
+        long messageId,
+        string? emoji,
+        CancellationToken cancellationToken = default)
+    {
+        ChatMessage response = await SendProfileRequestAsync(
+            MessageTypes.MessagesReactionSet,
+            new Contracts.ReactionSetRequest(conversationId, messageId, emoji),
+            cancellationToken);
+
+        return response.GetPayload<Contracts.ReactionResult>()
+            ?? new Contracts.ReactionResult(
+                false, "unavailable", "Empty response from server.",
+                messageId, conversationId, null, null);
+    }
+
+    /// <summary>
     /// M3-T4.1: the advertised host wins when present; otherwise the
     /// host of the authenticated chat connection is reused. Throws
     /// when neither is available (never falls back to a hardcoded
@@ -1315,7 +1338,15 @@ public sealed class TlsChatConnection : IChatTransport
                     // every ban call timed out client-side (15 s).
                     message.Type == MessageTypes.GroupsBanResult ||
                     message.Type == MessageTypes.GroupsListBansResult ||
-                    message.Type == MessageTypes.PrivateUnreadCountResult)
+                    message.Type == MessageTypes.PrivateUnreadCountResult ||
+                    // M7-01: messages.reaction_result is the solicited
+                    // response to messages.reaction_set. Without this
+                    // entry the ACK fell through to MessageReceived and
+                    // every reaction call timed out client-side (15 s).
+                    // messages.reaction_updated remains NOT whitelisted
+                    // — it is an unsolicited server-push event and must
+                    // reach the MessageReceived subscribers.
+                    message.Type == MessageTypes.MessagesReactionResult)
                 {
                     if (_pendingProfile.TryGetValue(
                             message.RequestId, out var profileWaiter))
