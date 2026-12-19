@@ -303,6 +303,20 @@ public static class MessageTypes
     public const string PrivateUnreadCountGet = "private.unread_count_get";
     public const string PrivateUnreadCountResult = "private.unread_count_result";
 
+    // Message reactions (M7-01). One emoji per user per message;
+    // explicit desired-state semantics (set or remove — never a
+    // server-side toggle, so a retried request is idempotent).
+    // messages.reaction_set    — set or remove the caller's reaction
+    //                            on one message (PRIVATE or GROUP).
+    // messages.reaction_result — solicited ACK/error for reaction_set.
+    // messages.reaction_updated— UNSOLICITED server-push event to
+    //                            ONLINE authorized viewers after the
+    //                            commit; carries shared counts only
+    //                            (never another viewer's selection).
+    public const string MessagesReactionSet = "messages.reaction_set";
+    public const string MessagesReactionResult = "messages.reaction_result";
+    public const string MessagesReactionUpdated = "messages.reaction_updated";
+
     // Errors
     public const string Error = "error";
 }
