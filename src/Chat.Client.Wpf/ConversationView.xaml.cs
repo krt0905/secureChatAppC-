@@ -121,6 +121,19 @@ public partial class ConversationView : UserControl
         /// pagination cursor, unread counts or download actions.</summary>
         public bool IsDateSeparator { get; init; }
 
+        /// <summary>M7-03: the rendered text for SYSTEM event rows —
+        /// "HH:mm <event text>". The prefix is derived from
+        /// <see cref="CreatedUtc"/> (the event's stored creation
+        /// timestamp) with the SAME ToLocalTime() conversion the
+        /// ordinary message timestamps use — never DateTime.Now or
+        /// the render time. Computed, not stored: every render path
+        /// (initial history, older pagination, live pushes,
+        /// reopening) formats from the same source, so a refreshed
+        /// or reloaded row can never accumulate a duplicate prefix
+        /// (the stored <see cref="Text"/> is never mutated).</summary>
+        public string SystemEventText =>
+            $"{CreatedUtc.ToLocalTime().ToString("HH:mm")} {Text}";
+
         /// <summary>M7-01: the viewer's own reaction emoji (null when
         /// none) — drives the chip highlight and the toggle
         /// semantics (clicking the same emoji removes).</summary>
@@ -1165,14 +1178,22 @@ public partial class ConversationView : UserControl
     /// <summary>Appends an incoming live message for the CURRENT
     /// conversation. Called by the host window for every
     /// private.received / groups.received push; the view filters by
-    /// conversation id and dedups by message id.</summary>
+    /// conversation id and dedups by message id.
+    ///
+    /// M7-03: the push's server-side persisted creation timestamp
+    /// (<paramref name="createdAtUtc"/>) is the row's time source —
+    /// the same value history will later return, so SYSTEM event
+    /// prefixes and date separators match the history rendering
+    /// exactly. The fallback (only when a payload lacks the field)
+    /// is the receive time, never a fabricated event time.</summary>
     public void HandleLiveMessage(
         long? conversationId,
         long messageId,
         string sender,
         string text,
         string messageType,
-        string senderDisplayName = "")
+        string senderDisplayName = "",
+        DateTimeOffset? createdAtUtc = null)
     {
         if (conversationId is null || conversationId != _conversationId)
             return;
@@ -1195,13 +1216,14 @@ public partial class ConversationView : UserControl
         string header = isSystem
             ? ""
             : isOwn
-                ? DateTimeOffset.Now.ToString("HH:mm")
-                : $"{ResolveDisplayName(senderDisplayName)} · {DateTimeOffset.Now:HH:mm}";
+                ? createdAtUtc?.ToLocalTime().ToString("HH:mm")
+                    ?? DateTimeOffset.Now.ToString("HH:mm")
+                : $"{ResolveDisplayName(senderDisplayName)} · {createdAtUtc?.ToLocalTime().ToString("HH:mm") ?? DateTimeOffset.Now.ToString("HH:mm")}";
 
-        // Date separators: the live push's timestamp source matches
-        // the header's (the local wall clock — same display time
-        // zone as the history rows' ToLocalTime() conversion).
-        DateTimeOffset liveCreated = DateTimeOffset.Now;
+        // Date separators: the live push's timestamp source is the
+        // server's persisted creation time (M7-03) — the same value
+        // and display zone the history rows use.
+        DateTimeOffset liveCreated = createdAtUtc ?? DateTimeOffset.Now;
 
         _messages.Add(new ConversationLine(
             messageId, rendered, isOwn, isAttachment, header)
