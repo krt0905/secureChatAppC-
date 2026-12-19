@@ -73,6 +73,7 @@ public partial class ProfileWindow : Window
             SaveButton.Visibility = Visibility.Collapsed;
             UploadAvatarButton.Visibility = Visibility.Collapsed;
             RemoveAvatarButton.Visibility = Visibility.Collapsed;
+            EditBiologyButton.Visibility = Visibility.Collapsed;
         }
 
         Owner = Application.Current.Windows
@@ -100,6 +101,22 @@ public partial class ProfileWindow : Window
             }
 
             DisplayNameBox.Text = result.DisplayName ?? "";
+
+            // Biology summary: the server only fills these fields when
+            // the viewer is authorized (owner, or accepted friend with
+            // sharing on). Missing values show the neutral placeholder.
+            BirthDateValue.Text = string.IsNullOrWhiteSpace(result.BirthDate)
+                ? "Chưa có dữ liệu"
+                : result.BirthDate.Trim();
+            GenderValue.Text = string.IsNullOrWhiteSpace(result.Gender)
+                ? "Chưa có dữ liệu"
+                : result.Gender.Trim();
+            AddressValue.Text = string.IsNullOrWhiteSpace(result.Address)
+                ? "Chưa có dữ liệu"
+                : result.Address.Trim();
+            PhoneValue.Text = string.IsNullOrWhiteSpace(result.PhoneNumber)
+                ? "Chưa có dữ liệu"
+                : result.PhoneNumber.Trim();
 
             // R7.2-02: for ANOTHER user the title uses the DISPLAY
             // NAME (never the username). Empty display names fall
@@ -287,6 +304,47 @@ public partial class ProfileWindow : Window
     private void RemoveAvatarButton_Click(
         object sender, RoutedEventArgs e)
     {
+    }
+
+    /// <summary>
+    /// Opens the Biology editor dialog (own profile only). On success
+    /// the summary rows are refreshed from the dialog's saved result.
+    /// </summary>
+    private async void EditBiologyButton_Click(
+        object sender, RoutedEventArgs e)
+    {
+        var dialog = new BiologyEditDialog(
+            _connection,
+            DisplayNameBox.Text.Trim(),
+            BirthDateValue.Text == "Chưa có dữ liệu" ? null : BirthDateValue.Text,
+            GenderValue.Text == "Chưa có dữ liệu" ? null : GenderValue.Text,
+            AddressValue.Text == "Chưa có dữ liệu" ? null : AddressValue.Text,
+            PhoneValue.Text == "Chưa có dữ liệu" ? null : PhoneValue.Text)
+        {
+            Owner = this
+        };
+
+        bool? saved = await dialog.ShowDialogWithSaveAsync();
+
+        if (saved == true && dialog.SavedResult is not null)
+        {
+            BirthDateValue.Text = string.IsNullOrWhiteSpace(dialog.SavedResult.BirthDate)
+                ? "Chưa có dữ liệu"
+                : dialog.SavedResult.BirthDate.Trim();
+            GenderValue.Text = string.IsNullOrWhiteSpace(dialog.SavedResult.Gender)
+                ? "Chưa có dữ liệu"
+                : dialog.SavedResult.Gender.Trim();
+            AddressValue.Text = string.IsNullOrWhiteSpace(dialog.SavedResult.Address)
+                ? "Chưa có dữ liệu"
+                : dialog.SavedResult.Address.Trim();
+            PhoneValue.Text = string.IsNullOrWhiteSpace(dialog.SavedResult.PhoneNumber)
+                ? "Chưa có dữ liệu"
+                : dialog.SavedResult.PhoneNumber.Trim();
+
+            StatusText.SetResourceReference(
+                TextBlock.ForegroundProperty, "SuccessAccentBrush");
+            StatusText.Text = "Đã cập nhật thông tin Biology.";
+        }
     }
 
     private async void SaveButton_Click(object sender, RoutedEventArgs e)
