@@ -141,11 +141,29 @@
                    Foreground="{DynamicResource SecondaryTextBrush}"
                    Margin="0,0,0,4"/>
 
-        <TextBox Grid.Row="5"
-                 x:Name="DisplayNameBox"
-                 MaxLength="100"
-                 Padding="8"
-                 Margin="0,0,0,6"/>
+        <!-- Compact display-name row: flexible TextBox + the save
+             button on the same line. The button keeps the existing
+             SaveButton_Click handler (display name only). -->
+        <Grid Grid.Row="5"
+              Margin="0,0,0,6">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <TextBox Grid.Column="0"
+                     x:Name="DisplayNameBox"
+                     MaxLength="100"
+                     Padding="8"
+                     VerticalAlignment="Center"/>
+            <Button Grid.Column="1"
+                    x:Name="SaveButton"
+                    Content="Lưu"
+                    Padding="14,7"
+                    FontWeight="SemiBold"
+                    Margin="10,0,0,0"
+                    VerticalAlignment="Center"
+                    Click="SaveButton_Click"/>
+        </Grid>
 
         <!-- Biology section (friends-only visibility enforced
              server-side). The summary rows show the stored values or
@@ -241,14 +259,8 @@
                     Orientation="Horizontal"
                     HorizontalAlignment="Right"
                     Margin="0,12,0,0">
-            <Button x:Name="SaveButton"
-                    Content="Lưu tên hiển thị"
-                    Padding="14,7"
-                    FontWeight="SemiBold"
-                    Click="SaveButton_Click"/>
             <Button Content="Đóng"
                     Padding="14,7"
-                    Margin="10,0,0,0"
                     Style="{StaticResource SecondaryButtonStyle}"
                     IsCancel="True"/>
         </StackPanel>
