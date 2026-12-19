@@ -3193,107 +3193,262 @@ public partial class ConversationView : UserControl
         return item;
     }
 
-    /// <summary>M7-02: single-message deletion confirmation. Own
-    /// message → "Xóa ở phía bạn" + "Xóa đối với mọi người" + "Hủy";
-    /// another user's message → "Xóa ở phía bạn" + "Hủy" only. Hủy
-    /// mutates nothing. Duplicate submissions are prevented by the
-    /// shared _deletionPending guard.</summary>
+    /// <summary>M7-02 (dialog redesign): single-message deletion
+    /// confirmation. Own message → both option cards; another user's
+    /// message → only "Xóa ở phía bạn" (the unavailable card is
+    /// hidden, never shown disabled). Radio-card selection does NOT
+    /// delete — only the explicit "Xóa" footer button does. Hủy,
+    /// Escape and window close mutate nothing. Duplicate submissions
+    /// are prevented by the shared _deletionPending guard.</summary>
     private async Task ShowSingleDeleteDialogAsync(ConversationLine line)
     {
         if (_deletionPending || !_conversationId.HasValue)
             return;
 
-        string messageText = line.IsOwn
-            ? "Chọn cách xóa tin nhắn này:"
-            : "Tin nhắn của người khác chỉ có thể xóa ở phía bạn.";
+        await ShowDeleteDialogCoreAsync(
+            title: "Xóa tin nhắn",
+            instruction: "Chọn cách xóa tin nhắn:",
+            allowForEveryone: line.IsOwn,
+            count: 1,
+            getMessageIds: () => new[] { line.Id });
+    }
 
+    /// <summary>M7-02 (dialog redesign): builds the shared modern
+    /// deletion dialog — radio option cards + a right-aligned
+    /// Hủy/Xóa footer. Both the single and bulk flows render through
+    /// this method so the design stays identical. Returns when the
+    /// dialog closes; the deletion (if confirmed) has already run.</summary>
+    private async Task ShowDeleteDialogCoreAsync(
+        string title,
+        string instruction,
+        bool allowForEveryone,
+        int count,
+        Func<IReadOnlyList<long>> getMessageIds,
+        Action? onDeleted = null)
+    {
         var dialog = new System.Windows.Window
         {
-            Title = "Xóa tin nhắn",
-            Width = 380,
+            Title = title,
+            Width = 420,
             SizeToContent = SizeToContent.Height,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             ResizeMode = ResizeMode.NoResize,
             Owner = Window.GetWindow(this),
-            Background = System.Windows.Media.Brushes.White,
+            Background = (System.Windows.Media.Brush)FindResource("ListBackgroundBrush"),
         };
 
-        var panel = new StackPanel { Margin = new Thickness(16) };
+        // Escape and title-bar close cancel without mutating anything.
+        // Enter is NOT wired to the destructive action.
+        dialog.KeyDown += (_, args) =>
+        {
+            if (args.Key == Key.Escape)
+                dialog.DialogResult = false;
+        };
+
+        var root = new System.Windows.Controls.Border
+        {
+            Padding = new Thickness(20),
+            CornerRadius = new CornerRadius(10),
+            Background = (System.Windows.Media.Brush)FindResource("ListBackgroundBrush"),
+        };
+
+        var panel = new StackPanel();
+
+        // ---- Title -------------------------------------------------
         panel.Children.Add(new System.Windows.Controls.TextBlock
         {
-            Text = messageText,
-            TextWrapping = TextWrapping.Wrap,
-            Margin = new Thickness(0, 0, 0, 10),
+            Text = title,
+            FontSize = 20,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = (System.Windows.Media.Brush)FindResource("PrimaryTextBrush"),
+            Margin = new Thickness(0, 0, 0, 12),
         });
 
-        panel.Children.Add(CreateDeleteOptionButton(dialog,
-            "Xóa ở phía bạn",
-            "Tin nhắn sẽ chỉ bị xóa ở phía bạn.",
-            async () => await DeleteMessagesCoreAsync(
-                _conversationId.Value, [line.Id], "for_me")));
-
-        if (line.IsOwn)
+        // ---- Instruction -------------------------------------------
+        panel.Children.Add(new System.Windows.Controls.TextBlock
         {
-            panel.Children.Add(CreateDeleteOptionButton(dialog,
-                "Xóa đối với mọi người",
-                "Tin nhắn sẽ được thu hồi đối với tất cả thành viên trong cuộc trò chuyện.",
-                async () => await DeleteMessagesCoreAsync(
-                    _conversationId.Value, [line.Id], "for_everyone")));
+            Text = instruction,
+            FontSize = 13,
+            TextWrapping = TextWrapping.Wrap,
+            Foreground = (System.Windows.Media.Brush)FindResource("SecondaryTextBrush"),
+            Margin = new Thickness(0, 0, 0, 12),
+        });
+
+        // ---- Option cards (one RadioButton group) -------------------
+        string groupName = $"deleteMode_{Guid.NewGuid():N}";
+
+        var forMeCard = CreateDeleteOptionCard(
+            groupName, "Xóa ở phía bạn",
+            "Tin nhắn sẽ chỉ bị xóa ở phía bạn.");
+        forMeCard.Radio.IsChecked = true; // default selection
+        panel.Children.Add(forMeCard.Border);
+
+        System.Windows.Controls.RadioButton? everyoneRadio = null;
+
+        if (allowForEveryone)
+        {
+            var everyoneCard = CreateDeleteOptionCard(
+                groupName, "Xóa đối với mọi người",
+                "Tin nhắn sẽ được thu hồi đối với tất cả thành viên trong cuộc trò chuyện.");
+            everyoneRadio = everyoneCard.Radio;
+            panel.Children.Add(everyoneCard.Border);
         }
 
-        var cancel = new System.Windows.Controls.Button
+        // ---- Footer: Hủy + Xóa, right-aligned -----------------------
+        var footer = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            Margin = new Thickness(0, 12, 0, 0),
+        };
+
+        var cancelButton = new System.Windows.Controls.Button
         {
             Content = "Hủy",
-            Margin = new Thickness(0, 4, 0, 0),
-            Padding = new Thickness(10, 6, 10, 6),
+            MinWidth = 88,
+            Height = 36,
+            Margin = new Thickness(0, 0, 10, 0),
+            Cursor = Cursors.Hand,
+            Background = (System.Windows.Media.Brush)FindResource("SecondaryButtonBackgroundBrush"),
+            Foreground = (System.Windows.Media.Brush)FindResource("SecondaryButtonForegroundBrush"),
+            BorderBrush = (System.Windows.Media.Brush)FindResource("SecondaryButtonBorderBrush"),
+            BorderThickness = new Thickness(1),
+            FontWeight = FontWeights.Normal,
         };
-        cancel.Click += (_, _) => dialog.DialogResult = false;
-        panel.Children.Add(cancel);
+        cancelButton.Click += (_, _) => dialog.DialogResult = false;
 
-        dialog.Content = panel;
+        var deleteButton = new System.Windows.Controls.Button
+        {
+            Content = "Xóa",
+            MinWidth = 88,
+            Height = 36,
+            Cursor = Cursors.Hand,
+            Background = new System.Windows.Media.SolidColorBrush(
+                System.Windows.Media.Color.FromRgb(0xDC, 0x35, 0x45)),
+            Foreground = System.Windows.Media.Brushes.White,
+            BorderThickness = new Thickness(0),
+            FontWeight = FontWeights.SemiBold,
+        };
+        deleteButton.Click += async (_, _) =>
+        {
+            if (_deletionPending)
+                return; // duplicate-submission guard
+
+            bool forEveryone = everyoneRadio is not null
+                && everyoneRadio.IsChecked == true;
+
+            dialog.DialogResult = true;
+
+            await DeleteMessagesCoreAsync(
+                _conversationId!.Value, getMessageIds(),
+                forEveryone ? "for_everyone" : "for_me");
+
+            // Bulk flow: leave selection mode (and restore the
+            // composer) once the deletion request has been applied.
+            // The callback runs regardless of per-target outcome —
+            // failures are surfaced in StatusText and the selection
+            // stays available inside the dialog's caller contract.
+            onDeleted?.Invoke();
+        };
+
+        footer.Children.Add(cancelButton);
+        footer.Children.Add(deleteButton);
+        panel.Children.Add(footer);
+
+        root.Child = panel;
+        dialog.Content = root;
         dialog.ShowDialog();
     }
 
-    /// <summary>M7-02: one option button of the deletion dialog —
-    /// label + consequence text; clicking closes the dialog and runs
-    /// the deletion.</summary>
-    private System.Windows.Controls.Button CreateDeleteOptionButton(
-        System.Windows.Window dialog,
-        string label,
-        string consequence,
-        Func<Task> run)
+    /// <summary>M7-02 (dialog redesign): one selectable option card —
+    /// a circular RadioButton on the left, option title and short
+    /// consequence text on the right. Clicking ANYWHERE inside the
+    /// card selects it (never deletes). Selected: light blue
+    /// background + accent border; hover: subtle highlight. Colors
+    /// come from theme resources so both Light and Dark modes work;
+    /// the selected background is a fixed light blue tint that stays
+    /// readable on both themes.</summary>
+    private static (System.Windows.Controls.Border Border,
+        System.Windows.Controls.RadioButton Radio) CreateDeleteOptionCard(
+        string groupName, string optionTitle, string description)
     {
-        var button = new System.Windows.Controls.Button
+        var radio = new System.Windows.Controls.RadioButton
         {
-            HorizontalContentAlignment = HorizontalAlignment.Left,
-            Padding = new Thickness(10, 6, 10, 6),
-            Margin = new Thickness(0, 0, 0, 6),
+            GroupName = groupName,
+            VerticalAlignment = VerticalAlignment.Center,
             Cursor = Cursors.Hand,
         };
 
-        var stack = new StackPanel();
-        stack.Children.Add(new System.Windows.Controls.TextBlock
+        var textStack = new StackPanel { Margin = new Thickness(10, 0, 0, 0) };
+        textStack.Children.Add(new System.Windows.Controls.TextBlock
         {
-            Text = label,
+            Text = optionTitle,
+            FontSize = 14,
             FontWeight = FontWeights.SemiBold,
         });
-        stack.Children.Add(new System.Windows.Controls.TextBlock
+        textStack.Children.Add(new System.Windows.Controls.TextBlock
         {
-            Text = consequence,
-            FontSize = 11,
-            Foreground = new System.Windows.Media.SolidColorBrush(
-                System.Windows.Media.Color.FromRgb(0x5F, 0x6B, 0x7A)),
+            Text = description,
+            FontSize = 12,
             TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 2, 0, 0),
         });
 
-        button.Content = stack;
-        button.Click += async (_, _) =>
+        var contentGrid = new System.Windows.Controls.Grid();
+        contentGrid.Children.Add(radio);
+        System.Windows.Controls.Grid.SetColumn(radio, 0);
+        textStack.SetValue(System.Windows.Controls.Grid.ColumnProperty, 1);
+        contentGrid.Children.Add(textStack);
+
+        var grid = new System.Windows.Controls.Grid();
+        grid.ColumnDefinitions.Add(new System.Windows.Controls.ColumnDefinition { Width = System.Windows.GridLength.Auto });
+        grid.ColumnDefinitions.Add(new System.Windows.Controls.ColumnDefinition { Width = new System.Windows.GridLength(1, System.Windows.GridUnitType.Star) });
+        grid.Children.Add(contentGrid);
+
+        var card = new System.Windows.Controls.Border
         {
-            dialog.DialogResult = true;
-            await run();
+            Padding = new Thickness(12, 10, 12, 10),
+            CornerRadius = new CornerRadius(8),
+            BorderThickness = new Thickness(1),
+            Cursor = Cursors.Hand,
+            Background = new System.Windows.Media.SolidColorBrush(
+                System.Windows.Media.Color.FromArgb(0x00, 0, 0, 0)),
+            Child = grid,
         };
 
-        return button;
+        // The card's visual states are driven by the radio's checked
+        // state; clicking anywhere in the card checks the radio.
+        card.MouseLeftButtonUp += (_, _) => radio.IsChecked = true;
+        card.MouseEnter += (_, _) =>
+        {
+            if (radio.IsChecked != true)
+                card.Background = new System.Windows.Media.SolidColorBrush(
+                    System.Windows.Media.Color.FromArgb(0x14, 0x39, 0x78, 0xF6));
+        };
+        card.MouseLeave += (_, _) =>
+        {
+            if (radio.IsChecked != true)
+                card.Background = System.Windows.Media.Brushes.Transparent;
+        };
+        radio.Checked += (_, _) =>
+        {
+            card.Background = new System.Windows.Media.SolidColorBrush(
+                System.Windows.Media.Color.FromRgb(0xEF, 0xF6, 0xFF));
+            card.BorderBrush = new System.Windows.Media.SolidColorBrush(
+                System.Windows.Media.Color.FromRgb(0x39, 0x78, 0xF6));
+        };
+        radio.Unchecked += (_, _) =>
+        {
+            card.Background = System.Windows.Media.Brushes.Transparent;
+            card.BorderBrush = new System.Windows.Media.SolidColorBrush(
+                System.Windows.Media.Color.FromRgb(0xD0, 0xD5, 0xDD));
+        };
+
+        // Initial (unselected) border.
+        card.BorderBrush = new System.Windows.Media.SolidColorBrush(
+            System.Windows.Media.Color.FromRgb(0xD0, 0xD5, 0xDD));
+
+        return (card, radio);
     }
 
     /// <summary>M7-02: shared deletion request guard — one deletion
@@ -3556,7 +3711,8 @@ public partial class ConversationView : UserControl
     /// <summary>M7-02: bulk-deletion confirmation. The available
     /// options come from the COMPLETE selection: all-own → both
     /// modes; any other-owner message → "Xóa ở phía bạn" only (never
-    /// a mixed "for_everyone").</summary>
+    /// a mixed "for_everyone"). Renders through the shared modern
+    /// radio-card dialog.</summary>
     private async Task ShowBulkDeleteDialogAsync()
     {
         if (_deletionPending || !_conversationId.HasValue)
@@ -3580,61 +3736,13 @@ public partial class ConversationView : UserControl
 
         int count = ids.Count;
 
-        var dialog = new System.Windows.Window
-        {
-            Title = count == 1 ? "Xóa 1 tin nhắn" : $"Xóa {count} tin nhắn",
-            Width = 380,
-            SizeToContent = SizeToContent.Height,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            ResizeMode = ResizeMode.NoResize,
-            Owner = Window.GetWindow(this),
-            Background = System.Windows.Media.Brushes.White,
-        };
-
-        var panel = new StackPanel { Margin = new Thickness(16) };
-        panel.Children.Add(new System.Windows.Controls.TextBlock
-        {
-            Text = allOwn
-                ? "Chọn cách xóa các tin nhắn đã chọn:"
-                : "Có tin nhắn của người khác trong lựa chọn — chỉ có thể xóa ở phía bạn.",
-            TextWrapping = TextWrapping.Wrap,
-            Margin = new Thickness(0, 0, 0, 10),
-        });
-
-        panel.Children.Add(CreateDeleteOptionButton(dialog,
-            "Xóa ở phía bạn",
-            "Các tin nhắn sẽ chỉ bị xóa ở phía bạn.",
-            async () =>
-            {
-                await DeleteMessagesCoreAsync(
-                    _conversationId.Value, ids, "for_me");
-                ExitSelectionMode();
-            }));
-
-        if (allOwn)
-        {
-            panel.Children.Add(CreateDeleteOptionButton(dialog,
-                "Xóa đối với mọi người",
-                "Các tin nhắn sẽ được thu hồi đối với tất cả thành viên trong cuộc trò chuyện.",
-                async () =>
-                {
-                    await DeleteMessagesCoreAsync(
-                        _conversationId.Value, ids, "for_everyone");
-                    ExitSelectionMode();
-                }));
-        }
-
-        var cancel = new System.Windows.Controls.Button
-        {
-            Content = "Hủy",
-            Margin = new Thickness(0, 4, 0, 0),
-            Padding = new Thickness(10, 6, 10, 6),
-        };
-        cancel.Click += (_, _) => dialog.DialogResult = false;
-        panel.Children.Add(cancel);
-
-        dialog.Content = panel;
-        dialog.ShowDialog();
+        await ShowDeleteDialogCoreAsync(
+            title: count == 1 ? "Xóa 1 tin nhắn" : $"Xóa {count} tin nhắn",
+            instruction: "Chọn cách xóa tin nhắn:",
+            allowForEveryone: allOwn,
+            count: count,
+            getMessageIds: () => ids,
+            onDeleted: ExitSelectionMode);
     }
 
     /// <summary>M7-02: handles the "messages.deleted" push — replaces
