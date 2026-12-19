@@ -608,6 +608,19 @@ public interface IChatTransport : IAsyncDisposable
         string? emoji,
         CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Deletes a BATCH of messages in one conversation
+    /// (messages.delete → messages.delete_result, 15 s timeout).
+    /// M7-02. mode "for_me" hides the messages for the caller only;
+    /// "for_everyone" recalls them (server rejects any message not
+    /// sent by the caller — the whole batch, atomically).
+    /// </summary>
+    Task<Contracts.MessagesDeleteResult> DeleteMessagesAsync(
+        long conversationId,
+        IReadOnlyList<long> messageIds,
+        string mode,
+        CancellationToken cancellationToken = default);
+
     /// <summary>Sends a framed message to the server.</summary>
     Task SendAsync(
         ChatMessage message,
