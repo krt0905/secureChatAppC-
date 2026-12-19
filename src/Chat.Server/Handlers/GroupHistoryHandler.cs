@@ -193,15 +193,43 @@ public class GroupHistoryHandler : MessageHandlerBase
             return;
         }
 
+        // M7-01: ONE batched reaction lookup for the whole page (never
+        // per message). A failure degrades to no summaries — history
+        // delivery is never blocked by the reaction strip.
+        Dictionary<long, ReactionSummary> reactions;
+
+        try
+        {
+            reactions = await _messages.GetReactionSummariesAsync(
+                historyPage.Page.Select(m => m.Id).ToList(), caller.Id,
+                context.CancellationToken);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or DbException)
+        {
+            Logger.LogWarning(ex,
+                "Could not load reaction summaries for group {ConversationId}.",
+                request.ConversationId);
+            reactions = [];
+        }
+
         var items = historyPage.Page
-            .Select(m => new Contracts.GroupMessageItem(
-                m.Id,
-                m.SenderAccountId,
-                m.SenderUsername,
-                m.Text,
-                m.CreatedAt,
-                m.MessageType,
-                m.SenderDisplayName))
+            .Select(m =>
+            {
+                reactions.TryGetValue(m.Id, out var summary);
+
+                return new Contracts.GroupMessageItem(
+                    m.Id,
+                    m.SenderAccountId,
+                    m.SenderUsername,
+                    m.Text,
+                    m.CreatedAt,
+                    m.MessageType,
+                    m.SenderDisplayName,
+                    summary?.Counts
+                        .Select(c => new Contracts.ReactionCountItem(c.Emoji, c.Count))
+                        .ToList(),
+                    summary?.ViewerEmoji);
+            })
             .ToList();
 
         SendResult(context, message.RequestId,
