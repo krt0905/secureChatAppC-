@@ -163,7 +163,75 @@
                                     </Style.Triggers>
                                 </Style>
                             </Border.Style>
-                            <Grid>
+                            <!-- M7-02 (selection indicators): a horizontal
+                                 panel holds the circular indicator and the
+                                 bubble side by side. The indicator's
+                                 alignment flips with IsOwn so it sits
+                                 OUTSIDE the bubble edge (incoming → left of
+                                 the bubble, own → right of it); the 8 DIP
+                                 margin is the gap. The panel reserves the
+                                 indicator's 20 DIP width even when the
+                                 indicator is collapsed (selection mode
+                                 off) so rows never shift when entering or
+                                 leaving selection mode. -->
+                            <StackPanel Orientation="Horizontal">
+                                <!-- Circular selection indicator: a CheckBox
+                                     (INDEPENDENT toggle — never a
+                                     RadioButton, which would enforce
+                                     mutual exclusion) retemplated after the
+                                     Admin transfer picker's circular
+                                     RadioButton: empty neutral circle when
+                                     unselected, blue border + solid blue
+                                     dot when selected. Clicks bubble to the
+                                     row's PreviewMouseLeftButtonUp handler,
+                                     which toggles by MessageId exactly
+                                     once and swallows the event. -->
+                                <CheckBox IsChecked="{Binding IsSelected, Mode=OneWay}"
+                                          IsHitTestVisible="True"
+                                          Focusable="False"
+                                          VerticalAlignment="Center"
+                                          Margin="8,0"
+                                          AutomationProperties.AutomationId="MessageSelectionIndicator">
+                                    <CheckBox.Style>
+                                        <Style TargetType="CheckBox">
+                                            <Setter Property="Template">
+                                                <Setter.Value>
+                                                    <ControlTemplate TargetType="CheckBox">
+                                                        <Grid Width="20" Height="20"
+                                                              Background="Transparent">
+                                                            <Ellipse x:Name="outer"
+                                                                     Stroke="{DynamicResource SecondaryTextBrush}"
+                                                                     StrokeThickness="1.5"
+                                                                     Fill="Transparent"/>
+                                                            <Ellipse x:Name="dot"
+                                                                     Width="10" Height="10"
+                                                                     Fill="{DynamicResource AccentBrush}"
+                                                                     Visibility="Collapsed"/>
+                                                        </Grid>
+                                                        <ControlTemplate.Triggers>
+                                                            <Trigger Property="IsChecked" Value="True">
+                                                                <Setter TargetName="dot"
+                                                                        Property="Visibility"
+                                                                        Value="Visible"/>
+                                                                <Setter TargetName="outer"
+                                                                        Property="Stroke"
+                                                                        Value="{DynamicResource AccentBrush}"/>
+                                                            </Trigger>
+                                                        </ControlTemplate.Triggers>
+                                                    </ControlTemplate>
+                                                </Setter.Value>
+                                            </Setter>
+                                            <Style.Triggers>
+                                                <!-- Indicators exist ONLY in
+                                                     selection mode; ineligible
+                                                     rows never show one. -->
+                                                <DataTrigger Binding="{Binding IsSelected}" Value="False">
+                                                    <Setter Property="Visibility" Value="Visible"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </CheckBox.Style>
+                                </CheckBox>
                                 <!-- The bubble: the extra bottom margin
                                      reserves vertical space for the badge
                                      so the badge is never clipped by the
@@ -313,7 +381,7 @@
                                         </ItemsControl.ItemTemplate>
                                     </ItemsControl>
                                 </Border>
-                            </Grid>
+                            </StackPanel>
                         </Border>
                     </ContentControl>
                 </DataTemplate>
