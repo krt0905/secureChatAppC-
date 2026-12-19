@@ -179,6 +179,8 @@ public class GroupHistoryHandler : MessageHandlerBase
                 request.Limit ?? DefaultLimit,
                 historyAccessFrom,
                 afterMessageId: hideBoundary,
+                // M7-02: per-message visibility (same as private).
+                viewerAccountId: caller.Id,
                 cancellationToken: context.CancellationToken);
         }
         catch (Exception ex) when (ex is InvalidOperationException or DbException)
@@ -228,7 +230,10 @@ public class GroupHistoryHandler : MessageHandlerBase
                     summary?.Counts
                         .Select(c => new Contracts.ReactionCountItem(c.Emoji, c.Count))
                         .ToList(),
-                    summary?.ViewerEmoji);
+                    summary?.ViewerEmoji,
+                    // M7-02: recalled rows carry no content and no
+                    // reaction summary.
+                    m.Recalled);
             })
             .ToList();
 
