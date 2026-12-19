@@ -2,7 +2,7 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Hồ sơ người dùng"
-        Height="480" Width="420"
+        Height="520" Width="420"
         WindowStartupLocation="CenterOwner"
         ResizeMode="NoResize"
         Background="{DynamicResource WindowBackgroundBrush}">
@@ -147,7 +147,91 @@
                  Padding="8"
                  Margin="0,0,0,6"/>
 
-        <TextBlock Grid.Row="6"
+        <!-- Biology section (friends-only visibility enforced
+             server-side). The summary rows show the stored values or
+             "Chưa có dữ liệu"; the owner edits them in a separate
+             dialog via the Sửa button. For ANOTHER user the section
+             shows only what the server authorized (empty when the
+             viewer is not an accepted friend with sharing on). -->
+        <StackPanel Grid.Row="6"
+                    x:Name="BiologySection"
+                    Margin="0,6,0,0">
+            <Grid Margin="0,0,0,4">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock Grid.Column="0"
+                           Text="Biology"
+                           FontSize="14"
+                           FontWeight="SemiBold"
+                           Foreground="{DynamicResource PrimaryTextBrush}"/>
+                <Button Grid.Column="1"
+                        x:Name="EditBiologyButton"
+                        Content="Sửa"
+                        Padding="10,3"
+                        Style="{StaticResource SecondaryButtonStyle}"
+                        Click="EditBiologyButton_Click"/>
+            </Grid>
+            <Grid Margin="0,0,0,2">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="110"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock Grid.Column="0"
+                           Text="Ngày sinh:"
+                           Foreground="{DynamicResource SecondaryTextBrush}"/>
+                <TextBlock Grid.Column="1"
+                           x:Name="BirthDateValue"
+                           Text="Chưa có dữ liệu"
+                           Foreground="{DynamicResource PrimaryTextBrush}"
+                           TextTrimming="CharacterEllipsis"/>
+            </Grid>
+            <Grid Margin="0,0,0,2">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="110"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock Grid.Column="0"
+                           Text="Giới tính:"
+                           Foreground="{DynamicResource SecondaryTextBrush}"/>
+                <TextBlock Grid.Column="1"
+                           x:Name="GenderValue"
+                           Text="Chưa có dữ liệu"
+                           Foreground="{DynamicResource PrimaryTextBrush}"
+                           TextTrimming="CharacterEllipsis"/>
+            </Grid>
+            <Grid Margin="0,0,0,2">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="110"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock Grid.Column="0"
+                           Text="Địa chỉ:"
+                           Foreground="{DynamicResource SecondaryTextBrush}"/>
+                <TextBlock Grid.Column="1"
+                           x:Name="AddressValue"
+                           Text="Chưa có dữ liệu"
+                           Foreground="{DynamicResource PrimaryTextBrush}"
+                           TextTrimming="CharacterEllipsis"/>
+            </Grid>
+            <Grid Margin="0,0,0,2">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="110"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock Grid.Column="0"
+                           Text="Số điện thoại:"
+                           Foreground="{DynamicResource SecondaryTextBrush}"/>
+                <TextBlock Grid.Column="1"
+                           x:Name="PhoneValue"
+                           Text="Chưa có dữ liệu"
+                           Foreground="{DynamicResource PrimaryTextBrush}"
+                           TextTrimming="CharacterEllipsis"/>
+            </Grid>
+        </StackPanel>
+
+        <TextBlock Grid.Row="7"
                    x:Name="StatusText"
                    Foreground="{DynamicResource ErrorTextBrush}"
                    TextWrapping="Wrap"
