@@ -168,6 +168,19 @@ public interface IConversationRepository
         long conversationId,
         long accountId,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// M7-02: true when the given viewer has hidden THIS message for
+    /// themselves (a message_deletions row exists for the
+    /// (message, viewer) pair). Used by the attachment download
+    /// authorization — a hidden message's attachments are not
+    /// downloadable by the viewer who hid it (other viewers are
+    /// unaffected). Runs on fresh state at both authorization points.
+    /// </summary>
+    Task<bool> IsMessageHiddenForUserAsync(
+        long messageId,
+        long accountId,
+        CancellationToken cancellationToken = default);
 }
 
 /// <summary>
