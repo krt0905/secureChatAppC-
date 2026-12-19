@@ -139,6 +139,16 @@ public partial class ConversationView : UserControl
         /// and chronological position are preserved.</summary>
         public bool IsRecalled { get; init; }
 
+        /// <summary>M7-02 (selection indicators): true while the row
+        /// is selected in multi-message selection mode. Bound by the
+        /// circular indicator's template (blue inner dot when true).
+        /// The authoritative state stays in
+        /// <see cref="_selectedMessageIds"/> — this property is the
+        /// per-row mirror updated by
+        /// <see cref="RefreshSelectionVisuals"/> so the template can
+        /// bind without a separate selection state.</summary>
+        public bool IsSelected { get; init; }
+
         /// <summary>M7-01: computed chip list for the strip binding
         /// (rebuilt on every line replacement).</summary>
         public List<ReactionChip> ReactionChips =>
@@ -3281,6 +3291,9 @@ public partial class ConversationView : UserControl
             groupName, "Xóa ở phía bạn",
             "Tin nhắn sẽ chỉ bị xóa ở phía bạn.");
         forMeCard.Radio.IsChecked = true; // default selection
+        // Vertical gap between the two option cards (StackPanel
+        // children are flush by default).
+        forMeCard.Border.Margin = new Thickness(0, 0, 0, 8);
         panel.Children.Add(forMeCard.Border);
 
         System.Windows.Controls.RadioButton? everyoneRadio = null;
@@ -3323,12 +3336,19 @@ public partial class ConversationView : UserControl
             MinWidth = 88,
             Height = 36,
             Cursor = Cursors.Hand,
-            Background = new System.Windows.Media.SolidColorBrush(
-                System.Windows.Media.Color.FromRgb(0xDC, 0x35, 0x45)),
+            // Application accent blue (theme-aware) instead of the
+            // previous hardcoded red — matches the app's primary
+            // action color in both Light and Dark modes.
+            Background = (System.Windows.Media.Brush)FindResource("AccentBrush"),
             Foreground = System.Windows.Media.Brushes.White,
             BorderThickness = new Thickness(0),
             FontWeight = FontWeights.SemiBold,
         };
+
+        // WPF Button has no CornerRadius property — round both footer
+        // buttons through a minimal ControlTemplate (8 DIP).
+        RoundButtonCorners(cancelButton, 8);
+        RoundButtonCorners(deleteButton, 8);
         deleteButton.Click += async (_, _) =>
         {
             if (_deletionPending)
@@ -3385,6 +3405,7 @@ public partial class ConversationView : UserControl
             Text = optionTitle,
             FontSize = 14,
             FontWeight = FontWeights.SemiBold,
+            TextWrapping = TextWrapping.Wrap,
         });
         textStack.Children.Add(new System.Windows.Controls.TextBlock
         {
@@ -3394,16 +3415,22 @@ public partial class ConversationView : UserControl
             Margin = new Thickness(0, 2, 0, 0),
         });
 
+        // ONE grid with the column definitions ON THE GRID THAT OWNS
+        // THE CHILDREN. The previous version declared the columns on
+        // an outer wrapper grid while radio/textStack were assigned
+        // columns on this inner grid (which had none) — both children
+        // collapsed into column 0 and the radio overlapped the title.
         var contentGrid = new System.Windows.Controls.Grid();
-        contentGrid.Children.Add(radio);
+        contentGrid.ColumnDefinitions.Add(
+            new System.Windows.Controls.ColumnDefinition
+            { Width = System.Windows.GridLength.Auto });
+        contentGrid.ColumnDefinitions.Add(
+            new System.Windows.Controls.ColumnDefinition
+            { Width = new System.Windows.GridLength(1, System.Windows.GridUnitType.Star) });
         System.Windows.Controls.Grid.SetColumn(radio, 0);
-        textStack.SetValue(System.Windows.Controls.Grid.ColumnProperty, 1);
+        contentGrid.Children.Add(radio);
+        System.Windows.Controls.Grid.SetColumn(textStack, 1);
         contentGrid.Children.Add(textStack);
-
-        var grid = new System.Windows.Controls.Grid();
-        grid.ColumnDefinitions.Add(new System.Windows.Controls.ColumnDefinition { Width = System.Windows.GridLength.Auto });
-        grid.ColumnDefinitions.Add(new System.Windows.Controls.ColumnDefinition { Width = new System.Windows.GridLength(1, System.Windows.GridUnitType.Star) });
-        grid.Children.Add(contentGrid);
 
         var card = new System.Windows.Controls.Border
         {
@@ -3413,7 +3440,7 @@ public partial class ConversationView : UserControl
             Cursor = Cursors.Hand,
             Background = new System.Windows.Media.SolidColorBrush(
                 System.Windows.Media.Color.FromArgb(0x00, 0, 0, 0)),
-            Child = grid,
+            Child = contentGrid,
         };
 
         // The card's visual states are driven by the radio's checked
@@ -3449,6 +3476,57 @@ public partial class ConversationView : UserControl
             System.Windows.Media.Color.FromRgb(0xD0, 0xD5, 0xDD));
 
         return (card, radio);
+    }
+
+    /// <summary>M7-02 (dialog fix): rounds a button's corners via a
+    /// minimal ControlTemplate — WPF Button has no CornerRadius
+    /// property of its own. The template binds Background and
+    /// BorderBrush back to the templated button so the colors set on
+    /// the button (theme brushes, accent) keep working.</summary>
+    private static void RoundButtonCorners(
+        System.Windows.Controls.Button button, double radius)
+    {
+        var border = new System.Windows.FrameworkElementFactory(
+            typeof(System.Windows.Controls.Border));
+        border.SetValue(System.Windows.Controls.Border.CornerRadiusProperty,
+            new System.Windows.CornerRadius(radius));
+        border.SetBinding(
+            System.Windows.Controls.Border.BackgroundProperty,
+            new System.Windows.Data.Binding("Background")
+            {
+                RelativeSource = new System.Windows.Data.RelativeSource(
+                    System.Windows.Data.RelativeSourceMode.TemplatedParent),
+            });
+        border.SetBinding(
+            System.Windows.Controls.Border.BorderBrushProperty,
+            new System.Windows.Data.Binding("BorderBrush")
+            {
+                RelativeSource = new System.Windows.Data.RelativeSource(
+                    System.Windows.Data.RelativeSourceMode.TemplatedParent),
+            });
+        border.SetValue(
+            System.Windows.Controls.Border.BorderThicknessProperty,
+            new System.Windows.Thickness(1));
+
+        var presenter = new System.Windows.FrameworkElementFactory(
+            typeof(System.Windows.Controls.ContentPresenter));
+        presenter.SetValue(
+            System.Windows.Controls.ContentPresenter.MarginProperty,
+            new System.Windows.Thickness(10, 0, 10, 0));
+        presenter.SetValue(
+            System.Windows.FrameworkElement.HorizontalAlignmentProperty,
+            HorizontalAlignment.Center);
+        presenter.SetValue(
+            System.Windows.FrameworkElement.VerticalAlignmentProperty,
+            VerticalAlignment.Center);
+
+        border.AppendChild(presenter);
+
+        button.Template = new System.Windows.Controls.ControlTemplate
+        {
+            TargetType = typeof(System.Windows.Controls.Button),
+            VisualTree = border,
+        };
     }
 
     /// <summary>M7-02: shared deletion request guard — one deletion
@@ -3699,12 +3777,27 @@ public partial class ConversationView : UserControl
         _selectionDeleteButton.IsEnabled = count > 0;
     }
 
-    /// <summary>M7-02: re-renders the selection highlight on every
-    /// eligible row (checkbox visibility + background). Rows that are
-    /// date separators or SYSTEM notifications never show a
-    /// checkbox.</summary>
+    /// <summary>M7-02 (selection indicators): mirrors the selection
+    /// set into each eligible row's <see cref="ConversationLine.IsSelected"/>
+    /// (line objects are replaced, never mutated, so WPF re-renders)
+    /// and refreshes the list. Ineligible rows (date separators,
+    /// SYSTEM notifications, recalled placeholders) always get
+    /// IsSelected=false — they never show an indicator.</summary>
     private void RefreshSelectionVisuals()
     {
+        for (int i = 0; i < _messages.Count; i++)
+        {
+            ConversationLine row = _messages[i];
+
+            bool selected = _selectionMode &&
+                !row.IsDateSeparator && !row.IsSystem &&
+                !row.IsRecalled && row.Id > 0 &&
+                _selectedMessageIds.Contains(row.Id);
+
+            if (row.IsSelected != selected)
+                _messages[i] = row with { IsSelected = selected };
+        }
+
         MessagesList.Items.Refresh();
     }
 
