@@ -79,14 +79,27 @@ public static class Contracts
     /// when absent the server returns the caller's own profile.</summary>
     public sealed record UsersGetProfile(string? Username);
 
-    /// <summary>Payload for "users.update_profile". Only display_name
-    /// is editable in M3-T3; username is immutable and bio/avatar
-    /// editing is a later task.</summary>
-    public sealed record UsersUpdateProfile(string? DisplayName);
+    /// <summary>Payload for "users.update_profile". DisplayName is
+    /// required (1-100 chars). The biology fields are optional and are
+    /// only accepted for the CALLER's own profile; null means
+    /// "unchanged" for each field (an explicit empty string clears).
+    /// BirthDate uses the dd/MM/yyyy text form on the wire and is
+    /// validated server-side.</summary>
+    public sealed record UsersUpdateProfile(
+        string? DisplayName,
+        string? BirthDate = null,
+        string? Gender = null,
+        string? Address = null,
+        string? PhoneNumber = null,
+        bool? ShareBioWithFriends = null);
 
     /// <summary>Payload for "users.profile_result". Success=false
     /// carries an ErrorCode (e.g. "not_found", "unauthorized",
-    /// "invalid_display_name") and never leaks other users' data.</summary>
+    /// "invalid_display_name") and never leaks other users' data.
+    /// The biology fields are included ONLY when the viewer is
+    /// authorized (owner, or accepted friend while the owner's
+    /// share-bio flag is on); otherwise they are null.
+    /// ShareBioWithFriends is likewise only returned to the owner.</summary>
     public sealed record UsersProfileResult(
         bool Success,
         string ErrorCode,
@@ -94,7 +107,12 @@ public static class Contracts
         string? Username,
         string? DisplayName,
         string? AvatarPath,
-        string? Bio);
+        string? Bio,
+        string? BirthDate = null,
+        string? Gender = null,
+        string? Address = null,
+        string? PhoneNumber = null,
+        bool? ShareBioWithFriends = null);
 
     // ------------------------------------------------------------------
     // User search (M4-T1, P0 USER-04)
