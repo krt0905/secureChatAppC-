@@ -151,10 +151,14 @@ public sealed class EfUserProfileRepository : IUserProfileRepository
     }
 
     /// <summary>
-    /// M4-T1: partial, case-insensitive search over username and
-    /// display name. The query is executed in the database
+    /// Privacy update (post-M6 username-privacy audit): partial,
+    /// case-insensitive search over the DISPLAY NAME only. The login
+    /// username and its normalized form are never matched and never
+    /// used as a fallback — user discovery must not disclose login
+    /// usernames. The query is executed in the database
     /// (parameterized EF.Functions.ILike — never an in-memory scan),
-    /// the requesting user is excluded, results are ordered
+    /// the requesting user is excluded by their normalized identity
+    /// (identity filtering, not search matching), results are ordered
     /// deterministically by username (ordinal) and capped at
     /// maxResults. Only public columns are projected.
     /// </summary>
@@ -172,10 +176,10 @@ public sealed class EfUserProfileRepository : IUserProfileRepository
         int maxResults,
         CancellationToken cancellationToken = default)
     {
-        string normalizedQuery = AccountNormalizer.NormalizeUsername(query);
-        string normalizedExcluded =
-            AccountNormalizer.NormalizeUsername(excludeNormalizedUsername);
-        string pattern = $"%{EscapeLikePattern(normalizedQuery)}%";
+        // Display-name matching uses the raw trimmed query: ILIKE is
+        // already case-insensitive, and upper-casing (username
+        // normalization) must not distort display-name matching.
+        string pattern = $"%{EscapeLikePattern(query)}%";
 
         await using var context =
             await _contextFactory.CreateDbContextAsync(cancellationToken);
@@ -184,12 +188,18 @@ public sealed class EfUserProfileRepository : IUserProfileRepository
         // with only two arguments emits "ILIKE ... ESCAPE ''" (escaping
         // disabled), which would treat our backslash escapes as literal
         // backslashes and break literal wildcard matching.
+        //
+        // Privacy: the WHERE clause matches DisplayName ONLY. The
+        // username / NormalizedUsername columns are never matched and
+        // never used as a fallback. normalizedExcluded is used purely
+        // to exclude the requesting user's own account (identity
+        // filtering), never as a search term.
         List<UserProfileRecord> rows = await context.UserProfiles
             .AsNoTracking()
             .Where(p =>
-                p.User.NormalizedUsername != normalizedExcluded &&
-                (EF.Functions.ILike(p.User.NormalizedUsername, pattern, @"\") ||
-                 EF.Functions.ILike(p.DisplayName, pattern, @"\")))
+                p.User.NormalizedUsername !=
+                    AccountNormalizer.NormalizeUsername(excludeNormalizedUsername) &&
+                EF.Functions.ILike(p.DisplayName, pattern, @"\"))
             .OrderBy(p => p.User.Username)
             .Take(maxResults)
             .Select(p => new UserProfileRecord(
