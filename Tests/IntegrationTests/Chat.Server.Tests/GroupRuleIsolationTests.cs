@@ -545,6 +545,10 @@ internal sealed class GroupRuleConversationFake : IConversationRepository
     public Task<long?> GetHideBoundaryAsync(
         long conversationId, long accountId, CancellationToken cancellationToken = default)
         => Task.FromResult<long?>(null);
+
+    public Task<bool> IsMessageHiddenForUserAsync(
+        long messageId, long accountId, CancellationToken cancellationToken = default)
+        => Task.FromResult(false);
 }
 
 /// <summary>IFriendRepository fake with no blocks — the private-send
