@@ -718,6 +718,28 @@ public sealed class FileTransferLoopbackTests : IDisposable
             return Task.FromResult(true);
         }
 
+        public Task<bool> UpdateBiologyAsync(
+            long userId, DateOnly? birthDate, string? gender,
+            string? address, string? phoneNumber, bool shareBioWithFriends,
+            CancellationToken cancellationToken = default)
+        {
+            var match = Profiles.Values
+                .FirstOrDefault(p => p.UserId == userId);
+
+            if (match is null)
+                return Task.FromResult(false);
+
+            Profiles[match.Username] = match with
+            {
+                BirthDate = birthDate,
+                Gender = gender,
+                Address = address,
+                PhoneNumber = phoneNumber,
+                ShareBioWithFriends = shareBioWithFriends
+            };
+            return Task.FromResult(true);
+        }
+
         public Task<(bool Success, string? PreviousStorageName)>
             UpdateAvatarPathAsync(
                 long userId, string storageName,
