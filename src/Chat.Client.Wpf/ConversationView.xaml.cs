@@ -116,6 +116,13 @@ public partial class ConversationView : UserControl
     /// Drives the role-gated management row visibility.</summary>
     private string _myRole = "";
 
+    /// <summary>Stale-role fix: true only when _myRole comes from an
+    /// authoritative source (groups.members self-role, a confirmed
+    /// Configure role, or a role_changed event). While false the
+    /// admin actions stay disabled — a failed or missing role
+    /// refresh must never enable them.</summary>
+    private bool _roleConfirmed;
+
     private long? _oldestMessageId;
     private bool _hasMoreHistory = true;
     private bool _historyPending;
@@ -254,7 +261,14 @@ public partial class ConversationView : UserControl
         _otherUsername = otherUsername;
         _groupName = groupName;
         _conversationId = conversationId;
+
+        // Stale-role fix: a role that was not supplied (or is empty)
+        // is UNCONFIRMED — the admin actions stay disabled until the
+        // authoritative groups.members refresh confirms the role.
+        // A supplied role is trusted only until the same refresh
+        // reconciles it.
         _myRole = (myRole ?? "").Trim().ToUpperInvariant();
+        _roleConfirmed = !string.IsNullOrWhiteSpace(_myRole);
 
         // Stale-result guard: invalidate any in-flight history load
         // from the previous conversation.
@@ -300,7 +314,10 @@ public partial class ConversationView : UserControl
         // the right sidebar's "QUẢN LÝ NHÓM" section (GROUP only,
         // role-gated). The header shows the ACTIVE member count
         // instead of management icons.
-        bool isAdmin = _myRole == "ADMIN";
+        // Stale-role fix: for groups the admin actions start DISABLED
+        // unless the role was supplied AND confirmed; the async
+        // authoritative refresh below reconciles them in place.
+        bool isAdmin = _roleConfirmed && _myRole == "ADMIN";
         _sidebar.ShowGroupManagement(!isPrivate, isAdmin);
         _sidebar.SetGroupManagementEnabled(_connection.IsConnected);
 
@@ -311,6 +328,9 @@ public partial class ConversationView : UserControl
         // Populate the member count from the existing groups.members
         // data (no extra endpoint). Fire-and-forget: a failure simply
         // leaves the count empty until the next refresh.
+        // Stale-role fix: the same response now also reconciles the
+        // caller's role (authoritative server state) — an opening
+        // with a stale or missing role self-corrects.
         if (!isPrivate && _conversationId.HasValue)
         {
             _ = RefreshMemberCountAsync();
@@ -1481,7 +1501,8 @@ public partial class ConversationView : UserControl
                 () => _connection.TransferGroupAdminAsync(
                     _conversationId.Value, successor,
                     leaveAfterTransfer: true),
-                closeOnSuccess: true);
+                closeOnSuccess: true,
+                demoteCallerOnSuccess: true);
             return;
         }
 
@@ -1545,9 +1566,14 @@ public partial class ConversationView : UserControl
         if (confirm != MessageBoxResult.Yes)
             return;
 
+        // Stale-role fix: demoteCallerOnSuccess — the transfer ACK is
+        // authoritative for the caller (atomic swap: old admin →
+        // MEMBER), so the admin actions disable immediately on ACK,
+        // then the authoritative groups.members refresh reconciles.
         await RunManagementActionAsync(
             () => _connection.TransferGroupAdminAsync(
-                _conversationId.Value, target));
+                _conversationId.Value, target),
+            demoteCallerOnSuccess: true);
     }
 
     private async void DeleteGroupButton_Click(object sender, RoutedEventArgs e)
@@ -1575,20 +1601,50 @@ public partial class ConversationView : UserControl
     /// <summary>Runs one management action with the buttons disabled
     /// and maps the outcome to Vietnamese feedback. closeOnSuccess
     /// raises ConversationHidden so the host returns to the empty
-    /// state (leave/delete end this member's view of the group).</summary>
+    /// state (leave/delete end this member's view of the group).
+    ///
+    /// Stale-role fix: on a SUCCESSFUL transfer ACK the caller is
+    /// immediately demoted locally (the server's atomic swap means
+    /// the ACK itself is authoritative — the old admin is now a
+    /// MEMBER), so the admin actions disable right away without
+    /// waiting for any unrelated refresh. The authoritative
+    /// groups.members reconciliation then confirms the state. On
+    /// failure or cancellation NOTHING changes — the previous role
+    /// and enabled state are preserved.</summary>
     private async Task RunManagementActionAsync(
         Func<Task<Contracts.GroupManagementResult>> action,
-        bool closeOnSuccess = false)
+        bool closeOnSuccess = false,
+        bool demoteCallerOnSuccess = false)
     {
         SetManagementButtonsEnabled(false);
+
+        long actionConversationId = _conversationId ?? 0;
 
         try
         {
             Contracts.GroupManagementResult result = await action();
 
+            // Stale guard: the user switched conversations while the
+            // call was in flight — never apply the outcome to a
+            // different group.
+            if (actionConversationId != (_conversationId ?? 0))
+                return;
+
             if (result.Success)
             {
                 StatusText.Text = result.Message;
+
+                if (demoteCallerOnSuccess)
+                {
+                    // The transfer ACK is authoritative for the
+                    // CALLER: the atomic swap made them a MEMBER.
+                    // Disable the admin actions immediately, then
+                    // reconcile with the server state.
+                    _myRole = "MEMBER";
+                    _roleConfirmed = true;
+                    _sidebar.ShowGroupManagement(true, isAdmin: false);
+                    _sidebar.SetGroupManagementEnabled(_connection.IsConnected);
+                }
 
                 if (closeOnSuccess)
                     ConversationHidden?.Invoke(this, EventArgs.Empty);
@@ -1608,14 +1664,29 @@ public partial class ConversationView : UserControl
         }
         finally
         {
-            SetManagementButtonsEnabled(_connection.IsConnected);
+            // Stale guard again: only re-enable when still on the
+            // same conversation.
+            if (actionConversationId == (_conversationId ?? 0))
+            {
+                SetManagementButtonsEnabled(_connection.IsConnected);
+            }
         }
     }
 
     /// <summary>GROUP CHAT UI REDESIGN: refreshes the header member
     /// count from the existing groups.members data (the same call the
     /// View Members window uses — no new endpoint). A failure simply
-    /// leaves the previous count in place.</summary>
+    /// leaves the previous count in place.
+    ///
+    /// Stale-role fix: the SAME response is the authoritative role
+    /// source — the caller's own row (matched by username, never by
+    /// display name or notification text) carries the server-side
+    /// role. The open sidebar is updated IN PLACE (no workspace
+    /// recreation, no history/draft/scroll reset). Guarded by the
+    /// conversation id and the conversation token: an older response
+    /// can never restore a stale ADMIN state or touch a different
+    /// group. On refresh FAILURE the confirmed role is kept but the
+    /// admin actions are NOT enabled from an unconfirmed state.</summary>
     private async Task RefreshMemberCountAsync()
     {
         if (!_conversationId.HasValue ||
@@ -1643,6 +1714,43 @@ public partial class ConversationView : UserControl
             if (result.Success)
             {
                 UpdateMemberCount(result.Members.Count);
+
+                // Authoritative role reconciliation: find MY row by
+                // the authenticated username (never by display name).
+                Contracts.GroupMemberItem? self = result.Members.FirstOrDefault(
+                    m => string.Equals(
+                        m.Username, _myUsername,
+                        StringComparison.OrdinalIgnoreCase));
+
+                if (self is not null)
+                {
+                    string serverRole = self.Role.Trim().ToUpperInvariant();
+
+                    if (_myRole != serverRole || !_roleConfirmed)
+                    {
+                        _myRole = serverRole;
+                        _roleConfirmed = true;
+                        _sidebar.ShowGroupManagement(
+                            isGroup: true, isAdmin: serverRole == "ADMIN");
+                        _sidebar.SetGroupManagementEnabled(_connection.IsConnected);
+                    }
+                }
+                // self is null: the caller is not an ACTIVE member
+                // (e.g. removed/left elsewhere) — keep the current
+                // gating; the server remains authoritative for any
+                // action attempt.
+            }
+            else
+            {
+                // Refresh failed: an UNCONFIRMED role must not gain
+                // admin actions. A previously confirmed role stays
+                // (the last known authoritative state) — the server
+                // still rejects unauthorized actions.
+                if (!_roleConfirmed)
+                {
+                    _sidebar.ShowGroupManagement(isGroup: true, isAdmin: false);
+                    _sidebar.SetGroupManagementEnabled(_connection.IsConnected);
+                }
             }
         }
         catch (Exception ex) when (
@@ -1652,6 +1760,14 @@ public partial class ConversationView : UserControl
             ex is ObjectDisposedException)
         {
             // Non-fatal: the count stays as-is until the next refresh.
+            // Same unconfirmed-role rule as the failure branch above.
+            if (token == _conversationToken &&
+                conversationId == _conversationId &&
+                !_roleConfirmed)
+            {
+                _sidebar.ShowGroupManagement(isGroup: true, isAdmin: false);
+                _sidebar.SetGroupManagementEnabled(_connection.IsConnected);
+            }
         }
     }
 
@@ -1670,22 +1786,24 @@ public partial class ConversationView : UserControl
     /// <summary>GROUP CHAT UI REDESIGN: called by the host after a
     /// groups.event (member added/removed/left, role changed) so the
     /// header count and the role-gated sidebar actions stay in sync
-    /// without a full conversation re-Configure.</summary>
+    /// without a full conversation re-Configure.
+    ///
+    /// Stale-role fix: a role_changed event does NOT blindly adopt
+    /// the event's NewRole — that value describes the EVENT TARGET
+    /// (e.g. the new admin), not necessarily the receiving client.
+    /// The event only TRIGGERS an authoritative groups.members
+    /// refresh, which resolves the caller's own role from the
+    /// server. (Exception: the transfer event's target IS the
+    /// successor, but a third member must not adopt ADMIN from it —
+    /// hence the refresh instead of the inference.)</summary>
     public void HandleGroupMembershipChanged(string? eventType, string? newRole)
     {
         if (_mode != ConversationMode.Group)
             return;
 
-        // role_changed targeting ME changes my role → re-gate the
-        // sidebar actions (e.g. after transferring ownership I become
-        // a MEMBER and lose Đổi Admin / Xóa nhóm).
-        if (eventType == "role_changed" &&
-            !string.IsNullOrWhiteSpace(newRole))
-        {
-            _myRole = newRole.Trim().ToUpperInvariant();
-            _sidebar.ShowGroupManagement(true, _myRole == "ADMIN");
-        }
-
+        // Any membership/role event may have changed MY role —
+        // reconcile from the authoritative source instead of
+        // inferring from the event payload.
         _ = RefreshMemberCountAsync();
     }
 
