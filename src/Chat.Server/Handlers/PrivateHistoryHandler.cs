@@ -152,15 +152,43 @@ public class PrivateHistoryHandler : MessageHandlerBase
         List<PrivateMessageRow> page = historyPage.Page;
         bool hasMore = historyPage.HasMore;
 
+        // M7-01: ONE batched reaction lookup for the whole page (never
+        // per message). A failure degrades to no summaries — history
+        // delivery is never blocked by the reaction strip.
+        Dictionary<long, ReactionSummary> reactions;
+
+        try
+        {
+            reactions = await _messages.GetReactionSummariesAsync(
+                page.Select(m => m.Id).ToList(), caller.Id,
+                context.CancellationToken);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or DbException)
+        {
+            Logger.LogWarning(ex,
+                "Could not load reaction summaries for conversation {ConversationId}.",
+                request.ConversationId);
+            reactions = [];
+        }
+
         var items = page
-            .Select(m => new Contracts.PrivateMessageItem(
-                m.Id,
-                m.SenderAccountId,
-                m.SenderUsername,
-                m.Text,
-                m.CreatedAt,
-                m.MessageType,
-                m.SenderDisplayName))
+            .Select(m =>
+            {
+                reactions.TryGetValue(m.Id, out var summary);
+
+                return new Contracts.PrivateMessageItem(
+                    m.Id,
+                    m.SenderAccountId,
+                    m.SenderUsername,
+                    m.Text,
+                    m.CreatedAt,
+                    m.MessageType,
+                    m.SenderDisplayName,
+                    summary?.Counts
+                        .Select(c => new Contracts.ReactionCountItem(c.Emoji, c.Count))
+                        .ToList(),
+                    summary?.ViewerEmoji);
+            })
             .ToList();
 
         SendResult(context, message.RequestId,
