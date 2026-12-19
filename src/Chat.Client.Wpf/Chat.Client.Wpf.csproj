@@ -14,4 +14,18 @@
     <UseWPF>true</UseWPF>
   </PropertyGroup>
 
+  <ItemGroup>
+    <!-- M7-01: Twemoji color reaction assets (CC BY 4.0, jdecked/twemoji
+         v17.0.3). Embedded as WPF Resource items so they resolve from
+         the built application via pack URIs
+         (pack://application:,,,/Chat.Client.Wpf;component/Assets/Emoji/…).
+         Attribution: Assets/Emoji/README.md. -->
+    <Resource Include="Assets\Emoji\thumbsup.png" />
+    <Resource Include="Assets\Emoji\heart.png" />
+    <Resource Include="Assets\Emoji\joy.png" />
+    <Resource Include="Assets\Emoji\openmouth.png" />
+    <Resource Include="Assets\Emoji\cry.png" />
+    <Resource Include="Assets\Emoji\rage.png" />
+  </ItemGroup>
+
 </Project>
