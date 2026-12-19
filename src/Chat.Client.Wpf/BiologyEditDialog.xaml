@@ -1,0 +1,228 @@
+<Window x:Class="Chat.Client.Wpf.BiologyEditDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Chỉnh sửa Biology"
+        Width="420"
+        SizeToContent="Height"
+        WindowStartupLocation="CenterOwner"
+        ResizeMode="NoResize"
+        Background="{DynamicResource WindowBackgroundBrush}">
+
+    <Window.Resources>
+        <Style TargetType="Button">
+            <Setter Property="Background"
+                    Value="{DynamicResource AccentBrush}"/>
+            <Setter Property="Foreground"
+                    Value="{DynamicResource AccentForegroundBrush}"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Padding" Value="10,5"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="border"
+                                Background="{TemplateBinding Background}"
+                                CornerRadius="6">
+                            <ContentPresenter
+                                HorizontalAlignment="Center"
+                                VerticalAlignment="Center"
+                                Margin="{TemplateBinding Padding}"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="border"
+                                        Property="Opacity" Value="0.9"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="border"
+                                        Property="Opacity" Value="0.5"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="SecondaryButtonStyle" TargetType="Button"
+               BasedOn="{StaticResource {x:Type Button}}">
+            <Setter Property="Background"
+                    Value="{DynamicResource SecondaryButtonBackgroundBrush}"/>
+            <Setter Property="Foreground"
+                    Value="{DynamicResource SecondaryButtonForegroundBrush}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="BorderBrush"
+                    Value="{DynamicResource SecondaryButtonBorderBrush}"/>
+        </Style>
+
+        <Style TargetType="TextBox">
+            <Setter Property="Background"
+                    Value="{DynamicResource InputBackgroundBrush}"/>
+            <Setter Property="Foreground"
+                    Value="{DynamicResource PrimaryTextBrush}"/>
+            <Setter Property="BorderBrush"
+                    Value="{DynamicResource InputBorderBrush}"/>
+            <Setter Property="CaretBrush"
+                    Value="{DynamicResource PrimaryTextBrush}"/>
+        </Style>
+
+        <!-- Circular radio style reused from the "Đổi Admin"
+             successor picker (SuccessorSelectionWindow): empty circle
+             when unselected, blue dot when selected. Single selection
+             is enforced by the shared GroupName. -->
+        <Style x:Key="CircleRadioStyle" TargetType="RadioButton">
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Foreground"
+                    Value="{DynamicResource PrimaryTextBrush}"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <StackPanel Orientation="Horizontal"
+                                    Background="Transparent">
+                            <Grid Width="20" Height="20"
+                                  VerticalAlignment="Center">
+                                <!-- Outer circle. -->
+                                <Ellipse x:Name="outer"
+                                         Stroke="{DynamicResource SecondaryTextBrush}"
+                                         StrokeThickness="1.5"
+                                         Fill="Transparent"/>
+                                <!-- Inner BLUE dot (selected). -->
+                                <Ellipse x:Name="dot"
+                                         Width="10" Height="10"
+                                         Fill="#1565C0"
+                                         Visibility="Collapsed"/>
+                            </Grid>
+                            <ContentPresenter Margin="6,0,0,0"
+                                              VerticalAlignment="Center"
+                                              RecognizesAccessKey="True"/>
+                        </StackPanel>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="dot"
+                                        Property="Visibility"
+                                        Value="Visible"/>
+                                <Setter TargetName="outer"
+                                        Property="Stroke"
+                                        Value="#1565C0"/>
+                            </Trigger>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="outer"
+                                        Property="Opacity" Value="0.8"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+
+    <Grid Margin="20">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <TextBlock Grid.Row="0"
+                   Text="Biology"
+                   FontSize="16"
+                   FontWeight="Bold"
+                   Foreground="{DynamicResource PrimaryTextBrush}"
+                   Margin="0,0,0,12"/>
+
+        <TextBlock Grid.Row="1"
+                   Text="Ngày sinh (dd/MM/yyyy):"
+                   Foreground="{DynamicResource SecondaryTextBrush}"
+                   Margin="0,0,0,4"/>
+        <TextBox Grid.Row="2"
+                 x:Name="BirthDateBox"
+                 MaxLength="10"
+                 Padding="8"
+                 Margin="0,0,0,10"/>
+
+        <TextBlock Grid.Row="3"
+                   Text="Giới tính:"
+                   Foreground="{DynamicResource SecondaryTextBrush}"
+                   Margin="0,0,0,4"/>
+
+        <!-- Exactly three fixed options in one radio group. No
+             free-text input; an unrecognized stored value leaves all
+             three unselected (never silently remapped). -->
+        <StackPanel Grid.Row="4"
+                    Orientation="Horizontal"
+                    Margin="0,0,0,10">
+            <RadioButton x:Name="GenderMaleRadio"
+                         GroupName="GenderChoice"
+                         Content="Nam"
+                         Style="{StaticResource CircleRadioStyle}"/>
+            <RadioButton x:Name="GenderFemaleRadio"
+                         GroupName="GenderChoice"
+                         Content="Nữ"
+                         Margin="18,0,0,0"
+                         Style="{StaticResource CircleRadioStyle}"/>
+            <RadioButton x:Name="GenderOtherRadio"
+                         GroupName="GenderChoice"
+                         Content="Khác"
+                         Margin="18,0,0,0"
+                         Style="{StaticResource CircleRadioStyle}"/>
+        </StackPanel>
+
+        <TextBlock Grid.Row="5"
+                   Text="Địa chỉ:"
+                   Foreground="{DynamicResource SecondaryTextBrush}"
+                   Margin="0,0,0,4"/>
+        <TextBox Grid.Row="6"
+                 x:Name="AddressBox"
+                 MaxLength="200"
+                 Padding="8"
+                 Margin="0,0,0,10"/>
+
+        <TextBlock Grid.Row="7"
+                   Text="Số điện thoại:"
+                   Foreground="{DynamicResource SecondaryTextBrush}"
+                   Margin="0,0,0,4"/>
+        <TextBox Grid.Row="8"
+                 x:Name="PhoneBox"
+                 MaxLength="32"
+                 Padding="8"
+                 Margin="0,0,0,4"/>
+
+        <!-- Friends-only sharing toggle. The eye glyph mirrors the
+             current state; the checkbox text states the consequence. -->
+        <CheckBox Grid.Row="9"
+                  x:Name="ShareBioCheckBox"
+                  Content="Hiển thị thông tin này cho bạn bè"
+                  Foreground="{DynamicResource PrimaryTextBrush}"
+                  Margin="0,8,0,0"/>
+
+        <TextBlock Grid.Row="10"
+                   x:Name="StatusText"
+                   Foreground="{DynamicResource ErrorTextBrush}"
+                   TextWrapping="Wrap"
+                   Margin="0,4,0,0"/>
+
+        <StackPanel Grid.Row="11"
+                    Orientation="Horizontal"
+                    HorizontalAlignment="Right"
+                    Margin="0,12,0,0">
+            <Button x:Name="SaveBiologyButton"
+                    Content="Lưu"
+                    Padding="14,7"
+                    FontWeight="SemiBold"
+                    Click="SaveBiologyButton_Click"/>
+            <Button Content="Hủy"
+                    Padding="14,7"
+                    Margin="10,0,0,0"
+                    Style="{StaticResource SecondaryButtonStyle}"
+                    IsCancel="True"/>
+        </StackPanel>
+    </Grid>
+</Window>
