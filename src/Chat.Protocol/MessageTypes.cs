@@ -317,6 +317,23 @@ public static class MessageTypes
     public const string MessagesReactionResult = "messages.reaction_result";
     public const string MessagesReactionUpdated = "messages.reaction_updated";
 
+    // Message deletion (M7-02). Two modes with distinct semantics:
+    //   - "delete for me"  — per-user hiding (message_deletions row);
+    //     the shared message, its reactions and attachments stay
+    //     untouched for every other viewer. Never pushed to others.
+    //   - "delete for everyone" — recall: the message row is marked
+    //     recalled in place (stable id + position); every viewer sees
+    //     the neutral "Tin nhắn đã được thu hồi" placeholder; content,
+    //     attachment metadata and reactions are withheld.
+    // messages.delete        — batch request (dedup + bounded size).
+    // messages.delete_result — solicited ACK/error for messages.delete.
+    // messages.deleted       — UNSOLICITED server-push event to ONLINE
+    //                          authorized viewers after the recall
+    //                          commit (delete-for-me is never pushed).
+    public const string MessagesDelete = "messages.delete";
+    public const string MessagesDeleteResult = "messages.delete_result";
+    public const string MessagesDeleted = "messages.deleted";
+
     // Errors
     public const string Error = "error";
 }
