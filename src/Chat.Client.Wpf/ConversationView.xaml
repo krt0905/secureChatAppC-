@@ -1,6 +1,14 @@
 <UserControl x:Class="Chat.Client.Wpf.ConversationView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="clr-namespace:Chat.Client.Wpf">
+    <UserControl.Resources>
+        <!-- M7-01 (Twemoji): maps a reaction code (👍 ❤️ 😂 😮 😢 😡)
+             to its embedded color PNG pack URI. Shared by the reaction
+             badge chips; the picker popup uses the same map from
+             code-behind. -->
+        <local:ReactionEmojiSourceConverter x:Key="ReactionEmojiToSource"/>
+    </UserControl.Resources>
     <!-- Round 3 UI (features A/B/C/E): the shared, embeddable
          conversation workspace. One control renders BOTH private and
          group conversations (mode set via Configure) so ChatWindow can
@@ -276,19 +284,25 @@
                                                             </Style.Triggers>
                                                         </Style>
                                                     </Border.Style>
-                                                    <!-- Full-color rendering: FontFamily
-                                                         Segoe UI Emoji + NO Foreground —
-                                                         WPF (.NET 8) draws the emoji
-                                                         glyphs through the font's COLR
-                                                         color table (DirectWrite color
-                                                         fonts). A Foreground brush would
-                                                         only tint monochrome fallback
-                                                         glyphs. -->
-                                                    <TextBlock FontSize="12"
-                                                               FontFamily="Segoe UI Emoji">
-                                                        <Run Text="{Binding Emoji, Mode=OneWay}"/>
-                                                        <Run Text="{Binding Count, Mode=OneWay}"/>
-                                                    </TextBlock>
+                                                    <!-- M7-01 (Twemoji): the color
+                                                         PNG is the chip's content —
+                                                         no TextBlock glyph, no
+                                                         monochrome fallback. The
+                                                         source comes from the
+                                                         shared emoji→asset map
+                                                         (same mapping as the
+                                                         picker popup). -->
+                                                    <StackPanel Orientation="Horizontal">
+                                                        <Image Width="16"
+                                                               Height="16"
+                                                               VerticalAlignment="Center"
+                                                               Source="{Binding Emoji, Converter={StaticResource ReactionEmojiToSource}}"/>
+                                                        <TextBlock Text="{Binding Count, Mode=OneWay}"
+                                                                   FontSize="12"
+                                                                   Margin="2,0,0,0"
+                                                                   VerticalAlignment="Center"
+                                                                   Foreground="{DynamicResource PrimaryTextBrush}"/>
+                                                    </StackPanel>
                                                     <Border.InputBindings>
                                                         <MouseBinding Gesture="LeftClick"
                                                                       Command="{Binding DataContext.ToggleReactionCommand, RelativeSource={RelativeSource AncestorType=ListBox}}"
