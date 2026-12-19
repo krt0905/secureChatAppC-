@@ -191,6 +191,36 @@ public sealed class TlsChatConnection : IChatTransport
     }
 
     /// <summary>
+    /// Sends users.update_profile with the biology section and awaits
+    /// the correlated users.profile_result (15 s timeout). Biology
+    /// task. The display name is always carried along because the
+    /// server requires it; the biology fields are optional and null
+    /// means "unchanged" server-side.
+    /// </summary>
+    public async Task<Contracts.UsersProfileResult> UpdateBiologyAsync(
+        string displayName,
+        string? birthDate,
+        string? gender,
+        string? address,
+        string? phoneNumber,
+        bool shareBioWithFriends,
+        CancellationToken cancellationToken = default)
+    {
+        ChatMessage response = await SendProfileRequestAsync(
+            MessageTypes.UsersUpdateProfile,
+            new Contracts.UsersUpdateProfile(
+                displayName,
+                birthDate,
+                gender,
+                address,
+                phoneNumber,
+                shareBioWithFriends),
+            cancellationToken);
+
+        return response.GetPayload<Contracts.UsersProfileResult>();
+    }
+
+    /// <summary>
     /// Sends users.search and awaits the correlated
     /// users.search_result (15 s timeout). M4-T1.
     /// </summary>
