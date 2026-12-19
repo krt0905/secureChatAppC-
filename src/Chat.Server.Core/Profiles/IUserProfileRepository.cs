@@ -5,13 +5,21 @@ namespace Chat.Server.Core.Profiles;
 /// Username is immutable and lives on the account; display name is
 /// editable by the owner only. Avatar is reference-only for now
 /// (upload is a later task); bio is stored but not yet editable (P1).
+/// The biology fields (birth date, gender, address, phone) are
+/// PRIVATE data: handlers must apply the friends-only visibility
+/// filter before they reach any non-owner viewer.
 /// </summary>
 public sealed record UserProfileRecord(
     long UserId,
     string Username,
     string DisplayName,
     string? AvatarPath,
-    string? Bio);
+    string? Bio,
+    DateOnly? BirthDate = null,
+    string? Gender = null,
+    string? Address = null,
+    string? PhoneNumber = null,
+    bool ShareBioWithFriends = false);
 
 /// <summary>
 /// Server-side privacy/account settings row (SDD §2 user_settings).
@@ -54,6 +62,22 @@ public interface IUserProfileRepository
     Task<bool> UpdateDisplayNameAsync(
         long userId,
         string displayName,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Updates the biology section (birth date, gender, address,
+    /// phone) and the share-with-friends flag of the given account.
+    /// Only the owner's handler may call this — the caller resolves
+    /// the target id from the authenticated identity. Returns false
+    /// when the account or its profile row does not exist.
+    /// </summary>
+    Task<bool> UpdateBiologyAsync(
+        long userId,
+        DateOnly? birthDate,
+        string? gender,
+        string? address,
+        string? phoneNumber,
+        bool shareBioWithFriends,
         CancellationToken cancellationToken = default);
 
     /// <summary>
