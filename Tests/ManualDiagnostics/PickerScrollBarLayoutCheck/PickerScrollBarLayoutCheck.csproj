@@ -12,4 +12,10 @@
     <ProjectReference Include="..\..\..\src\Chat.Client.Wpf\Chat.Client.Wpf.csproj" />
   </ItemGroup>
 
+  <!-- Two diagnostics share this project, each with its own Main:
+       run one at a time by excluding the other's entry point. -->
+  <ItemGroup>
+    <Compile Remove="Program.cs" Condition="'$(Diagnostic)' != 'scrollbar'" />
+  </ItemGroup>
+
 </Project>
