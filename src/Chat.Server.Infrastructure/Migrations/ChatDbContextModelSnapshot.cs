@@ -207,6 +207,31 @@ namespace Chat.Server.Infrastructure.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Chat.Server.Infrastructure.ConversationHideEntity", b =>
+                {
+                    b.Property<long>("ConversationId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("conversation_id");
+
+                    b.Property<long>("UserId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("user_id");
+
+                    b.Property<DateTimeOffset>("HiddenAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("hidden_at");
+
+                    b.Property<long?>("LastHiddenMessageId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("last_hidden_message_id");
+
+                    b.HasKey("ConversationId", "UserId");
+
+                    b.HasIndex("UserId");
+
+                    b.ToTable("conversation_hides", "public");
+                });
+
             modelBuilder.Entity("Chat.Server.Infrastructure.ConversationMemberEntity", b =>
                 {
                     b.Property<long>("Id")
@@ -250,6 +275,11 @@ namespace Chat.Server.Infrastructure.Migrations
 
                     b.HasIndex("AccountId")
                         .HasDatabaseName("IX_conversation_members_account_id");
+
+                    b.HasIndex("ConversationId")
+                        .IsUnique()
+                        .HasDatabaseName("UX_conversation_members_single_admin")
+                        .HasFilter("role = 'ADMIN' AND left_at IS NULL");
 
                     b.HasIndex("LastReadMessageId")
                         .HasDatabaseName("IX_conversation_members_last_read_message_id");
@@ -342,6 +372,63 @@ namespace Chat.Server.Infrastructure.Migrations
                     b.ToTable("friendships", "public", t =>
                         {
                             t.HasCheckConstraint("CK_friendships_canonical", "user_id_1 < user_id_2");
+                        });
+                });
+
+            modelBuilder.Entity("Chat.Server.Infrastructure.GroupBanEntity", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityAlwaysColumn(b.Property<long>("Id"));
+
+                    b.Property<long>("BannedAccountId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("banned_account_id");
+
+                    b.Property<DateTimeOffset>("BannedAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("banned_at");
+
+                    b.Property<long>("BannedByAccountId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("banned_by_account_id");
+
+                    b.Property<long>("ConversationId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("conversation_id");
+
+                    b.Property<string>("Reason")
+                        .HasColumnType("varchar(500)")
+                        .HasColumnName("reason");
+
+                    b.Property<DateTimeOffset?>("UnbannedAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("unbanned_at");
+
+                    b.Property<long?>("UnbannedByAccountId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("unbanned_by_account_id");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("BannedAccountId")
+                        .HasDatabaseName("IX_group_bans_banned_account_id");
+
+                    b.HasIndex("BannedByAccountId");
+
+                    b.HasIndex("ConversationId", "BannedAccountId")
+                        .IsUnique()
+                        .HasDatabaseName("UX_group_bans_active")
+                        .HasFilter("unbanned_at IS NULL");
+
+                    b.ToTable("group_bans", "public", t =>
+                        {
+                            t.HasCheckConstraint("CK_group_bans_no_self", "banned_account_id <> banned_by_account_id");
+
+                            t.HasCheckConstraint("CK_group_bans_unban_metadata", "(unbanned_at IS NULL AND unbanned_by_account_id IS NULL) OR (unbanned_at IS NOT NULL AND unbanned_by_account_id IS NOT NULL)");
                         });
                 });
 
@@ -481,6 +568,10 @@ namespace Chat.Server.Infrastructure.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("operation_id");
 
+                    b.Property<DateTimeOffset?>("RecalledAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("recalled_at");
+
                     b.Property<long?>("ReplyToId")
                         .HasColumnType("bigint")
                         .HasColumnName("reply_to_id");
@@ -494,6 +585,9 @@ namespace Chat.Server.Infrastructure.Migrations
                         .HasColumnName("updated_at");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("RecalledAt")
+                        .HasDatabaseName("IX_messages_recalled_at");
 
                     b.HasIndex("ReplyToId")
                         .HasDatabaseName("IX_messages_reply_to_id");
@@ -550,17 +644,21 @@ namespace Chat.Server.Infrastructure.Migrations
                         .HasColumnType("bigint")
                         .HasColumnName("user_id");
 
+                    b.Property<string>("Address")
+                        .HasColumnType("varchar(200)")
+                        .HasColumnName("address");
+
                     b.Property<string>("AvatarPath")
                         .HasColumnType("text")
                         .HasColumnName("avatar_path");
 
-                    b.Property<DateOnly?>("BirthDate")
-                        .HasColumnType("date")
-                        .HasColumnName("birth_date");
-
                     b.Property<string>("Bio")
                         .HasColumnType("text")
                         .HasColumnName("bio");
+
+                    b.Property<DateOnly?>("BirthDate")
+                        .HasColumnType("date")
+                        .HasColumnName("birth_date");
 
                     b.Property<string>("DisplayName")
                         .IsRequired()
@@ -571,10 +669,6 @@ namespace Chat.Server.Infrastructure.Migrations
                         .HasColumnType("varchar(32)")
                         .HasColumnName("gender");
 
-                    b.Property<string>("Address")
-                        .HasColumnType("varchar(200)")
-                        .HasColumnName("address");
-
                     b.Property<string>("PhoneNumber")
                         .HasColumnType("varchar(32)")
                         .HasColumnName("phone_number");
@@ -582,8 +676,8 @@ namespace Chat.Server.Infrastructure.Migrations
                     b.Property<bool>("ShareBioWithFriends")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("boolean")
-                        .HasColumnName("share_bio_with_friends")
-                        .HasDefaultValue(false);
+                        .HasDefaultValue(false)
+                        .HasColumnName("share_bio_with_friends");
 
                     b.Property<DateTimeOffset>("UpdatedAt")
                         .ValueGeneratedOnAdd()
@@ -673,6 +767,25 @@ namespace Chat.Server.Infrastructure.Migrations
                     b.Navigation("CreatedBy");
                 });
 
+            modelBuilder.Entity("Chat.Server.Infrastructure.ConversationHideEntity", b =>
+                {
+                    b.HasOne("Chat.Server.Infrastructure.ConversationEntity", "Conversation")
+                        .WithMany()
+                        .HasForeignKey("ConversationId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Chat.Server.Infrastructure.AccountEntity", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Conversation");
+
+                    b.Navigation("User");
+                });
+
             modelBuilder.Entity("Chat.Server.Infrastructure.ConversationMemberEntity", b =>
                 {
                     b.HasOne("Chat.Server.Infrastructure.AccountEntity", "Account")
@@ -728,6 +841,33 @@ namespace Chat.Server.Infrastructure.Migrations
                     b.Navigation("User1");
 
                     b.Navigation("User2");
+                });
+
+            modelBuilder.Entity("Chat.Server.Infrastructure.GroupBanEntity", b =>
+                {
+                    b.HasOne("Chat.Server.Infrastructure.AccountEntity", "BannedAccount")
+                        .WithMany()
+                        .HasForeignKey("BannedAccountId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Chat.Server.Infrastructure.AccountEntity", "BannedByAccount")
+                        .WithMany()
+                        .HasForeignKey("BannedByAccountId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Chat.Server.Infrastructure.ConversationEntity", "Conversation")
+                        .WithMany()
+                        .HasForeignKey("ConversationId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("BannedAccount");
+
+                    b.Navigation("BannedByAccount");
+
+                    b.Navigation("Conversation");
                 });
 
             modelBuilder.Entity("Chat.Server.Infrastructure.GroupJoinRequestEntity", b =>
@@ -857,108 +997,6 @@ namespace Chat.Server.Infrastructure.Migrations
             modelBuilder.Entity("Chat.Server.Infrastructure.MessageEntity", b =>
                 {
                     b.Navigation("Attachments");
-                });
-
-            modelBuilder.Entity("Chat.Server.Infrastructure.GroupBanEntity", b =>
-                {
-                    b.HasOne("Chat.Server.Infrastructure.AccountEntity", "BannedAccount")
-                        .WithMany()
-                        .HasForeignKey("BannedAccountId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
-
-                    b.HasOne("Chat.Server.Infrastructure.AccountEntity", "BannedByAccount")
-                        .WithMany()
-                        .HasForeignKey("BannedByAccountId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
-
-                    b.HasOne("Chat.Server.Infrastructure.ConversationEntity", "Conversation")
-                        .WithMany()
-                        .HasForeignKey("ConversationId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-
-                    b.Navigation("BannedAccount");
-
-                    b.Navigation("BannedByAccount");
-
-                    b.Navigation("Conversation");
-                });
-
-            modelBuilder.Entity("Chat.Server.Infrastructure.ConversationHideEntity", b =>
-                {
-                    b.Property<long>("ConversationId")
-                        .HasColumnType("bigint");
-
-                    b.Property<DateTimeOffset>("HiddenAt")
-                        .HasColumnType("timestamptz");
-
-                    b.Property<long?>("LastHiddenMessageId")
-                        .HasColumnType("bigint");
-
-                    b.Property<long>("UserId")
-                        .HasColumnType("bigint");
-
-                    b.HasKey("ConversationId", "UserId");
-
-                    b.HasIndex("UserId");
-
-                    b.ToTable("conversation_hides", "public");
-                });
-
-            modelBuilder.Entity("Chat.Server.Infrastructure.GroupBanEntity", b =>
-                {
-                    b.Property<long>("Id")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("bigint");
-
-                    NpgsqlPropertyBuilderExtensions.UseIdentityAlwaysColumn(b.Property<long>("Id"));
-
-                    b.Property<long>("BannedAccountId")
-                        .HasColumnType("bigint")
-                        .HasColumnName("banned_account_id");
-
-                    b.Property<long>("BannedByAccountId")
-                        .HasColumnType("bigint")
-                        .HasColumnName("banned_by_account_id");
-
-                    b.Property<DateTimeOffset>("BannedAt")
-                        .HasColumnType("timestamptz")
-                        .HasColumnName("banned_at");
-
-                    b.Property<long>("ConversationId")
-                        .HasColumnType("bigint")
-                        .HasColumnName("conversation_id");
-
-                    b.Property<string>("Reason")
-                        .HasColumnType("varchar(500)")
-                        .HasColumnName("reason");
-
-                    b.Property<DateTimeOffset?>("UnbannedAt")
-                        .HasColumnType("timestamptz")
-                        .HasColumnName("unbanned_at");
-
-                    b.Property<long?>("UnbannedByAccountId")
-                        .HasColumnType("bigint")
-                        .HasColumnName("unbanned_by_account_id");
-
-                    b.HasKey("Id");
-
-                    b.HasIndex("BannedAccountId")
-                        .HasDatabaseName("IX_group_bans_banned_account_id");
-
-                    b.HasIndex("ConversationId", "BannedAccountId")
-                        .IsUnique()
-                        .HasDatabaseName("UX_group_bans_active")
-                        .HasFilter("unbanned_at IS NULL");
-
-                    b.ToTable("group_bans", "public", t =>
-                        {
-                            t.HasCheckConstraint("CK_group_bans_no_self", "banned_account_id <> banned_by_account_id");
-
-                            t.HasCheckConstraint("CK_group_bans_unban_metadata", "(unbanned_at IS NULL AND unbanned_by_account_id IS NULL) OR (unbanned_at IS NOT NULL AND unbanned_by_account_id IS NOT NULL)");
-                        });
                 });
 #pragma warning restore 612, 618
         }
