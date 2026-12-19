@@ -4,9 +4,11 @@ using System.IO;
 using System.Linq;
 using System.Net.Sockets;
 using System.Text.Json;
+using Microsoft.Win32;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Threading;
 using Chat.Client.Core;
 using Chat.Protocol;
 
@@ -53,6 +55,25 @@ public partial class ConversationView : UserControl
         /// semi-bold, no bubble border, no avatar, no sender label,
         /// no reply/attachment actions.</summary>
         public bool IsSystem { get; init; }
+
+        /// <summary>Date separators (presentation-only): the stored
+        /// timestamp of a message row (UTC, exactly as the server
+        /// returned it) — the display date is derived with the SAME
+        /// ToLocalTime() conversion the message timestamps use.
+        /// Separator rows carry the local calendar day they mark.</summary>
+        public DateTimeOffset CreatedUtc { get; init; }
+
+        /// <summary>Date separators: the local calendar day of the
+        /// row (messages: CreatedUtc converted to the display time
+        /// zone; separators: the day they label). Grouping key for
+        /// the one-label-per-day rule.</summary>
+        public DateTime LocalDate { get; init; }
+
+        /// <summary>Date separators: true for the presentation-only
+        /// centered date rows. They carry Id 0 (never a real message
+        /// id), never enter the dedup set, never reach the sidebar,
+        /// pagination cursor, unread counts or download actions.</summary>
+        public bool IsDateSeparator { get; init; }
     }
 
     /// <summary>Username privacy (P0): presentation-only helper —
@@ -113,6 +134,17 @@ public partial class ConversationView : UserControl
     /// (Ảnh / Tệp / Liên kết), hosted in SidebarHost.</summary>
     private readonly ConversationSidebar _sidebar;
 
+    /// <summary>Date separators: slow tick that re-stamps the labels
+    /// after a midnight rollover while the app stays open — the
+    /// previous "Hôm nay" row becomes its formatted date even when
+    /// no message arrives.</summary>
+    private readonly DispatcherTimer _dateRefreshTimer;
+
+    /// <summary>Date separators: the local calendar day the current
+    /// labels were rendered for (change detection for the rollover
+    /// refresh).</summary>
+    private DateTime _lastRenderedLocalDate;
+
     public ConversationView(IChatTransport connection)
     {
         InitializeComponent();
@@ -159,6 +191,49 @@ public partial class ConversationView : UserControl
         _sidebar.ImagePreviewRequested += Sidebar_ImagePreviewRequested;
 
         SidebarHost.Child = _sidebar;
+
+        // Date separators: refresh the labels after a midnight
+        // rollover. The slow tick covers an app left open across
+        // midnight; the resume/focus hooks cover a machine suspended
+        // at midnight (the timer alone would not fire while
+        // suspended) — labels are re-stamped when the window
+        // regains focus or resumes, even with no incoming message.
+        _dateRefreshTimer = new DispatcherTimer(DispatcherPriority.Background)
+        {
+            Interval = TimeSpan.FromSeconds(30)
+        };
+        _dateRefreshTimer.Tick += (_, _) => RefreshDateSeparatorLabels();
+        _dateRefreshTimer.Start();
+
+        this.Loaded += (_, _) => HookWindowLifecycle();
+    }
+
+    /// <summary>Date separators: attaches the resume/focus refresh
+    /// hooks to the hosting Window (found once, on first Load). The
+    /// hooks live for the window's lifetime; the refresh itself is
+    /// a no-op unless the local day actually changed.</summary>
+    private void HookWindowLifecycle()
+    {
+        Window? window = Window.GetWindow(this);
+
+        if (window is null)
+            return;
+
+        window.Activated += (_, _) => RefreshDateSeparatorLabels();
+        SystemEvents.PowerModeChanged += OnPowerModeChanged;
+    }
+
+    /// <summary>Date separators: the machine resumed — the local day
+    /// may have changed while suspended (midnight passed with the
+    /// app inactive). Re-stamp the labels when the window is next
+    /// visible.</summary>
+    private void OnPowerModeChanged(object sender, PowerModeChangedEventArgs e)
+    {
+        if (e.Mode != PowerModes.Resume)
+            return;
+
+        Dispatcher.BeginInvoke(DispatcherPriority.Background,
+            new Action(RefreshDateSeparatorLabels));
     }
 
     /// <summary>Configures the control for one conversation. Private
@@ -190,6 +265,7 @@ public partial class ConversationView : UserControl
         _oldestMessageId = null;
         _hasMoreHistory = true;
         _historyPending = false;
+        _lastRenderedLocalDate = default;
 
         // Round 4 feature D: clear stale sidebar data on every
         // conversation switch — the previous chat's images, files and
@@ -263,6 +339,141 @@ public partial class ConversationView : UserControl
     /// <summary>The conversation currently rendered (null when the
     /// first message has not been sent yet).</summary>
     public long? CurrentConversationId => _conversationId;
+
+    // ------------------------------------------------------------------
+    // Date separators (presentation-only)
+    // ------------------------------------------------------------------
+
+    /// <summary>Builds one centered date-separator row. The label is
+    /// "Hôm nay" for the CURRENT local day, otherwise dd/MM/yyyy —
+    /// formatted at row-construction time from the row's local date
+    /// (the same display time zone as the message timestamps:
+    /// DateTimeOffset.ToLocalTime(), the local system zone).</summary>
+    private static ConversationLine CreateDateSeparator(DateTime localDate)
+    {
+        string label = localDate == DateTime.Today
+            ? "Hôm nay"
+            : localDate.ToString("dd/MM/yyyy");
+
+        return new ConversationLine(
+            Id: 0, Text: label, IsOwn: false)
+        {
+            IsDateSeparator = true,
+            LocalDate = localDate.Date
+        };
+    }
+
+    /// <summary>Inserts a date separator directly above the item at
+    /// <paramref name="messageIndex"/> when the previous rendered
+    /// item belongs to a different local day (or there is no
+    /// previous item — the first item of the list always gets a
+    /// label). No-ops when a label for the same day is already
+    /// directly above (pagination merge / live reuse).</summary>
+    private void InsertSeparatorIfNeeded(int messageIndex, DateTime messageDate)
+    {
+        if (messageIndex > 0)
+        {
+            ConversationLine prev = _messages[messageIndex - 1];
+
+            if (prev.IsDateSeparator)
+            {
+                if (prev.LocalDate == messageDate)
+                    return; // label already present for this day
+            }
+            else if (prev.LocalDate == messageDate)
+            {
+                return; // same day as the previous message
+            }
+        }
+
+        _messages.Insert(messageIndex, CreateDateSeparator(messageDate));
+    }
+
+    /// <summary>Date separators: rebuilds the label layout over the
+    /// whole list — exactly ONE separator directly above the first
+    /// item of each local day, none anywhere else. Idempotent: a
+    /// page that overlaps the first visible day merges into it
+    /// without a duplicate label, and out-of-order inserts cannot
+    /// leave a stale label mid-list. Presentation-only: message rows
+    /// (id > 0) are never touched, so pagination cursors, the dedup
+    /// set, unread counts and attachment actions are unaffected.</summary>
+    private void NormalizeDateSeparators()
+    {
+        DateTime? previousMessageDate = null;
+
+        for (int i = 0; i < _messages.Count; )
+        {
+            ConversationLine row = _messages[i];
+
+            if (row.IsDateSeparator)
+            {
+                bool needed = previousMessageDate.HasValue &&
+                              row.LocalDate == previousMessageDate.Value;
+
+                if (!needed)
+                {
+                    _messages.RemoveAt(i);
+                    continue;
+                }
+
+                i++;
+                continue;
+            }
+
+            bool labelNeeded = previousMessageDate is null ||
+                               row.LocalDate != previousMessageDate.Value;
+
+            if (labelNeeded)
+            {
+                bool hasLabel = i > 0 &&
+                                _messages[i - 1].IsDateSeparator &&
+                                _messages[i - 1].LocalDate == row.LocalDate;
+
+                if (!hasLabel)
+                {
+                    _messages.Insert(i, CreateDateSeparator(row.LocalDate));
+                    i++;
+                }
+            }
+
+            previousMessageDate = row.LocalDate;
+            i++;
+        }
+    }
+
+    /// <summary>Midnight rollover: re-stamps every date-separator
+    /// label against the CURRENT local day. The previous "Hôm nay"
+    /// rows become their formatted date; the row that still starts
+    /// the current day becomes "Hôm nay" again. No-op (cheap date
+    /// comparison) unless the local day actually changed. Called by
+    /// the slow timer, on window activation and on system resume —
+    /// so the labels stay correct even when no message arrives.</summary>
+    private void RefreshDateSeparatorLabels()
+    {
+        DateTime today = DateTime.Today;
+
+        if (today == _lastRenderedLocalDate)
+            return;
+
+        _lastRenderedLocalDate = today;
+
+        for (int i = 0; i < _messages.Count; i++)
+        {
+            ConversationLine row = _messages[i];
+
+            if (!row.IsDateSeparator)
+                continue;
+
+            string label = row.LocalDate == today
+                ? "Hôm nay"
+                : row.LocalDate.ToString("dd/MM/yyyy");
+
+            if (row.Text != label)
+            {
+                _messages[i] = row with { Text = label };
+            }
+        }
+    }
 
     // ------------------------------------------------------------------
     // Feature B: shared history pipeline
@@ -430,6 +641,12 @@ public partial class ConversationView : UserControl
                     AttachmentCard = isAttachment
                         ? CreateAttachmentCard(m.Id, m.Text)
                         : null,
+
+                    // Date separators: the row's local calendar day
+                    // (SAME display time zone as the HH:mm header —
+                    // DateTimeOffset.ToLocalTime(), local system zone).
+                    CreatedUtc = m.Created,
+                    LocalDate = m.Created.ToLocalTime().Date,
                 };
             })
             .ToList();
@@ -459,8 +676,27 @@ public partial class ConversationView : UserControl
                     insertIndex--;
                 }
 
+                // Date separators: a label goes directly above the
+                // first item of each local day. When the row is
+                // inserted BEFORE existing items (out-of-order live
+                // rows), the day boundary shifts — re-stamp the
+                // following items' labels afterwards (see below).
+                bool dayChangesHere = insertIndex == 0 ||
+                    _messages[insertIndex - 1].LocalDate != line.LocalDate;
+
                 _messages.Insert(insertIndex, line);
+
+                if (dayChangesHere)
+                {
+                    InsertSeparatorIfNeeded(insertIndex, line.LocalDate);
+                }
             }
+
+            // Date separators: rows inserted above an existing day
+            // boundary can leave a stale label below (a label that no
+            // longer starts its day). Rebuild pass: exactly one label
+            // before the first item of each day, none elsewhere.
+            NormalizeDateSeparators();
 
             if (_messages.Count > 0)
                 MessagesList.ScrollIntoView(_messages[^1]);
@@ -476,6 +712,14 @@ public partial class ConversationView : UserControl
                 if (_knownMessageIds.Add(line.Id))
                     _messages.Insert(0, line);
             }
+
+            // Date separators: the prepended page may overlap the
+            // first previously-visible day. Rebuild pass merges that
+            // day (no duplicate label) and labels every NEW day the
+            // page introduced. The existing scroll position is kept:
+            // the list grows at the top exactly as before this
+            // feature (no ScrollIntoView / no scroll reset here).
+            NormalizeDateSeparators();
         }
 
         long? pageOldestId = page.Count > 0
@@ -735,6 +979,11 @@ public partial class ConversationView : UserControl
                 ? DateTimeOffset.Now.ToString("HH:mm")
                 : $"{ResolveDisplayName(senderDisplayName)} · {DateTimeOffset.Now:HH:mm}";
 
+        // Date separators: the live push's timestamp source matches
+        // the header's (the local wall clock — same display time
+        // zone as the history rows' ToLocalTime() conversion).
+        DateTimeOffset liveCreated = DateTimeOffset.Now;
+
         _messages.Add(new ConversationLine(
             messageId, rendered, isOwn, isAttachment, header)
         {
@@ -742,7 +991,16 @@ public partial class ConversationView : UserControl
             AttachmentCard = isAttachment
                 ? CreateAttachmentCard(messageId, text)
                 : null,
+            CreatedUtc = liveCreated,
+            LocalDate = liveCreated.ToLocalTime().Date,
         });
+
+        // Date separators: reuse the existing label when the last
+        // rendered item is already this day; add one only when the
+        // timeline gains an item from a different day (or the list
+        // was empty).
+        int last = _messages.Count - 1;
+        InsertSeparatorIfNeeded(last, _messages[last].LocalDate);
 
         // Round 4 feature D: keep the right sidebar in sync with live
         // pushes (new images/files/links appear immediately).
@@ -768,11 +1026,25 @@ public partial class ConversationView : UserControl
         if (!_knownMessageIds.Add(messageId))
             return;
 
+        // Date separators: the sender's own message is timestamped
+        // with the local wall clock (same source as the HH:mm
+        // header) — identical to the history rows' display zone.
+        DateTimeOffset ownCreated = DateTimeOffset.Now;
+
         _messages.Add(new ConversationLine(
             messageId,
             text,
             IsOwn: true,
-            HeaderText: DateTimeOffset.Now.ToString("HH:mm")));
+            HeaderText: ownCreated.ToLocalTime().ToString("HH:mm"))
+        {
+            CreatedUtc = ownCreated,
+            LocalDate = ownCreated.ToLocalTime().Date,
+        });
+
+        // Date separators: label for a new day (no-op when the last
+        // rendered item is already this day).
+        int last = _messages.Count - 1;
+        InsertSeparatorIfNeeded(last, _messages[last].LocalDate);
 
         MessagesList.ScrollIntoView(_messages[^1]);
     }
