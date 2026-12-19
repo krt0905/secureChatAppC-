@@ -37,3 +37,19 @@ project.nuget.cache
 ## OS generated files
 .DS_Store
 Thumbs.db
+
+# test queries
+*.sql
+
+# log files, text files
+*.log
+*.txt
+
+# export code-base script
+export-codebase.ps1
+
+# agents
+agents/
+
+# server runtime upload data
+server-storage/
