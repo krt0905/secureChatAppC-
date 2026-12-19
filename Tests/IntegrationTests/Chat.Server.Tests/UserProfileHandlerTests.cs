@@ -1,6 +1,8 @@
 using System.Text.Json;
 using Chat.Protocol;
 using Chat.Server;
+using Chat.Server.Core.Auth;
+using Chat.Server.Core.Friends;
 using Chat.Server.Core.Profiles;
 using Chat.Server.Handlers;
 using Microsoft.Extensions.DependencyInjection;
@@ -18,6 +20,8 @@ public class UserProfileHandlerTests : IDisposable
 {
     private readonly ServiceProvider _provider;
     private readonly FakeUserProfileRepository _fakeProfiles;
+    private readonly FakeProfileFriendRepository _fakeFriends = new();
+    private readonly FakeProfileAccountRepository _fakeAccounts = new();
 
     public UserProfileHandlerTests()
     {
@@ -26,6 +30,8 @@ public class UserProfileHandlerTests : IDisposable
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddSingleton<IUserProfileRepository>(_fakeProfiles);
+        services.AddSingleton<IFriendRepository>(_fakeFriends);
+        services.AddSingleton<IAccountRepository>(_fakeAccounts);
         services.AddSingleton<UserProfileMessageHandler>();
 
         _provider = services.BuildServiceProvider();
@@ -125,6 +131,9 @@ public class UserProfileHandlerTests : IDisposable
     {
         _fakeProfiles.Profiles["bob"] = new UserProfileRecord(
             2, "bob", "Bob B", null, null);
+        // The visibility check resolves the caller's account id.
+        _fakeAccounts.Accounts["alice"] = new AccountRecord(
+            1, "alice", "ALICE", [], [], 600_000);
 
         var context = new FakeMessageContext();
         context.TrySetAuthenticated("alice");
@@ -465,6 +474,132 @@ internal sealed class FakeUserProfileRepository : IUserProfileRepository
     {
         return Task.FromResult(Settings.TryGetValue(userId, out var s)
             ? s
+            : null);
+    }
+
+    /// <summary>Biology task: in-memory full-row biology replace.</summary>
+    public Task<bool> UpdateBiologyAsync(
+        long userId,
+        DateOnly? birthDate,
+        string? gender,
+        string? address,
+        string? phoneNumber,
+        bool shareBioWithFriends,
+        CancellationToken cancellationToken = default)
+    {
+        var match = Profiles.Values
+            .FirstOrDefault(p => p.UserId == userId);
+
+        if (match is null)
+            return Task.FromResult(false);
+
+        Profiles[match.Username] = match with
+        {
+            BirthDate = birthDate,
+            Gender = gender,
+            Address = address,
+            PhoneNumber = phoneNumber,
+            ShareBioWithFriends = shareBioWithFriends
+        };
+
+        return Task.FromResult(true);
+    }
+}
+
+/// <summary>
+/// Biology task: minimal IFriendRepository fake for the profile
+/// handler's friends-only visibility check.
+/// </summary>
+internal sealed class FakeProfileFriendRepository : IFriendRepository
+{
+    /// <summary>Canonical (min, max) id pairs that are accepted friends.</summary>
+    public HashSet<(long, long)> FriendPairs { get; } = new();
+
+    public Task<bool> AreFriendsAsync(
+        long userId1, long userId2,
+        CancellationToken cancellationToken = default)
+    {
+        long id1 = Math.Min(userId1, userId2);
+        long id2 = Math.Max(userId1, userId2);
+        return Task.FromResult(FriendPairs.Contains((id1, id2)));
+    }
+
+    public Task<FriendRequestSendStatus> SendRequestAsync(
+        long senderId, long receiverId,
+        CancellationToken cancellationToken = default)
+        => throw new NotSupportedException();
+
+    public Task<IReadOnlyList<FriendRequestSummary>> ListIncomingAsync(
+        long receiverId, CancellationToken cancellationToken = default)
+        => Task.FromResult<IReadOnlyList<FriendRequestSummary>>([]);
+
+    public Task<IReadOnlyList<FriendRequestSummary>> ListOutgoingAsync(
+        long senderId, CancellationToken cancellationToken = default)
+        => Task.FromResult<IReadOnlyList<FriendRequestSummary>>([]);
+
+    public Task<FriendRequestRespondStatus> AcceptRequestAsync(
+        long requestId, long receiverId,
+        CancellationToken cancellationToken = default)
+        => throw new NotSupportedException();
+
+    public Task<FriendRequestRespondStatus> RejectRequestAsync(
+        long requestId, long receiverId,
+        CancellationToken cancellationToken = default)
+        => throw new NotSupportedException();
+
+    public Task<IReadOnlyList<FriendSummary>> ListFriendsAsync(
+        long userId, CancellationToken cancellationToken = default)
+        => Task.FromResult<IReadOnlyList<FriendSummary>>([]);
+
+    public Task<bool> RemoveFriendAsync(
+        long userId, long friendId,
+        CancellationToken cancellationToken = default)
+        => Task.FromResult(false);
+
+    public Task<BlockUserStatus> BlockUserAsync(
+        long blockerId, long blockedId,
+        CancellationToken cancellationToken = default)
+        => throw new NotSupportedException();
+
+    public Task<UnblockUserStatus> UnblockUserAsync(
+        long blockerId, long blockedId,
+        CancellationToken cancellationToken = default)
+        => Task.FromResult(UnblockUserStatus.NotFound);
+
+    public Task<IReadOnlyList<BlockedUserSummary>> ListBlockedUsersAsync(
+        long blockerId, CancellationToken cancellationToken = default)
+        => Task.FromResult<IReadOnlyList<BlockedUserSummary>>([]);
+
+    public Task<bool> IsBlockedAsync(
+        long blockerId, long blockedId,
+        CancellationToken cancellationToken = default)
+        => Task.FromResult(false);
+}
+
+/// <summary>
+/// Biology task: minimal IAccountRepository fake resolving the
+/// caller's account id for the visibility check.
+/// </summary>
+internal sealed class FakeProfileAccountRepository : IAccountRepository
+{
+    public Dictionary<string, AccountRecord> Accounts { get; } =
+        new(StringComparer.OrdinalIgnoreCase);
+
+    public Task<bool> RegisterAsync(
+        string username, string password, PasswordHasher hasher,
+        CancellationToken cancellationToken = default)
+    {
+        Accounts[username] = new AccountRecord(
+            Accounts.Count + 1, username,
+            username.Trim().ToUpperInvariant(), [], [], 600_000);
+        return Task.FromResult(true);
+    }
+
+    public Task<AccountRecord?> FindByUsernameAsync(
+        string username, CancellationToken cancellationToken = default)
+    {
+        return Task.FromResult(Accounts.TryGetValue(username, out var a)
+            ? a
             : null);
     }
 }
