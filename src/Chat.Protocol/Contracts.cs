@@ -411,7 +411,12 @@ public static class Contracts
         // CALLER's own reaction (null when none). Null Counts = the
         // message carries no reactions.
         IReadOnlyList<ReactionCountItem>? ReactionCounts = null,
-        string? MyReaction = null);
+        string? MyReaction = null,
+        // M7-02: additive, wire-compatible recall marker. When true
+        // the server has ALREADY withheld the original content: Text
+        // is empty, no attachment metadata is returned, and the
+        // client must render the neutral recalled placeholder.
+        bool Recalled = false);
 
     /// <summary>Payload for "private.history_result". Messages are
     /// ordered oldest → newest within the page (same convention as
@@ -1030,7 +1035,10 @@ public static class Contracts
         // CALLER's own reaction (null when none). Null Counts = the
         // message carries no reactions.
         IReadOnlyList<ReactionCountItem>? ReactionCounts = null,
-        string? MyReaction = null);
+        string? MyReaction = null,
+        // M7-02: additive, wire-compatible recall marker (same
+        // semantics as on PrivateMessageItem).
+        bool Recalled = false);
 
     /// <summary>Payload for "groups.history_result". Messages are
     /// ordered oldest → newest within the page (same convention as
@@ -1537,6 +1545,91 @@ public static class Contracts
         /// <summary>The target message does not exist (or is not
         /// visible to the caller) — one generic code.</summary>
         public const string MessageNotFound = "message_not_found";
+
+        /// <summary>Transient storage failure — the caller may
+        /// retry.</summary>
+        public const string Unavailable = "unavailable";
+    }
+
+    // ------------------------------------------------------------------
+    // Message deletion (M7-02)
+    // ------------------------------------------------------------------
+
+    /// <summary>Payload for "messages.delete" — a BATCH deletion request
+    /// (M7-02). Mode "for_me" hides every listed message for the CALLER
+    /// only (per-user rows; never pushed to other accounts). Mode
+    /// "for_everyone" recalls every listed message in place — allowed
+    /// ONLY when every target was sent by the caller (mixed-owner batches
+    /// are rejected atomically, never downgraded). MessageIds are
+    /// deduplicated server-side; the batch size is bounded.</summary>
+    public sealed record MessagesDeleteRequest(
+        long ConversationId,
+        IReadOnlyList<long> MessageIds,
+        string Mode);
+
+    /// <summary>Payload for "messages.delete_result" — the single
+    /// solicited response to messages.delete. On success DeletedIds
+    /// carries the DEDUPLICATED ids actually applied (a repeated,
+    /// already-applied deletion returns them again — retries are safe
+    /// and idempotent). On failure it is empty and nothing was changed
+    /// (batch atomicity).</summary>
+    public sealed record MessagesDeleteResult(
+        bool Success,
+        string ErrorCode,
+        string Message,
+        long ConversationId,
+        string Mode,
+        IReadOnlyList<long> DeletedIds);
+
+    /// <summary>Payload for "messages.deleted" — the UNSOLICITED
+    /// server-push event sent to ONLINE authorized viewers after a
+    /// successful RECALL commit (delete-for-me is never pushed — it is
+    /// account-private). RequestId is empty. Recipients replace the
+    /// message row in place with the recalled placeholder using
+    /// MessageId; the sender's other sessions receive the same event.</summary>
+    public sealed record MessageDeletedEvent(
+        long MessageId,
+        long ConversationId,
+        bool IsGroup,
+        long SenderAccountId);
+
+    /// <summary>Outcome codes for message deletion (M7-02). Generic
+    /// codes only — no enumeration of other users' conversations or
+    /// messages.</summary>
+    public static class MessageDeleteStatus
+    {
+        /// <summary>The deletion (hide or recall) was applied.</summary>
+        public const string Ok = "ok";
+
+        /// <summary>Authentication required.</summary>
+        public const string Unauthorized = "unauthorized";
+
+        /// <summary>Malformed request payload (non-positive ids, empty or
+        /// oversized batch, unknown mode, duplicates in the raw list are
+        /// fine — they are deduplicated, but the deduplicated batch must
+        /// still respect the size bound).</summary>
+        public const string InvalidRequest = "invalid_request";
+
+        /// <summary>The conversation does not exist, is of the wrong
+        /// type, or is soft-deleted (one generic code — no
+        /// enumeration).</summary>
+        public const string ConversationNotFound = "conversation_not_found";
+
+        /// <summary>The caller has no ACTIVE membership, is banned, or at
+        /// least one target is outside the caller's authorized visible
+        /// range — one generic code, no disclosure of which target or
+        /// why. The WHOLE batch is rejected (atomicity).</summary>
+        public const string NotMember = "not_member";
+
+        /// <summary>At least one target message does not exist (or is not
+        /// visible to the caller) — one generic code. The WHOLE batch is
+        /// rejected (atomicity).</summary>
+        public const string MessageNotFound = "message_not_found";
+
+        /// <summary>A "for_everyone" batch contains at least one message
+        /// NOT sent by the caller. The whole batch is rejected — the
+        /// server never silently downgrades to "for_me".</summary>
+        public const string Forbidden = "forbidden";
 
         /// <summary>Transient storage failure — the caller may
         /// retry.</summary>
