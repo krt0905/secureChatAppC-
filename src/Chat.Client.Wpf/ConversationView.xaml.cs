@@ -2703,6 +2703,14 @@ public partial class ConversationView : UserControl
         const double pickerWidth = 320;
         const double pickerHeight = 300;
 
+        // Shared grid width: derived from the EMOJI TILE sizing, not
+        // from the tab labels or the popup — the tab strip and the
+        // emoji tile grid share these exact left/right edges (the
+        // grid's vertical scrollbar sits OUTSIDE this width).
+        const double emojiTileSize = 24.0;   // matches the item template image
+        const int emojiColumnCount = 12;     // tiles per row in the grid
+        const double sharedGridWidth = emojiColumnCount * emojiTileSize;
+
         var searchBox = new System.Windows.Controls.TextBox
         {
             Margin = new Thickness(6, 6, 6, 4),
@@ -2713,29 +2721,26 @@ public partial class ConversationView : UserControl
         searchBox.SetValue(System.Windows.Automation.AutomationProperties.NameProperty,
             "Tìm emoji");
 
-        // ---- Tab header row: [<] [scrollable tabs] [>] -------------
-        // The arrows live OUTSIDE the scrolling header so they stay
-        // clickable while the tabs scroll underneath them.
+        // ---- Tab strip: scrollable row + its own horizontal
+        // scrollbar (the overflow control) ---------------------------
+        // Only the tab strip lives inside this ScrollViewer;
+        // HorizontalScrollBarVisibility=Auto shows the scrollbar
+        // directly below the tab labels whenever tabs overflow, and
+        // the user can DRAG it to reach hidden tabs (including "Cờ").
+        // Vertical scrolling is disabled — the strip never wraps.
         var tabsHost = new System.Windows.Controls.ScrollViewer
         {
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
             VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            Margin = new Thickness(0, 0, 0, 2),
+            // Same width as the emoji tile grid (excluding the grid's
+            // vertical scrollbar); left-aligned so both edges line up.
+            Width = sharedGridWidth,
+            HorizontalAlignment = HorizontalAlignment.Left,
         };
 
         var tabsPanel = new StackPanel { Orientation = Orientation.Horizontal };
 
         tabsHost.Content = tabsPanel;
-
-        var leftArrow = CreateTabArrowButton("<", isLeft: true);
-        var rightArrow = CreateTabArrowButton(">", isLeft: false);
-
-        var tabHeader = new System.Windows.Controls.DockPanel();
-        System.Windows.Controls.DockPanel.SetDock(leftArrow, Dock.Left);
-        System.Windows.Controls.DockPanel.SetDock(rightArrow, Dock.Right);
-        tabHeader.Children.Add(leftArrow);
-        tabHeader.Children.Add(rightArrow);
-        tabHeader.Children.Add(tabsHost);
 
         // ---- Emoji grid: ONLY the active category ------------------
         var categoryList = new System.Windows.Controls.ListBox
@@ -2765,8 +2770,9 @@ public partial class ConversationView : UserControl
         // Emoji grid: a uniformly sized wrap grid so the picker stays
         // compact. Vertical scrolling stays INSIDE this list; each
         // category is its own item source, so scrolling can never
-        // continue into the next category.
-        categoryList.ItemsPanel = ItemsPanelTemplateForGrid();
+        // continue into the next category. The tile size matches the
+        // shared width math above (12 columns × 24 DIP).
+        categoryList.ItemsPanel = ItemsPanelTemplateForGrid(emojiTileSize);
 
         // ---- State --------------------------------------------------
         // The active category tab (null while a search is showing).
@@ -2839,46 +2845,6 @@ public partial class ConversationView : UserControl
                 button.BringIntoView();
         }
 
-        // Recalculates tab overflow: shows "<" only while tabs are
-        // hidden to the LEFT, ">" only while tabs are hidden to the
-        // RIGHT. Never wraps, never widens the popup.
-        void UpdateTabOverflow()
-        {
-            double viewport = tabsHost.ViewportWidth;
-            double extent = tabsHost.ExtentWidth;
-            double offset = tabsHost.HorizontalOffset;
-
-            bool hiddenLeft = offset > 0.5;
-            bool hiddenRight = offset + viewport < extent - 0.5;
-
-            leftArrow.Visibility = hiddenLeft
-                ? Visibility.Visible
-                : Visibility.Collapsed;
-            rightArrow.Visibility = hiddenRight
-                ? Visibility.Visible
-                : Visibility.Collapsed;
-        }
-
-        tabsHost.ScrollChanged += (_, _) => UpdateTabOverflow();
-        tabsHost.SizeChanged += (_, _) => UpdateTabOverflow();
-
-        leftArrow.MouseLeftButtonUp += (_, _) =>
-        {
-            // Reveal the tabs hidden to the left; the selection is
-            // untouched so the user can return to the first tab.
-            tabsHost.ScrollToHorizontalOffset(
-                Math.Max(0, tabsHost.HorizontalOffset - tabsHost.ViewportWidth));
-        };
-
-        rightArrow.MouseLeftButtonUp += (_, _) =>
-        {
-            // Reveal the next tabs to the right; the selection is
-            // untouched so "Cờ" stays reachable without deselecting.
-            tabsHost.ScrollToHorizontalOffset(
-                Math.Min(tabsHost.ExtentWidth,
-                    tabsHost.HorizontalOffset + tabsHost.ViewportWidth));
-        };
-
         // Build one tab per catalog group (EmojiCatalog.Groups order).
         foreach (string group in EmojiCatalog.Groups)
         {
@@ -2919,7 +2885,6 @@ public partial class ConversationView : UserControl
                 activeCategory = captured;
                 HighlightTab(captured);
                 ApplyItemsSource();
-                UpdateTabOverflow();
             };
 
             tabButtons[group] = tab;
@@ -2968,7 +2933,7 @@ public partial class ConversationView : UserControl
 
         var panel = new System.Windows.Controls.StackPanel();
         panel.Children.Add(searchBox);
-        panel.Children.Add(tabHeader);
+        panel.Children.Add(tabsHost);
         panel.Children.Add(categoryList);
 
         card.Child = panel;
@@ -2980,38 +2945,6 @@ public partial class ConversationView : UserControl
         // Focus the search box so typing filters immediately; Escape
         // still reaches the card's KeyDown (bubbling from the box).
         searchBox.Focus();
-    }
-
-    /// <summary>M7-01 (category tabs): the "<"/">" overflow arrow —
-    /// a compact clickable chevron docked outside the scrolling tab
-    /// header. Visibility is managed by <c>UpdateTabOverflow</c>.</summary>
-    private static System.Windows.Controls.Border CreateTabArrowButton(
-        string glyph, bool isLeft)
-    {
-        var arrow = new System.Windows.Controls.Border
-        {
-            CornerRadius = new CornerRadius(4),
-            Padding = new Thickness(4, 2, 4, 2),
-            Margin = isLeft ? new Thickness(6, 0, 1, 0) : new Thickness(1, 0, 6, 0),
-            Cursor = Cursors.Hand,
-            VerticalAlignment = VerticalAlignment.Center,
-            Background = System.Windows.Media.Brushes.Transparent,
-            Child = new System.Windows.Controls.TextBlock
-            {
-                Text = glyph,
-                FontSize = 12,
-                FontWeight = FontWeights.Bold,
-                Foreground = new System.Windows.Media.SolidColorBrush(
-                    System.Windows.Media.Color.FromRgb(0x5F, 0x6B, 0x7A)),
-                VerticalAlignment = VerticalAlignment.Center,
-            },
-            Visibility = Visibility.Collapsed,
-        };
-
-        arrow.SetValue(System.Windows.Automation.AutomationProperties.NameProperty,
-            isLeft ? "Xem tab bên trái" : "Xem tab bên phải");
-
-        return arrow;
     }
 
     /// <summary>M7-01 (full catalog): the emoji item template — a
@@ -3044,13 +2977,18 @@ public partial class ConversationView : UserControl
     }
 
     /// <summary>M7-01 (full catalog): the emoji items panel — a
-    /// uniformly sized wrap grid so the picker stays compact.</summary>
-    private static System.Windows.Controls.ItemsPanelTemplate ItemsPanelTemplateForGrid()
+    /// uniformly sized wrap grid so the picker stays compact. The
+    /// tile size is the SAME constant the tab strip width is derived
+    /// from, so the strip and the grid share their edges.</summary>
+    private static System.Windows.Controls.ItemsPanelTemplate ItemsPanelTemplateForGrid(
+        double tileSize)
     {
-        const string xaml =
+        string xaml =
             "<ItemsPanelTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation'"
             + " xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml'>"
-            + "<WrapPanel/></ItemsPanelTemplate>";
+            + $"<WrapPanel ItemWidth='{tileSize.ToString(System.Globalization.CultureInfo.InvariantCulture)}'"
+            + $" ItemHeight='{tileSize.ToString(System.Globalization.CultureInfo.InvariantCulture)}'/>"
+            + "</ItemsPanelTemplate>";
 
         return (System.Windows.Controls.ItemsPanelTemplate)System.Windows.Markup.XamlReader.Parse(xaml);
     }
