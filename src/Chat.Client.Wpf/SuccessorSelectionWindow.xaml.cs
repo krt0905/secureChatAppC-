@@ -189,12 +189,21 @@ public partial class SuccessorSelectionWindow : Window
                     continue;
                 }
 
-                _candidates.Add(new SuccessorCandidateRow(
+                var row = new SuccessorCandidateRow(
                     m.Username,
                     string.IsNullOrWhiteSpace(m.DisplayName)
                         ? m.Username
                         : m.DisplayName,
-                    m.Online));
+                    m.Online);
+
+                // Delayed-Confirm fix: the row's IsSelected change is
+                // the SINGLE selection state — it drives the radio
+                // (TwoWay binding), the row highlight and Confirm
+                // enablement IMMEDIATELY, no matter whether the user
+                // clicked the row body or the radio itself.
+                row.PropertyChanged += Candidate_SelectionChanged;
+
+                _candidates.Add(row);
             }
 
             if (_candidates.Count == 0)
@@ -213,19 +222,62 @@ public partial class SuccessorSelectionWindow : Window
         }
     }
 
+    /// <summary>Delayed-Confirm fix — ROOT CAUSE: Confirm's
+    /// IsEnabled was only set by the row-body MouseLeftButtonDown
+    /// handler. Clicking the RADIO directly never reached that
+    /// handler (RadioButton/ButtonBase handles the mouse down and
+    /// marks it handled before it bubbles to the row Grid), so the
+    /// radio checked, the binding updated IsSelected — but Confirm
+    /// stayed disabled and the ListBox highlight stayed on the
+    /// previously clicked row (checked radio ≠ highlighted row).
+    /// The user's "5–10 s" was them re-clicking until a row-body
+    /// click finally enabled Confirm.
+    ///
+    /// Now EVERY selection change flows through this handler: the
+    /// row that became selected clears the others, syncs the
+    /// ListBox highlight to itself (highlight always agrees with
+    /// the checked radio) and enables Confirm synchronously — no
+    /// server request, timer, focus change or CommandManager requery
+    /// involved. Deselection events (false) are ignored: the radio
+    /// group's automatic uncheck of the previous row must never
+    /// disable Confirm while a new row is being selected.</summary>
+    private void Candidate_SelectionChanged(
+        object? sender,
+        System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName != nameof(SuccessorCandidateRow.IsSelected) ||
+            sender is not SuccessorCandidateRow row ||
+            !row.IsSelected)
+        {
+            return;
+        }
+
+        // Exactly ONE successor: clear every other row.
+        foreach (SuccessorCandidateRow other in _candidates)
+        {
+            if (!ReferenceEquals(other, row) && other.IsSelected)
+            {
+                other.IsSelected = false;
+            }
+        }
+
+        // Row highlight agrees with the checked radio.
+        if (!ReferenceEquals(MembersList.SelectedItem, row))
+        {
+            MembersList.SelectedItem = row;
+        }
+
+        ConfirmButton.IsEnabled = true;
+    }
+
     private void Row_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
         if (sender is FrameworkElement { DataContext: SuccessorCandidateRow row })
         {
-            // Single selection: clear every other row first.
-            foreach (SuccessorCandidateRow other in _candidates)
-            {
-                if (!ReferenceEquals(other, row))
-                    other.IsSelected = false;
-            }
-
+            // Single selection state — the PropertyChanged handler
+            // above performs the clearing, highlight sync and Confirm
+            // enablement.
             row.IsSelected = true;
-            ConfirmButton.IsEnabled = true;
         }
     }
 
