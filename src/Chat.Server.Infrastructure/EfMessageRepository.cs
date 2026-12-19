@@ -4,10 +4,6 @@ using Chat.Server.Core.Auth;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 
-// FormattableStringFactory (dynamic SQL parameter lists for the
-// bounded, validated deletion batch).
-using System.Runtime.CompilerServices;
-
 namespace Chat.Server.Infrastructure;
 
 /// <summary>
@@ -1864,26 +1860,24 @@ public sealed class EfMessageRepository : IMessageRepository
                 // caller). ON CONFLICT DO NOTHING — an already-hidden
                 // target is a no-op (idempotent retry). The shared
                 // message, reactions and attachments are untouched.
-                // The id list is interpolated as a parameter list
-                // (ids are longs from a bounded, validated batch —
-                // never raw strings).
-                var idParams = ids.Select((id, i) =>
-                    (Placeholder: FormattableString.Invariant($"{{{i}}}"), Value: id)).ToList();
-
-                var idPlaceholders = string.Join(", ",
-                    idParams.Select(p => p.Placeholder));
-
-                var sql = FormattableStringFactory.Create(                    $@"
+                //
+                // M7-02 (P0 fix): the previous construction reused
+                // FormattableString placeholder indexes {0}/{1} for
+                // BOTH (accountId, now) AND the id list, so the IN
+                // clause bound the user id and the timestamp as
+                // message ids (PostgreSQL: 42883 operator does not
+                // exist: bigint = timestamp with time zone) and the
+                // real id parameters were never referenced. The batch
+                // is now passed as ONE typed bigint[] parameter
+                // matched with = ANY(@ids) — no placeholder-index
+                // arithmetic, no string concatenation of values.
+                await context.Database.ExecuteSqlAsync($@"
                     INSERT INTO message_deletions (message_id, user_id, deleted_at)
-                    SELECT m.""Id"", {{0}}, {{1}}
+                    SELECT m.""Id"", {accountId}, {now}
                     FROM messages m
-                    WHERE m.""Id"" IN ({idPlaceholders})
+                    WHERE m.""Id"" = ANY({ids.ToArray()})
                     ON CONFLICT (message_id, user_id) DO NOTHING",
-                    new object[2] { accountId, now }
-                        .Concat(idParams.Select(p => (object)p.Value))
-                        .ToArray());
-
-                await context.Database.ExecuteSqlAsync(sql, cancellationToken);
+                    cancellationToken);
             }
 
             await transaction.CommitAsync(cancellationToken);
