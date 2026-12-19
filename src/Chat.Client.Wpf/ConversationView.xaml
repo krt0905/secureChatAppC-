@@ -191,6 +191,7 @@
                                           Focusable="False"
                                           VerticalAlignment="Center"
                                           Margin="8,0"
+                                          Visibility="Collapsed"
                                           AutomationProperties.AutomationId="MessageSelectionIndicator">
                                     <CheckBox.Style>
                                         <Style TargetType="CheckBox">
@@ -222,10 +223,23 @@
                                                 </Setter.Value>
                                             </Setter>
                                             <Style.Triggers>
-                                                <!-- Indicators exist ONLY in
-                                                     selection mode; ineligible
-                                                     rows never show one. -->
-                                                <DataTrigger Binding="{Binding IsSelected}" Value="False">
+                                                <!-- M7-02 (visibility fix): the
+                                                     indicator is Collapsed by
+                                                     DEFAULT (normal chat mode
+                                                     shows nothing and reserves
+                                                     no space). IsSelected is
+                                                     the per-row mirror of
+                                                     (selection mode active AND
+                                                     row eligible), maintained by
+                                                     RefreshSelectionVisuals — so
+                                                     Visible here means BOTH
+                                                     conditions hold. The previous
+                                                     trigger was inverted
+                                                     (False → Visible), which kept
+                                                     every unselected row's
+                                                     indicator on screen even in
+                                                     normal mode. -->
+                                                <DataTrigger Binding="{Binding IsSelected}" Value="True">
                                                     <Setter Property="Visibility" Value="Visible"/>
                                                 </DataTrigger>
                                             </Style.Triggers>
