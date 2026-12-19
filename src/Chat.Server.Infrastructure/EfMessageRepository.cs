@@ -1,3 +1,4 @@
+using Chat.Protocol;
 using Chat.Server.Core;
 using Chat.Server.Core.Auth;
 using Microsoft.EntityFrameworkCore;
@@ -1450,10 +1451,39 @@ public sealed class EfMessageRepository : IMessageRepository
     // M7-01: message reactions
     // ------------------------------------------------------------------
 
-    /// <summary>The approved 6-emoji picker set (M7-01). The server
-    /// accepts ONLY these — anything else is invalid_request.</summary>
-    public static readonly string[] AllowedReactionEmojis =
+    /// <summary>The legacy 6-emoji picker order (M7-01). These six
+    /// keep their original summary ordering so existing clients and
+    /// stored rows render exactly as before; every other catalog
+    /// emoji follows in CLDR catalog order.</summary>
+    public static readonly string[] LegacyReactionEmojis =
         { "👍", "❤️", "😂", "😮", "😢", "😡" };
+
+    /// <summary>Catalog position of each supported reaction id —
+    /// used to order summary counts deterministically (legacy six
+    /// first, then CLDR catalog order; unknown ids sort last).</summary>
+    private static readonly Dictionary<string, int> ReactionOrder =
+        BuildReactionOrder();
+
+    private static Dictionary<string, int> BuildReactionOrder()
+    {
+        var order = new Dictionary<string, int>(StringComparer.Ordinal);
+
+        for (int i = 0; i < LegacyReactionEmojis.Length; i++)
+            order[LegacyReactionEmojis[i]] = i;
+
+        foreach (EmojiCatalog.EmojiEntry entry in EmojiCatalog.Entries)
+            if (!order.ContainsKey(entry.ReactionId))
+                order[entry.ReactionId] = order.Count;
+
+        return order;
+    }
+
+    /// <summary>True when <paramref name="emoji"/> is a supported
+    /// catalog reaction (exact, case-sensitive match of the canonical
+    /// character sequence — skin tones, flags and ZWJ sequences are
+    /// distinct reactions, never collapsed).</summary>
+    public static bool IsReactionSupported(string? emoji)
+        => EmojiCatalog.IsSupported(emoji);
 
     /// <inheritdoc />
     public async Task<ReactionSetStatus> SetReactionAsync(
@@ -1469,8 +1499,10 @@ public sealed class EfMessageRepository : IMessageRepository
 
         // Defense in depth: the handler validates the emoji first
         // (invalid_request); the repository never persists anything
-        // outside the approved set.
-        if (desired is not null && !AllowedReactionEmojis.Contains(desired))
+        // outside the packaged catalog. Whole sequences are matched
+        // exactly — no per-character handling, no normalization
+        // beyond the catalog's own canonical form.
+        if (desired is not null && !IsReactionSupported(desired))
             return ReactionSetStatus.Failed;
 
         await using var context =
@@ -1620,10 +1652,15 @@ public sealed class EfMessageRepository : IMessageRepository
 
         foreach (var group in rows.GroupBy(r => r.MessageId))
         {
-            var counts = AllowedReactionEmojis
-                .Select(e => new ReactionCountEntry(
-                    e, group.Count(r => r.Emoji == e)))
-                .Where(c => c.Count > 0)
+            // Counts for the emojis actually present, ordered legacy
+            // six first then CLDR catalog order (unknown ids last) —
+            // never a scan of all 3,781 catalog entries per message.
+            var counts = group
+                .GroupBy(r => r.Emoji)
+                .Select(g => new ReactionCountEntry(g.Key, g.Count()))
+                .OrderBy(c => ReactionOrder.TryGetValue(
+                    c.Emoji, out int i) ? i : int.MaxValue)
+                .ThenBy(c => c.Emoji, StringComparer.Ordinal)
                 .ToList();
 
             string? viewerEmoji = group
