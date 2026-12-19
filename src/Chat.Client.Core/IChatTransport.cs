@@ -75,6 +75,22 @@ public interface IChatTransport : IAsyncDisposable
         CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Sends users.update_profile with the biology section (birth
+    /// date dd/MM/yyyy, gender, address, phone, share-with-friends
+    /// flag) and awaits the correlated users.profile_result (15 s
+    /// timeout). Only the caller's own profile is ever addressed;
+    /// null fields mean "unchanged". Biology task.
+    /// </summary>
+    Task<Contracts.UsersProfileResult> UpdateBiologyAsync(
+        string displayName,
+        string? birthDate,
+        string? gender,
+        string? address,
+        string? phoneNumber,
+        bool shareBioWithFriends,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Sends users.search and awaits the correlated
     /// users.search_result (15 s timeout). M4-T1. Returns public
     /// data only (username, display name, avatar reference); the
