@@ -244,13 +244,22 @@ public partial class ChatWindow : Window
                         string messageType =
                             ReadString(message.Payload, "messageType") ?? "TEXT";
 
+                        // M7-03: the push carries the server's persisted
+                        // creation timestamp — pass it through so the
+                        // rendered row (and SYSTEM event prefix) uses the
+                        // event time, not the client receive time.
+                        DateTimeOffset createdAtUtc =
+                            ReadDateTimeOffset(message.Payload, "createdAtUtc")
+                                ?? DateTimeOffset.Now;
+
                         if (_activeConversationId.HasValue &&
                             conversationId == _activeConversationId &&
                             !_activeIsGroup)
                         {
                             Conversation.HandleLiveMessage(
                                 conversationId, messageId ?? 0,
-                                sender, text, messageType, senderDisplayName);
+                                sender, text, messageType, senderDisplayName,
+                                createdAtUtc);
                         }
                         else
                         {
@@ -279,13 +288,22 @@ public partial class ChatWindow : Window
                         string messageType =
                             ReadString(message.Payload, "messageType") ?? "TEXT";
 
+                        // M7-03: the push carries the server's persisted
+                        // creation timestamp — pass it through so the
+                        // rendered row (and SYSTEM event prefix) uses the
+                        // event time, not the client receive time.
+                        DateTimeOffset createdAtUtc =
+                            ReadDateTimeOffset(message.Payload, "createdAtUtc")
+                                ?? DateTimeOffset.Now;
+
                         if (_activeConversationId.HasValue &&
                             conversationId == _activeConversationId &&
                             _activeIsGroup)
                         {
                             Conversation.HandleLiveMessage(
                                 conversationId, messageId ?? 0,
-                                sender, text, messageType, senderDisplayName);
+                                sender, text, messageType, senderDisplayName,
+                                createdAtUtc);
                         }
                         else
                         {
@@ -1153,6 +1171,18 @@ public partial class ChatWindow : Window
                value.TryGetInt32(out int result)
             ? result
             : 0;
+    }
+
+    /// <summary>M7-03: reads a timestamp property (push creation
+    /// time). JSON timestamps deserialize as ISO-8601 strings.</summary>
+    private static DateTimeOffset? ReadDateTimeOffset(
+        JsonElement payload, string name)
+    {
+        return payload.TryGetProperty(name, out var value) &&
+               value.ValueKind == JsonValueKind.String &&
+               value.TryGetDateTimeOffset(out DateTimeOffset result)
+            ? result
+            : null;
     }
 
     protected override async void OnClosed(EventArgs e)
