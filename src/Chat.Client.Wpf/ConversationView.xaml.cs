@@ -2750,13 +2750,26 @@ public partial class ConversationView : UserControl
 
         tabsHost.Content = tabsPanel;
 
-        // M7-01 (thin scrollbars): the picker-scoped ScrollBar style
-        // (4 DIP, rounded thumb, no arrows) is attached to the picker
-        // panel's Resources ONLY — global app scrollbar styles are
-        // untouched. Both ScrollViewers (tab strip + emoji grid)
-        // inherit it through the visual tree.
+        // M7-01 (thin scrollbars, regression fix): orientation-
+        // SPECIFIC styles applied explicitly to the realized ScrollBar
+        // instances. The previous single style set Width=4 on every
+        // ScrollBar and hard-coded a vertical Track, which squeezed
+        // the tab strip's horizontal scrollbar into a 4 DIP wide
+        // sliver with a vertical (non-functional) Track — it visually
+        // disappeared. Vertical style → emoji grid scrollbar (4 DIP
+        // wide); horizontal style → tab strip scrollbar (4 DIP tall).
+        // Global app scrollbar styles are untouched.
         var pickerPanel = new System.Windows.Controls.StackPanel();
-        pickerPanel.Resources.Add(typeof(System.Windows.Controls.Primitives.ScrollBar), CreateThinScrollBarStyle());
+        var thinVertical = EmojiPickerScrollBarStyles.CreateVertical();
+        var thinHorizontal = EmojiPickerScrollBarStyles.CreateHorizontal();
+
+        // Templates (and the ScrollViewers' internal ScrollBars) are
+        // realized after layout, so the styles are assigned on Loaded.
+        void ApplyThinScrollBars(object sender, RoutedEventArgs args)
+        {
+            EmojiPickerScrollBarStyles.Apply(
+                pickerPanel, thinVertical, thinHorizontal);
+        }
 
         // ---- Emoji grid: ONLY the active category ------------------
         var categoryList = new System.Windows.Controls.ListBox
@@ -2952,6 +2965,11 @@ public partial class ConversationView : UserControl
         panel.Children.Add(tabsHost);
         panel.Children.Add(categoryList);
 
+        // Assign the thin styles once the internal ScrollBars exist
+        // (first layout), and again whenever the popup re-opens —
+        // template realization timing differs between the two.
+        panel.Loaded += ApplyThinScrollBars;
+
         card.Child = panel;
 
         // Default tab: "Biểu cảm" (first catalog group), grid at top.
@@ -2997,63 +3015,6 @@ public partial class ConversationView : UserControl
             });
 
         return new System.Windows.DataTemplate { VisualTree = imageFactory };
-    }
-
-    /// <summary>M7-01 (thin scrollbars): a picker-scoped ScrollBar
-    /// style — 4 DIP thick, rounded thumb, no arrow buttons, subtle
-    /// track. Thumb is light gray, darker on hover and while dragged.
-    /// Colors are mid-tone so they stay visible on both light and
-    /// dark surfaces. Applied ONLY to the emoji picker's panel
-    /// resources; the rest of the app keeps the default scrollbars.
-    /// The template is parsed from XAML (same pattern as the grid's
-    /// ItemsPanelTemplate) because Track/Thumb wiring needs the
-    /// named PART_Track contract, which a code-built factory tree
-    /// cannot express for both orientations.</summary>
-    private static System.Windows.Style CreateThinScrollBarStyle()
-    {
-        const string xaml =
-            "<Style xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation'"
-            + " xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml'"
-            + " TargetType='{x:Type ScrollBar}'>"
-            + "  <Setter Property='Background' Value='Transparent'/>"
-            + "  <Setter Property='Width' Value='4'/>"
-            + "  <Setter Property='Template'>"
-            + "   <Setter.Value>"
-            + "    <ControlTemplate TargetType='{x:Type ScrollBar}'>"
-            + "     <Grid Background='Transparent'>"
-            + "      <Track x:Name='PART_Track' IsDirectionReversed='True'>"
-            + "       <Track.DecreaseRepeatButton>"
-            + "        <RepeatButton Command='ScrollBar.PageUpCommand' Opacity='0' Focusable='False'/>"
-            + "       </Track.DecreaseRepeatButton>"
-            + "       <Track.IncreaseRepeatButton>"
-            + "        <RepeatButton Command='ScrollBar.PageDownCommand' Opacity='0' Focusable='False'/>"
-            + "       </Track.IncreaseRepeatButton>"
-            + "       <Track.Thumb>"
-            + "        <Thumb>"
-            + "         <Thumb.Template>"
-            + "          <ControlTemplate TargetType='{x:Type Thumb}'>"
-            + "           <Border x:Name='ThumbBorder' CornerRadius='2'"
-            + "                   Background='#C4C9D0'/>"
-            + "           <ControlTemplate.Triggers>"
-            + "            <Trigger Property='IsMouseOver' Value='True'>"
-            + "             <Setter TargetName='ThumbBorder' Property='Background' Value='#9AA2AC'/>"
-            + "            </Trigger>"
-            + "            <Trigger Property='IsDragging' Value='True'>"
-            + "             <Setter TargetName='ThumbBorder' Property='Background' Value='#8A929C'/>"
-            + "            </Trigger>"
-            + "           </ControlTemplate.Triggers>"
-            + "          </ControlTemplate>"
-            + "         </Thumb.Template>"
-            + "        </Thumb>"
-            + "       </Track.Thumb>"
-            + "      </Track>"
-            + "     </Grid>"
-            + "    </ControlTemplate>"
-            + "   </Setter.Value>"
-            + "  </Setter>"
-            + "</Style>";
-
-        return (System.Windows.Style)System.Windows.Markup.XamlReader.Parse(xaml);
     }
 
     /// <summary>M7-01 (full catalog): the emoji items panel — a
