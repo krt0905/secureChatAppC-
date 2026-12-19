@@ -106,6 +106,7 @@ public interface IMessageRepository
         long? beforeId,
         int limit,
         long? afterMessageId = null,
+        long? viewerAccountId = null,
         CancellationToken cancellationToken = default);
 
     /// <summary>
@@ -138,6 +139,7 @@ public interface IMessageRepository
         int limit,
         DateTimeOffset? historyAccessFrom,
         long? afterMessageId = null,
+        long? viewerAccountId = null,
         CancellationToken cancellationToken = default);
 
     // ------------------------------------------------------------------
@@ -357,6 +359,114 @@ public interface IMessageRepository
         IReadOnlyList<long> messageIds,
         long viewerAccountId,
         CancellationToken cancellationToken = default);
+
+    // ------------------------------------------------------------------
+    // M7-02: message deletion (delete for me / delete for everyone)
+    // ------------------------------------------------------------------
+
+    /// <summary>
+    /// Applies a BATCH deletion (M7-02) atomically — the whole batch
+    /// is validated and written in ONE transaction; any failure rolls
+    /// back everything (no partial deletion).
+    ///
+    /// Mode "for_me": inserts one <c>message_deletions</c> row per
+    /// (message, caller) pair — per-user hiding. The shared message,
+    /// its reactions and its attachments stay untouched for every
+    /// other viewer. Already-hidden targets are a no-op (idempotent
+    /// retry).
+    ///
+    /// Mode "for_everyone": sets <c>recalled_at</c> on every target —
+    /// recall. EVERY target must have been sent by
+    /// <paramref name="accountId"/> (mixed-owner batches are rejected
+    /// with <see cref="MessageDeletionStatus.Forbidden"/> — never
+    /// downgraded). Already-recalled targets are a no-op (idempotent
+    /// retry, no duplicate events).
+    ///
+    /// Authorization is enforced INSIDE the transaction for EVERY
+    /// target: the caller must be an ACTIVE member of the live
+    /// conversation, every message must be live (not soft-deleted),
+    /// must belong to that conversation, must not be a SYSTEM row,
+    /// and must be within the caller's visible range (per-user hide
+    /// boundary + GROUP history_access_from). COMMIT is the
+    /// authorization linearization point.
+    /// </summary>
+    /// <param name="conversationId">The conversation that owns every
+    /// target (client-supplied pairing is verified per message).</param>
+    /// <param name="messageIds">Target ids; the caller deduplicates
+    /// before this call.</param>
+    /// <param name="accountId">The caller's account id (resolved from
+    /// the authenticated identity by the handler).</param>
+    /// <param name="forEveryone">True = recall; false = per-user
+    /// hide.</param>
+    /// <param name="isGroup">True for GROUP conversations (selects the
+    /// history_access_from boundary check), false for PRIVATE.</param>
+    /// <returns>The deduplicated ids actually applied (already-applied
+    /// targets are included — retries are idempotent).</returns>
+    Task<MessageDeletionOutcome> DeleteMessagesAsync(
+        long conversationId,
+        IReadOnlyList<long> messageIds,
+        long accountId,
+        bool forEveryone,
+        bool isGroup,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Returns the ids from <paramref name="messageIds"/> that the
+    /// given viewer must NOT see as live content (M7-02): ids hidden
+    /// per-user for <paramref name="viewerAccountId"/> (a
+    /// <c>message_deletions</c> row exists) or recalled
+    /// (<c>recalled_at</c> set). Used by history handlers to filter
+    /// and transform a page in one batched query — never N+1.
+    /// </summary>
+    Task<HashSet<long>> GetHiddenOrRecalledMessageIdsAsync(
+        IReadOnlyList<long> messageIds,
+        long viewerAccountId,
+        CancellationToken cancellationToken = default);
+}
+
+/// <summary>Outcome of a batch message deletion (M7-02). Generic
+/// codes only — the handler maps them without disclosing why a
+/// target is inaccessible.</summary>
+public enum MessageDeletionStatus
+{
+    /// <summary>The whole batch was applied (or was already applied —
+    /// idempotent retry).</summary>
+    Success,
+
+    /// <summary>The conversation does not exist, is of the wrong type,
+    /// or is soft-deleted. Nothing was written.</summary>
+    ConversationNotFound,
+
+    /// <summary>The caller has no ACTIVE membership (or is banned).
+    /// Nothing was written.</summary>
+    NotMember,
+
+    /// <summary>At least one target does not exist, is soft-deleted,
+    /// is a SYSTEM row, belongs to a different conversation, or is
+    /// outside the caller's visible range. The WHOLE batch was
+    /// rejected — nothing was written (atomicity).</summary>
+    MessageNotFound,
+
+    /// <summary>A "for_everyone" batch contains at least one message
+    /// NOT sent by the caller. The WHOLE batch was rejected — nothing
+    /// was written (no silent downgrade).</summary>
+    Forbidden,
+
+    /// <summary>The transaction failed and was rolled back. The
+    /// caller may retry.</summary>
+    Failed
+}
+
+/// <summary>Result of a successful batch deletion (M7-02): the
+/// deduplicated ids that are now deleted (hidden for the caller or
+/// recalled) — including targets that were ALREADY deleted (an
+/// idempotent retry reports them again).</summary>
+public sealed record MessageDeletionOutcome(
+    MessageDeletionStatus Status,
+    IReadOnlyList<long> DeletedIds)
+{
+    public static MessageDeletionOutcome Failure(MessageDeletionStatus status) =>
+        new(status, Array.Empty<long>());
 }
 
 /// <summary>Outcome of a reaction set/remove request (M7-01). Generic
@@ -638,7 +748,12 @@ public sealed record PrivateMessageRow(
     // Username privacy (P0): sender display name resolved from
     // user_profiles (empty when the profile has none). Presentation
     // data only — identity/routing keeps using SenderUsername.
-    string SenderDisplayName = "");
+    string SenderDisplayName = "",
+    // M7-02: recall marker ("delete for everyone"). When true the
+    // repository has ALREADY withheld the original content: Text is
+    // empty and no attachment metadata is exposed — the client
+    // renders the neutral recalled placeholder.
+    bool Recalled = false);
 
 /// <summary>
 /// One page of GROUP history plus an accurate has-more indicator
