@@ -405,7 +405,13 @@ public static class Contracts
         string MessageType = "TEXT",
         // Username privacy (P0): additive, wire-compatible display name
         // of the sender (empty when the profile has none).
-        string SenderDisplayName = "");
+        string SenderDisplayName = "",
+        // M7-01: additive, wire-compatible reaction summary — shared
+        // emoji counts (only count > 0, canonical order) and the
+        // CALLER's own reaction (null when none). Null Counts = the
+        // message carries no reactions.
+        IReadOnlyList<ReactionCountItem>? ReactionCounts = null,
+        string? MyReaction = null);
 
     /// <summary>Payload for "private.history_result". Messages are
     /// ordered oldest → newest within the page (same convention as
@@ -1018,7 +1024,13 @@ public static class Contracts
         string MessageType = "TEXT",
         // Username privacy (P0): additive, wire-compatible display name
         // of the sender (empty when the profile has none).
-        string SenderDisplayName = "");
+        string SenderDisplayName = "",
+        // M7-01: additive, wire-compatible reaction summary — shared
+        // emoji counts (only count > 0, canonical order) and the
+        // CALLER's own reaction (null when none). Null Counts = the
+        // message carries no reactions.
+        IReadOnlyList<ReactionCountItem>? ReactionCounts = null,
+        string? MyReaction = null);
 
     /// <summary>Payload for "groups.history_result". Messages are
     /// ordered oldest → newest within the page (same convention as
@@ -1445,6 +1457,91 @@ public static class Contracts
 
     /// <summary>Payload for "error".</summary>
     public sealed record ErrorPayload(string Message);
+
+    // ------------------------------------------------------------------
+    // Message reactions (M7-01)
+    // ------------------------------------------------------------------
+
+    /// <summary>Payload for "messages.reaction_set" — an EXPLICIT
+    /// desired-state request (M7-01): Emoji non-empty sets/replaces the
+    /// caller's one reaction on the message; Emoji null or empty
+    /// REMOVES it. The server never toggles on a retried request —
+    /// the UI interprets clicking the same emoji as removal and sends
+    /// the remove form.</summary>
+    public sealed record ReactionSetRequest(
+        long ConversationId,
+        long MessageId,
+        string? Emoji);
+
+    /// <summary>Payload for "messages.reaction_result" — the single
+    /// solicited response to messages.reaction_set. On success
+    /// (Success=true) Counts carries the message's shared reaction
+    /// summary AFTER the commit and MyEmoji the caller's own reaction
+    /// (null when removed). On failure both are null.</summary>
+    public sealed record ReactionResult(
+        bool Success,
+        string ErrorCode,
+        string Message,
+        long MessageId,
+        long ConversationId,
+        IReadOnlyList<ReactionCountItem>? Counts,
+        string? MyEmoji);
+
+    /// <summary>One emoji → count row of a reaction summary. Only
+    /// emojis with count &gt; 0 are included, in the canonical picker
+    /// order (👍 ❤️ 😂 😮 😢 😡).</summary>
+    public sealed record ReactionCountItem(
+        string Emoji,
+        int Count);
+
+    /// <summary>Payload for "messages.reaction_updated" — the
+    /// UNSOLICITED server-push event sent to ONLINE authorized viewers
+    /// after the reaction commit. RequestId is empty. Counts is the
+    /// SHARED summary (identical for every recipient); MyEmoji is the
+    /// RECIPIENT's own reaction (resolved per recipient, null when
+    /// they have none) — never the actor's selection.</summary>
+    public sealed record ReactionUpdatedEvent(
+        long MessageId,
+        long ConversationId,
+        bool IsGroup,
+        IReadOnlyList<ReactionCountItem> Counts,
+        string? MyEmoji);
+
+    /// <summary>Outcome codes for message reactions (M7-01). Generic
+    /// codes only — no enumeration of other users' conversations or
+    /// messages.</summary>
+    public static class ReactionStatus
+    {
+        /// <summary>The reaction was set, replaced or removed.</summary>
+        public const string Ok = "ok";
+
+        /// <summary>Authentication required.</summary>
+        public const string Unauthorized = "unauthorized";
+
+        /// <summary>Malformed request payload (non-positive ids, emoji
+        /// not on the approved 6-emoji set, emoji longer than the
+        /// column allows).</summary>
+        public const string InvalidRequest = "invalid_request";
+
+        /// <summary>The conversation does not exist, is of the wrong
+        /// type, or is soft-deleted (one generic code — no
+        /// enumeration).</summary>
+        public const string ConversationNotFound = "conversation_not_found";
+
+        /// <summary>The caller has no ACTIVE membership, is banned, or
+        /// the message is outside the caller's authorized visible
+        /// range (hidden history, deleted, SYSTEM row) — one generic
+        /// code, no disclosure of why.</summary>
+        public const string NotMember = "not_member";
+
+        /// <summary>The target message does not exist (or is not
+        /// visible to the caller) — one generic code.</summary>
+        public const string MessageNotFound = "message_not_found";
+
+        /// <summary>Transient storage failure — the caller may
+        /// retry.</summary>
+        public const string Unavailable = "unavailable";
+    }
 }
 
 /// <summary>
