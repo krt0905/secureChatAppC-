@@ -10,10 +10,9 @@
 
   <ItemGroup>
     <!-- The built WPF app whose embedded reaction assets are under
-         test (buildcheck output). -->
-    <Reference Include="Chat.Client.Wpf">
-      <HintPath>..\Chat.Client.Wpf\obj\buildcheck\Chat.Client.Wpf.dll</HintPath>
-    </Reference>
+         test. ProjectReference always resolves; the runtime check in
+         Program.cs still loads the DLL from obj/buildcheck. -->
+    <ProjectReference Include="..\..\..\src\Chat.Client.Wpf\Chat.Client.Wpf.csproj" />
   </ItemGroup>
 
 </Project>
