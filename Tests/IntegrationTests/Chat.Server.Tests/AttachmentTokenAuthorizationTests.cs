@@ -1191,6 +1191,11 @@ public class AttachmentTokenAuthorizationTests : IDisposable
             long conversationId, long accountId,
             CancellationToken cancellationToken = default)
             => Task.FromResult<long?>(null);
+
+        public Task<bool> IsMessageHiddenForUserAsync(
+            long messageId, long accountId,
+            CancellationToken cancellationToken = default)
+            => Task.FromResult(false);
     }
 
     private sealed class FakeAuthGroupRepository : IGroupRepository
