@@ -1102,6 +1102,10 @@ public class PrivateMessageHandlerTests : IDisposable
         public Task<long?> GetHideBoundaryAsync(
             long conversationId, long accountId, CancellationToken cancellationToken = default)
             => Task.FromResult<long?>(null);
+
+        public Task<bool> IsMessageHiddenForUserAsync(
+            long messageId, long accountId, CancellationToken cancellationToken = default)
+            => Task.FromResult(false);
     }
 
     /// <summary>Dictionary-backed IAccountRepository fake so tests can
