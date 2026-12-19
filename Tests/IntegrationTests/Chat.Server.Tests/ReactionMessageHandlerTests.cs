@@ -4,6 +4,7 @@ using Chat.Server;
 using Chat.Server.Core;
 using Chat.Server.Core.Auth;
 using Chat.Server.Handlers;
+using Chat.Server.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
@@ -130,9 +131,12 @@ public class ReactionMessageHandlerTests : IDisposable
 
         var dispatcher = Dispatcher;
 
+        // M7-01 (full catalog): 🎉 is now a SUPPORTED catalog emoji;
+        // the rejection example is arbitrary text — never a catalog
+        // reaction.
         await Dispatcher.DispatchAsync(_context, CreateEnvelope(
             MessageTypes.MessagesReactionSet,
-            new Contracts.ReactionSetRequest(10, 100, "🎉")));
+            new Contracts.ReactionSetRequest(10, 100, "not-an-emoji")));
 
         var result = ReadResult(_context);
 
@@ -497,7 +501,225 @@ public class ReactionMessageHandlerTests : IDisposable
         // The handler ran (the repository was called) â€” routing works.
         Assert.Single(_messages.SetReactionCalls);
     }
-}
+    // ------------------------------------------------------------------
+    // M7-01 (full catalog): catalog-backed validation
+    // ------------------------------------------------------------------
+
+    [Fact]
+    public async Task LegacySixReactions_StillAccepted()
+    {
+        SeedCaller();
+
+        var dispatcher = Dispatcher;
+
+        foreach (string emoji in new[]
+                 { "👍", "❤️", "😂", "😮", "😢", "😡" })
+        {
+            _context.Sent.Clear();
+            _messages.SetReactionCalls.Clear();
+
+            await Dispatcher.DispatchAsync(_context, CreateEnvelope(
+                MessageTypes.MessagesReactionSet,
+                new Contracts.ReactionSetRequest(10, 100, emoji)));
+
+            var result = ReadResult(_context);
+
+            Assert.NotNull(result);
+            Assert.True(result!.Success,
+                $"legacy reaction {emoji} must remain accepted");
+            Assert.Equal(emoji, Assert.Single(_messages.SetReactionCalls).Emoji);
+        }
+    }
+
+    [Fact]
+    public async Task CatalogReaction_SkinToneVariant_IsAccepted()
+    {
+        SeedCaller();
+
+        // A skin-tone variant from the catalog (👍🏽 = thumbs up
+        // medium skin tone) — a DISTINCT reaction from plain 👍.
+        string emoji = "👍🏽";
+
+        Assert.True(EfMessageRepository.IsReactionSupported(emoji));
+
+        var dispatcher = Dispatcher;
+
+        await Dispatcher.DispatchAsync(_context, CreateEnvelope(
+            MessageTypes.MessagesReactionSet,
+            new Contracts.ReactionSetRequest(10, 100, emoji)));
+
+        var result = ReadResult(_context);
+
+        Assert.NotNull(result);
+        Assert.True(result!.Success);
+        Assert.Equal(emoji, Assert.Single(_messages.SetReactionCalls).Emoji);
+    }
+
+    [Fact]
+    public async Task CatalogReaction_Flag_IsAccepted()
+    {
+        SeedCaller();
+
+        // A flag from the catalog (🇻🇳 Vietnam) — a multi-code-point
+        // sequence handled as ONE emoji, never per-character.
+        string emoji = "🇻🇳";
+
+        Assert.True(EfMessageRepository.IsReactionSupported(emoji));
+
+        var dispatcher = Dispatcher;
+
+        await Dispatcher.DispatchAsync(_context, CreateEnvelope(
+            MessageTypes.MessagesReactionSet,
+            new Contracts.ReactionSetRequest(10, 100, emoji)));
+
+        var result = ReadResult(_context);
+
+        Assert.NotNull(result);
+        Assert.True(result!.Success);
+        Assert.Equal(emoji, Assert.Single(_messages.SetReactionCalls).Emoji);
+    }
+
+    [Fact]
+    public async Task CatalogReaction_JoinedSequence_IsAccepted()
+    {
+        SeedCaller();
+
+        // A ZWJ joined sequence from the catalog (🧑‍🚀 astronaut =
+        // person + ZWJ + rocket) — matched as a whole sequence.
+        string emoji = "🧑‍🚀";
+
+        Assert.True(EfMessageRepository.IsReactionSupported(emoji));
+
+        var dispatcher = Dispatcher;
+
+        await Dispatcher.DispatchAsync(_context, CreateEnvelope(
+            MessageTypes.MessagesReactionSet,
+            new Contracts.ReactionSetRequest(10, 100, emoji)));
+
+        var result = ReadResult(_context);
+
+        Assert.NotNull(result);
+        Assert.True(result!.Success);
+        Assert.Equal(emoji, Assert.Single(_messages.SetReactionCalls).Emoji);
+    }
+
+    [Fact]
+    public async Task UnsupportedEmoji_StillRejected()
+    {
+        SeedCaller();
+
+        var dispatcher = Dispatcher;
+
+        // Arbitrary text, a non-catalog sequence (two unrelated emoji joined by hand - no such catalog entry), and a bare regional
+        // indicator (not a complete flag) are all rejected.
+        foreach (string bad in new[] { "hello", "😀😀", "🇻" })
+        {
+            _context.Sent.Clear();
+            _messages.SetReactionCalls.Clear();
+
+            await Dispatcher.DispatchAsync(_context, CreateEnvelope(
+                MessageTypes.MessagesReactionSet,
+                new Contracts.ReactionSetRequest(10, 100, bad)));
+
+            var result = ReadResult(_context);
+
+            Assert.NotNull(result);
+            Assert.False(result!.Success,
+                $"unsupported value '{bad}' must be rejected");
+            Assert.Equal(
+                Contracts.ReactionStatus.InvalidRequest, result.ErrorCode);
+            Assert.Empty(_messages.SetReactionCalls);
+        }
+    }
+
+    [Fact]
+    public async Task SkinToneVariants_AreDistinctReactions()
+    {
+        SeedCaller();
+
+        var dispatcher = Dispatcher;
+
+        // 👍 and 👍🏽 are DIFFERENT reactions: setting one after the
+        // other sends two distinct desired states (the server's
+        // one-row-per-user rule replaces, never merges).
+        await Dispatcher.DispatchAsync(_context, CreateEnvelope(
+            MessageTypes.MessagesReactionSet,
+            new Contracts.ReactionSetRequest(10, 100, "👍")));
+
+        await Dispatcher.DispatchAsync(_context, CreateEnvelope(
+            MessageTypes.MessagesReactionSet,
+            new Contracts.ReactionSetRequest(10, 100, "👍🏽")));
+
+        Assert.Equal(2, _messages.SetReactionCalls.Count);
+        Assert.Equal("👍", _messages.SetReactionCalls[0].Emoji);
+        Assert.Equal("👍🏽", _messages.SetReactionCalls[1].Emoji);
+    }
+
+    [Fact]
+    public async Task CatalogReaction_RemoveFromQuickRow_SendsExplicitRemove()
+    {
+        SeedCaller();
+
+        var dispatcher = Dispatcher;
+
+        // Set a catalog reaction, then remove it (the UI sends the
+        // explicit remove form — null emoji — from either picker).
+        await Dispatcher.DispatchAsync(_context, CreateEnvelope(
+            MessageTypes.MessagesReactionSet,
+            new Contracts.ReactionSetRequest(10, 100, "🇻🇳")));
+
+        await Dispatcher.DispatchAsync(_context, CreateEnvelope(
+            MessageTypes.MessagesReactionSet,
+            new Contracts.ReactionSetRequest(10, 100, "")));
+
+        Assert.Equal(2, _messages.SetReactionCalls.Count);
+        Assert.Equal("🇻🇳", _messages.SetReactionCalls[0].Emoji);
+        Assert.Null(_messages.SetReactionCalls[1].Emoji);
+    }
+
+    [Fact]
+    public async Task CatalogReaction_PushCarriesSharedCounts()
+    {
+        SeedCaller(username: "alice", id: 1);
+        _conversations.OtherMemberUsername = "bob";
+
+        _accounts.Accounts["bob"] = new AccountRecord(
+            2, "bob", "BOB", [], [], 600_000);
+        _groups.UsernameById[2] = "bob";
+
+        // The summary the repository returns after the commit: a
+        // catalog reaction (flag) alongside a legacy one.
+        _messages.ReactionSummaries[100] = new ReactionSummary(
+            [new ReactionCountEntry("👍", 1), new ReactionCountEntry("🇻🇳", 1)],
+            "🇻🇳");
+
+        var bobSession = new FakeChatSession("bob-session");
+        bobSession.BindUsername("bob");
+        Assert.True(_sessions.TryAdd(bobSession, "bob"));
+
+        var dispatcher = Dispatcher;
+
+        await Dispatcher.DispatchAsync(_context, CreateEnvelope(
+            MessageTypes.MessagesReactionSet,
+            new Contracts.ReactionSetRequest(10, 100, "🇻🇳")));
+
+        // ACK carries the shared counts including the catalog emoji.
+        var result = ReadResult(_context);
+        Assert.NotNull(result);
+        Assert.True(result!.Success);
+        Assert.Equal("🇻🇳", result.MyEmoji);
+        Assert.Equal(2, result.Counts!.Count);
+        Assert.Equal("🇻🇳", result.Counts[1].Emoji);
+
+        // The realtime push to bob carries the SAME shared counts.
+        ChatMessage? push = Assert.Single(bobSession.Sent);
+        Assert.Equal(MessageTypes.MessagesReactionUpdated, push.Type);
+
+        var evt = push.GetPayload<Contracts.ReactionUpdatedEvent>();
+        Assert.NotNull(evt);
+        Assert.Equal(2, evt!.Counts.Count);
+        Assert.Equal("🇻🇳", evt.Counts[1].Emoji);
+    }}
 
 /// <summary>IConversationRepository fake for the reaction handler
 /// tests: only the members the handler uses; others throw.</summary>
