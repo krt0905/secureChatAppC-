@@ -2666,14 +2666,32 @@ public partial class ConversationView : UserControl
         card.Focus();
     }
 
-    /// <summary>M7-01 (full catalog): swaps the quick-row popup's
-    /// content to the scrollable full-catalog picker for the SAME
-    /// message. Categories in CLDR order, a search box filtering on
-    /// catalog names/keywords, and lazy image decoding (each emoji's
-    /// BitmapImage is created only when its container renders —
-    /// virtualization keeps opening instant; the catalog data itself
-    /// is static and already loaded). Selecting an emoji applies the
-    /// same explicit set/remove semantics as the quick row.</summary>
+    /// <summary>M7-01 (category tabs): short Vietnamese labels for
+    /// the picker's category tabs, keyed by the CLDR group name from
+    /// <see cref="EmojiCatalog.Groups"/> (order preserved).</summary>
+    private static readonly Dictionary<string, string> CategoryTabLabels =
+        new(StringComparer.Ordinal)
+        {
+            ["Smileys & Emotion"] = "Biểu cảm",
+            ["People & Body"] = "Người & cử chỉ",
+            ["Animals & Nature"] = "Thiên nhiên",
+            ["Food & Drink"] = "Ăn uống",
+            ["Travel & Places"] = "Du lịch",
+            ["Activities"] = "Hoạt động",
+            ["Objects"] = "Đồ vật",
+            ["Symbols"] = "Ký hiệu",
+            ["Flags"] = "Cờ",
+        };
+
+    /// <summary>M7-01 (category tabs): swaps the quick-row popup's
+    /// content to the tabbed full-catalog picker for the SAME
+    /// message. One horizontal tab row (EmojiCatalog.Groups order,
+    /// Vietnamese labels), one emoji grid showing ONLY the active
+    /// category, and a search box that filters across ALL categories.
+    /// Only the active category's entries are materialized in the
+    /// list (no per-category grids built up front); virtualization
+    /// keeps scrolling instant. Selecting an emoji applies the same
+    /// explicit set/remove semantics as the quick row.</summary>
     private void ShowFullPicker(
         System.Windows.Controls.Primitives.Popup popup,
         System.Windows.Controls.Border card,
@@ -2695,17 +2713,42 @@ public partial class ConversationView : UserControl
         searchBox.SetValue(System.Windows.Automation.AutomationProperties.NameProperty,
             "Tìm emoji");
 
+        // ---- Tab header row: [<] [scrollable tabs] [>] -------------
+        // The arrows live OUTSIDE the scrolling header so they stay
+        // clickable while the tabs scroll underneath them.
+        var tabsHost = new System.Windows.Controls.ScrollViewer
+        {
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            Margin = new Thickness(0, 0, 0, 2),
+        };
+
+        var tabsPanel = new StackPanel { Orientation = Orientation.Horizontal };
+
+        tabsHost.Content = tabsPanel;
+
+        var leftArrow = CreateTabArrowButton("<", isLeft: true);
+        var rightArrow = CreateTabArrowButton(">", isLeft: false);
+
+        var tabHeader = new System.Windows.Controls.DockPanel();
+        System.Windows.Controls.DockPanel.SetDock(leftArrow, Dock.Left);
+        System.Windows.Controls.DockPanel.SetDock(rightArrow, Dock.Right);
+        tabHeader.Children.Add(leftArrow);
+        tabHeader.Children.Add(rightArrow);
+        tabHeader.Children.Add(tabsHost);
+
+        // ---- Emoji grid: ONLY the active category ------------------
         var categoryList = new System.Windows.Controls.ListBox
         {
             Margin = new Thickness(6, 0, 6, 6),
             BorderThickness = new Thickness(0),
             Background = System.Windows.Media.Brushes.Transparent,
             Width = pickerWidth - 12,
-            Height = pickerHeight - 40,
+            Height = pickerHeight - 68,
         };
 
-        // Virtualization keeps opening instant: containers (and their
-        // images) are realized only for the visible viewport.
+        // Virtualization keeps scrolling instant: containers (and
+        // their images) are realized only for the visible viewport.
         System.Windows.Controls.VirtualizingPanel.SetIsVirtualizing(
             categoryList, true);
         System.Windows.Controls.VirtualizingPanel.SetVirtualizationMode(
@@ -2714,55 +2757,174 @@ public partial class ConversationView : UserControl
         categoryList.SetValue(System.Windows.Controls.ScrollViewer.HorizontalScrollBarVisibilityProperty,
             ScrollBarVisibility.Disabled);
 
-        // One flattened item list: category headers + emoji items.
-        // Built ONCE from the static catalog (no per-open decode).
-        var allItems = new List<object>();
-
-        foreach (EmojiCatalog.EmojiEntry entry in EmojiCatalog.Entries)
-        {
-            allItems.Add(entry);
-        }
-
-        // M7-01 P0 fix: a plain CollectionView over a List<object>
-        // throws NullReferenceException when a GroupDescription is
-        // added (grouping requires change-notification support).
-        // ListCollectionView is the correct view for IList sources.
-        var view = new System.Windows.Data.ListCollectionView(allItems);
-
-        // Group by category (CLDR order — Entries is already ordered).
-        var groupDescription = new System.Windows.Data.PropertyGroupDescription(
-            nameof(EmojiCatalog.EmojiEntry.Group));
-        view.GroupDescriptions.Add(groupDescription);
-
-        string filterText = string.Empty;
-
-        view.Filter = o =>
-        {
-            if (o is not EmojiCatalog.EmojiEntry entry)
-                return false;
-
-            if (filterText.Length == 0)
-                return true;
-
-            return entry.Name.Contains(filterText, StringComparison.OrdinalIgnoreCase)
-                || entry.Keywords.Contains(filterText, StringComparison.OrdinalIgnoreCase);
-        };
-
-        categoryList.ItemsSource = view;
-
-        // Category headers: plain label rows.
-        categoryList.GroupStyle.Add(new System.Windows.Controls.GroupStyle
-        {
-            HeaderTemplate = CreateCategoryHeaderTemplate(),
-        });
-
         // Each emoji item: its color PNG via the shared converter
         // (same mapping as the badge — image decoded only when the
         // item's container is realized, not for the whole catalog).
         categoryList.ItemTemplate = CreateEmojiItemTemplate();
 
-        // Emoji grid inside each group.
+        // Emoji grid: a uniformly sized wrap grid so the picker stays
+        // compact. Vertical scrolling stays INSIDE this list; each
+        // category is its own item source, so scrolling can never
+        // continue into the next category.
         categoryList.ItemsPanel = ItemsPanelTemplateForGrid();
+
+        // ---- State --------------------------------------------------
+        // The active category tab (null while a search is showing).
+        string? activeCategory = CategoryTabLabels.Keys.First();
+
+        // The category selected before a search started, restored
+        // when the query is cleared.
+        string? categoryBeforeSearch = null;
+
+        // The current search query (empty = browsing by tab).
+        string filterText = string.Empty;
+
+        // Tab buttons by category name, for highlight + scrolling.
+        var tabButtons = new Dictionary<string, System.Windows.Controls.Border>(
+            StringComparer.Ordinal);
+
+        // Applies the current mode (search vs. active category) to
+        // the grid. Only the visible entries are materialized.
+        void ApplyItemsSource()
+        {
+            IEnumerable<EmojiCatalog.EmojiEntry> entries;
+
+            if (filterText.Length > 0)
+            {
+                // Search spans ALL categories, not just the active tab.
+                entries = EmojiCatalog.Entries.Where(entry =>
+                    entry.Name.Contains(filterText, StringComparison.OrdinalIgnoreCase)
+                    || entry.Keywords.Contains(filterText, StringComparison.OrdinalIgnoreCase));
+            }
+            else
+            {
+                entries = EmojiCatalog.Entries.Where(
+                    entry => string.Equals(
+                        entry.Group, activeCategory, StringComparison.Ordinal));
+            }
+
+            // A fresh List + direct ItemsSource (no grouping view):
+            // the previous crash (CollectionView NRE / StaticResource
+            // XamlParseException) cannot recur because no
+            // GroupDescription and no XamlReader template is used.
+            categoryList.ItemsSource = entries.ToList();
+            categoryList.ScrollIntoView(categoryList.Items.Count > 0
+                ? categoryList.Items[0]
+                : categoryList);
+            categoryList.SelectedIndex = -1;
+
+            // Switching tabs always restarts the grid at the top.
+            if (categoryList.Items.Count > 0)
+                categoryList.ScrollIntoView(categoryList.Items[0]);
+            categoryList.UpdateLayout();
+            if (categoryList.Items.Count > 0)
+                categoryList.ScrollIntoView(categoryList.Items[0]);
+        }
+
+        // Highlights the active tab and scrolls it into view inside
+        // the tab header (without changing the selected category).
+        void HighlightTab(string category)
+        {
+            foreach (KeyValuePair<string, System.Windows.Controls.Border> pair in tabButtons)
+            {
+                bool isActive = string.Equals(pair.Key, category, StringComparison.Ordinal);
+
+                pair.Value.Background = isActive
+                    ? new System.Windows.Media.SolidColorBrush(
+                        System.Windows.Media.Color.FromRgb(0xFF, 0xD5, 0x4F))
+                    : System.Windows.Media.Brushes.Transparent;
+            }
+
+            if (tabButtons.TryGetValue(category, out System.Windows.Controls.Border? button))
+                button.BringIntoView();
+        }
+
+        // Recalculates tab overflow: shows "<" only while tabs are
+        // hidden to the LEFT, ">" only while tabs are hidden to the
+        // RIGHT. Never wraps, never widens the popup.
+        void UpdateTabOverflow()
+        {
+            double viewport = tabsHost.ViewportWidth;
+            double extent = tabsHost.ExtentWidth;
+            double offset = tabsHost.HorizontalOffset;
+
+            bool hiddenLeft = offset > 0.5;
+            bool hiddenRight = offset + viewport < extent - 0.5;
+
+            leftArrow.Visibility = hiddenLeft
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+            rightArrow.Visibility = hiddenRight
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+        }
+
+        tabsHost.ScrollChanged += (_, _) => UpdateTabOverflow();
+        tabsHost.SizeChanged += (_, _) => UpdateTabOverflow();
+
+        leftArrow.MouseLeftButtonUp += (_, _) =>
+        {
+            // Reveal the tabs hidden to the left; the selection is
+            // untouched so the user can return to the first tab.
+            tabsHost.ScrollToHorizontalOffset(
+                Math.Max(0, tabsHost.HorizontalOffset - tabsHost.ViewportWidth));
+        };
+
+        rightArrow.MouseLeftButtonUp += (_, _) =>
+        {
+            // Reveal the next tabs to the right; the selection is
+            // untouched so "Cờ" stays reachable without deselecting.
+            tabsHost.ScrollToHorizontalOffset(
+                Math.Min(tabsHost.ExtentWidth,
+                    tabsHost.HorizontalOffset + tabsHost.ViewportWidth));
+        };
+
+        // Build one tab per catalog group (EmojiCatalog.Groups order).
+        foreach (string group in EmojiCatalog.Groups)
+        {
+            string label = CategoryTabLabels.TryGetValue(group, out string? vietnamese)
+                ? vietnamese
+                : group;
+
+            var tab = new System.Windows.Controls.Border
+            {
+                CornerRadius = new CornerRadius(6),
+                Padding = new Thickness(8, 4, 8, 4),
+                Margin = new Thickness(0, 0, 2, 0),
+                Cursor = Cursors.Hand,
+                VerticalAlignment = VerticalAlignment.Top,
+                Background = System.Windows.Media.Brushes.Transparent,
+                Child = new System.Windows.Controls.TextBlock
+                {
+                    Text = label,
+                    FontSize = 11,
+                    Foreground = new System.Windows.Media.SolidColorBrush(
+                        System.Windows.Media.Color.FromRgb(0x5F, 0x6B, 0x7A)),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    // Never wrap onto a second row.
+                    TextWrapping = TextWrapping.NoWrap,
+                },
+            };
+
+            tab.SetValue(System.Windows.Automation.AutomationProperties.NameProperty,
+                label);
+
+            string captured = group;
+
+            tab.MouseLeftButtonUp += (_, _) =>
+            {
+                // Leaving search mode restores tab browsing.
+                filterText = string.Empty;
+                searchBox.Text = string.Empty;
+                activeCategory = captured;
+                HighlightTab(captured);
+                ApplyItemsSource();
+                UpdateTabOverflow();
+            };
+
+            tabButtons[group] = tab;
+            tabsPanel.Children.Add(tab);
+        }
 
         categoryList.MouseLeftButtonUp += async (_, _) =>
         {
@@ -2782,19 +2944,74 @@ public partial class ConversationView : UserControl
 
         searchBox.TextChanged += (_, _) =>
         {
-            filterText = searchBox.Text.Trim();
-            view.Refresh();
+            string query = searchBox.Text.Trim();
+
+            if (query.Length > 0)
+            {
+                // Entering search: remember the tab to restore later.
+                if (filterText.Length == 0)
+                    categoryBeforeSearch = activeCategory;
+
+                filterText = query;
+            }
+            else
+            {
+                // Clearing the query restores the pre-search category.
+                filterText = string.Empty;
+                activeCategory = categoryBeforeSearch ?? activeCategory;
+                categoryBeforeSearch = null;
+                HighlightTab(activeCategory);
+            }
+
+            ApplyItemsSource();
         };
 
         var panel = new System.Windows.Controls.StackPanel();
         panel.Children.Add(searchBox);
+        panel.Children.Add(tabHeader);
         panel.Children.Add(categoryList);
 
         card.Child = panel;
 
+        // Default tab: "Biểu cảm" (first catalog group), grid at top.
+        HighlightTab(activeCategory);
+        ApplyItemsSource();
+
         // Focus the search box so typing filters immediately; Escape
         // still reaches the card's KeyDown (bubbling from the box).
         searchBox.Focus();
+    }
+
+    /// <summary>M7-01 (category tabs): the "<"/">" overflow arrow —
+    /// a compact clickable chevron docked outside the scrolling tab
+    /// header. Visibility is managed by <c>UpdateTabOverflow</c>.</summary>
+    private static System.Windows.Controls.Border CreateTabArrowButton(
+        string glyph, bool isLeft)
+    {
+        var arrow = new System.Windows.Controls.Border
+        {
+            CornerRadius = new CornerRadius(4),
+            Padding = new Thickness(4, 2, 4, 2),
+            Margin = isLeft ? new Thickness(6, 0, 1, 0) : new Thickness(1, 0, 6, 0),
+            Cursor = Cursors.Hand,
+            VerticalAlignment = VerticalAlignment.Center,
+            Background = System.Windows.Media.Brushes.Transparent,
+            Child = new System.Windows.Controls.TextBlock
+            {
+                Text = glyph,
+                FontSize = 12,
+                FontWeight = FontWeights.Bold,
+                Foreground = new System.Windows.Media.SolidColorBrush(
+                    System.Windows.Media.Color.FromRgb(0x5F, 0x6B, 0x7A)),
+                VerticalAlignment = VerticalAlignment.Center,
+            },
+            Visibility = Visibility.Collapsed,
+        };
+
+        arrow.SetValue(System.Windows.Automation.AutomationProperties.NameProperty,
+            isLeft ? "Xem tab bên trái" : "Xem tab bên phải");
+
+        return arrow;
     }
 
     /// <summary>M7-01 (full catalog): the emoji item template — a
@@ -2824,18 +3041,6 @@ public partial class ConversationView : UserControl
             });
 
         return new System.Windows.DataTemplate { VisualTree = imageFactory };
-    }
-
-    /// <summary>M7-01 (full catalog): the category header template —
-    /// a small bold label above each emoji group.</summary>
-    private static System.Windows.DataTemplate CreateCategoryHeaderTemplate()
-    {
-        const string xaml =
-            "<DataTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation'>"
-            + "<TextBlock Text='{Binding Name}' FontSize='11' FontWeight='SemiBold'"
-            + " Foreground='#5F6B7A' Margin='4,6,0,2'/></DataTemplate>";
-
-        return (System.Windows.DataTemplate)System.Windows.Markup.XamlReader.Parse(xaml);
     }
 
     /// <summary>M7-01 (full catalog): the emoji items panel — a
