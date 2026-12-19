@@ -95,6 +95,27 @@
                                     </Setter.Value>
                                 </Setter>
                                 <Style.Triggers>
+                                    <!-- Date separators: presentation-only
+                                         centered, muted day labels — no
+                                         bubble, no actions, never stored as
+                                         messages. The existing centered gray
+                                         system-event style below is unchanged. -->
+                                    <DataTrigger Binding="{Binding IsDateSeparator}" Value="True">
+                                        <Setter Property="Template">
+                                            <Setter.Value>
+                                                <ControlTemplate TargetType="ContentControl">
+                                                    <TextBlock Text="{Binding Text}"
+                                                               HorizontalAlignment="Center"
+                                                               TextAlignment="Center"
+                                                               Foreground="#9E9E9E"
+                                                               FontSize="11"
+                                                               FontWeight="SemiBold"
+                                                               Margin="4,8"
+                                                               AutomationProperties.AutomationId="ConversationDateSeparator"/>
+                                                </ControlTemplate>
+                                            </Setter.Value>
+                                        </Setter>
+                                    </DataTrigger>
                                     <DataTrigger Binding="{Binding IsSystem}" Value="True">
                                         <Setter Property="Template">
                                             <Setter.Value>
