@@ -20,6 +20,7 @@
   <ItemGroup>
     <Compile Remove="PackUriResolutionCheck\**\*.cs" />
     <Compile Remove="FullPickerCrashCheck\**\*.cs" />
+    <Compile Remove="PickerScrollBarLayoutCheck\**\*.cs" />
   </ItemGroup>
 
 </Project>
