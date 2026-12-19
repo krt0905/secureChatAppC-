@@ -132,8 +132,19 @@
                  AutomationProperties.Name="Kết quả tìm kiếm người dùng">
             <ListBox.ItemTemplate>
                 <DataTemplate>
-                    <StackPanel Orientation="Horizontal" Margin="4">
-                        <Border Width="36"
+                    <!-- Action buttons live in a fixed-width column at
+                         the far right of the row; the name column
+                         stretches and truncates, so the three buttons
+                         stay vertically aligned across rows even with
+                         long display names. -->
+                    <Grid Margin="4">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <Border Grid.Column="0"
+                                Width="36"
                                 Height="36"
                                 CornerRadius="6"
                                 Background="{DynamicResource AvatarPlaceholderBrush}"
@@ -146,40 +157,43 @@
                                        VerticalAlignment="Center"
                                        Foreground="{DynamicResource PrimaryTextBrush}"/>
                         </Border>
-                        <StackPanel Margin="10,0,0,0"
+                        <!-- R7.2-02: Display Name ONLY — the login
+                             username is never shown in search
+                             results (rows, tooltips or labels).
+                             The username stays on the row model
+                             for internal identity only. -->
+                        <TextBlock Grid.Column="1"
+                                   Text="{Binding DisplayLabel}"
+                                   FontWeight="SemiBold"
+                                   VerticalAlignment="Center"
+                                   Margin="10,0,10,0"
+                                   TextTrimming="CharacterEllipsis"
+                                   Foreground="{DynamicResource PrimaryTextBrush}"/>
+                        <StackPanel Grid.Column="2"
+                                    Orientation="Horizontal"
                                     VerticalAlignment="Center">
-                            <!-- R7.2-02: Display Name ONLY — the login
-                                 username is never shown in search
-                                 results (rows, tooltips or labels).
-                                 The username stays on the row model
-                                 for internal identity only. -->
-                            <TextBlock Text="{Binding DisplayName}"
-                                       FontWeight="SemiBold"
-                                       TextTrimming="CharacterEllipsis"
-                                       Foreground="{DynamicResource PrimaryTextBrush}"/>
+                            <Button Content="Nhắn tin"
+                                    Padding="10,4"
+                                    VerticalAlignment="Center"
+                                    AutomationProperties.AutomationId="PrivateChatButton"
+                                    Click="PrivateChatButton_Click"
+                                    Tag="{Binding}"/>
+                            <Button Content="Kết bạn"
+                                    Margin="8,0,0,0"
+                                    Padding="10,4"
+                                    VerticalAlignment="Center"
+                                    AutomationProperties.AutomationId="AddFriendButton"
+                                    Click="AddFriendButton_Click"
+                                    Tag="{Binding}"/>
+                            <Button Content="Chặn"
+                                    Margin="8,0,0,0"
+                                    Padding="10,4"
+                                    VerticalAlignment="Center"
+                                    AutomationProperties.AutomationId="BlockUserButton"
+                                    Click="BlockUserButton_Click"
+                                    Tag="{Binding}"/>
                         </StackPanel>
-                        <Button Content="Nhắn tin"
-                                Margin="12,0,0,0"
-                                Padding="10,4"
-                                VerticalAlignment="Center"
-                                AutomationProperties.AutomationId="PrivateChatButton"
-                                Click="PrivateChatButton_Click"
-                                Tag="{Binding}"/>
-                        <Button Content="Kết bạn"
-                                Margin="8,0,0,0"
-                                Padding="10,4"
-                                VerticalAlignment="Center"
-                                AutomationProperties.AutomationId="AddFriendButton"
-                                Click="AddFriendButton_Click"
-                                Tag="{Binding}"/>
-                        <Button Content="Chặn"
-                                Margin="8,0,0,0"
-                                Padding="10,4"
-                                VerticalAlignment="Center"
-                                AutomationProperties.AutomationId="BlockUserButton"
-                                Click="BlockUserButton_Click"
-                                Tag="{Binding}"/>
-                    </StackPanel>
+                    </Grid>
                 </DataTemplate>
             </ListBox.ItemTemplate>
         </ListBox>
