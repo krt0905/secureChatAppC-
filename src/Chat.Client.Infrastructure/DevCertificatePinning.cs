@@ -123,10 +123,12 @@ public sealed class DevCertificatePinning
         // OS-valid must pass both layers.
         if (policyErrors != SslPolicyErrors.None)
         {
-            if ((policyErrors & SslPolicyErrors.RemoteCertificateChainErrors) != 0)
+            // Only CHAIN errors are tolerated (expected for self-signed
+            // dev certs). A name mismatch combined with chain errors
+            // must still fail — checking the flag alone would silently
+            // accept a certificate issued for a different host.
+            if (policyErrors == SslPolicyErrors.RemoteCertificateChainErrors)
             {
-                // Chain errors are expected for self-signed dev certs.
-                // Everything else (name mismatch, no cert) still fails.
                 // Chain validity itself is re-checked below via NotBefore/
                 // NotAfter so an expired cert can never slip through.
             }
