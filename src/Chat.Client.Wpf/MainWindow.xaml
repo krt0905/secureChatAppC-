@@ -152,7 +152,7 @@
         </Border>
 
         <!-- Right login panel -->
-        <Grid Grid.Column="1" Margin="42">
+        <Grid Grid.Column="1" Margin="42,20">
             <StackPanel VerticalAlignment="Center"
                         MaxWidth="360"
                         HorizontalAlignment="Stretch">
