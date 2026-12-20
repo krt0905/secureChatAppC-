@@ -217,6 +217,9 @@ public sealed class LanDeploymentConfigTests
 
         public int Port { get; }
 
+        /// <summary>Server-side handshake exception, if any (diagnostics).</summary>
+        public Exception? ServerError { get; private set; }
+
         private async Task AcceptAndHandshakeAsync(CancellationToken ct)
         {
             try
@@ -248,10 +251,12 @@ public sealed class LanDeploymentConfigTests
             {
                 // Normal shutdown.
             }
-            catch
+            catch (Exception ex)
             {
                 // Client-side rejection surfaces on the client; the
-                // server side just ends the connection.
+                // server side just ends the connection. Kept for
+                // diagnostics when an accept test fails unexpectedly.
+                ServerError = ex;
             }
         }
 
@@ -283,8 +288,23 @@ public sealed class LanDeploymentConfigTests
                 san.AddDnsName(dns);
             request.CertificateExtensions.Add(san.Build());
 
-            return request.CreateSelfSigned(
+            X509Certificate2 created = request.CreateSelfSigned(
                 Now.AddMinutes(-5), Now.AddYears(1));
+
+            // TLS 1.3 on Windows cannot use ephemeral RSA keys directly
+            // from CreateSelfSigned ("the platform does not support
+            // ephemeral keys"). Re-importing through a PFX round-trip
+            // materializes the key in a temporary key store, which the
+            // platform's TLS provider accepts. Test-only helper; the
+            // production generator (PfxDiagnostic) already exports to
+            // PFX files on disk.
+            byte[] pfx = created.Export(
+                X509ContentType.Pfx, "test-only-password");
+            created.Dispose();
+
+            // X509CertificateLoader is .NET 9+; the classic constructor
+            // performs the same PFX import on .NET 8.
+            return new X509Certificate2(pfx, "test-only-password");
         }
 
         public void Dispose()
