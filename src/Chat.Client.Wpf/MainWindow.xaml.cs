@@ -287,9 +287,18 @@ public partial class MainWindow : Window
 
         try
         {
-            // Server đang chạy trên cùng máy.
-            // Nếu server ở máy khác, đổi thành hostname/IP phù hợp.
-            await connection.ConnectAsync("127.0.0.1", 5000);
+            // LAN deployment: the server host is configurable via the
+            // CHATAPP_SERVER_HOST environment variable (hostname or
+            // IPv4 address). Unset/whitespace keeps the historical
+            // loopback default, so the local run-dev.ps1 workflow is
+            // unchanged. The same host string is used for the TCP dial
+            // AND for TLS TargetHost validation (see
+            // TlsChatConnection.ConnectAsync), so the certificate SAN
+            // must contain the configured host. The file-transfer
+            // channel inherits this host via the existing
+            // ResolveTransferHost mechanism — no separate transfer
+            // address is configured here.
+            await connection.ConnectAsync(ResolveServerHost(), 5000);
 
             _connection = connection;
             return connection;
@@ -311,6 +320,30 @@ public partial class MainWindow : Window
 
         await oldConnection.DisposeAsync();
     }
+
+    /// <summary>
+    /// Resolves the chat-server host for the control connection.
+    /// Reads CHATAPP_SERVER_HOST (trimmed); falls back to the
+    /// historical loopback default when unset or whitespace-only.
+    /// The value is used both as the TCP dial target and as the TLS
+    /// TargetHost, so certificate SAN validation applies to it.
+    /// </summary>
+    internal static string ResolveServerHost()
+    {
+        string? configured =
+            Environment.GetEnvironmentVariable(ServerHostVariable);
+
+        if (string.IsNullOrWhiteSpace(configured))
+            return DefaultServerHost;
+
+        return configured.Trim();
+    }
+
+    /// <summary>Environment variable holding the chat-server host.</summary>
+    internal const string ServerHostVariable = "CHATAPP_SERVER_HOST";
+
+    /// <summary>Default loopback host (unchanged local workflow).</summary>
+    internal const string DefaultServerHost = "127.0.0.1";
 
     /// <summary>
     /// POST-M6 Bug 1 follow-up: maps auth.register rejection codes to
