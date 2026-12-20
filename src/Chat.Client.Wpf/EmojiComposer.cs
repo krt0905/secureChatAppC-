@@ -153,12 +153,16 @@ public sealed class EmojiComposer : UserControl
         if (string.IsNullOrEmpty(emojiSequence))
             return;
 
-        var caret = _editor.CaretPosition;
-
-        // Replace the current selection, if any.
+        // Replace the current selection, if any. The caret is read
+        // AFTER the deletion: a TextPointer captured before the edit
+        // does not survive the selection removal (M7-04 P0 — W06).
         var selection = _editor.Selection;
         if (!selection.IsEmpty)
             selection.Text = string.Empty;
+
+        var caret = _editor.CaretPosition;
+
+        Inline inline;
 
         var imageSource = ConversationView.ReactionImageSource(emojiSequence);
 
@@ -167,7 +171,7 @@ public sealed class EmojiComposer : UserControl
             // Unsupported emoji: safe text fallback — the original
             // sequence stays exactly as-is.
             var run = new Run(emojiSequence);
-            InsertInline(caret, run);
+            inline = InsertInline(caret, run);
         }
         else
         {
@@ -188,47 +192,112 @@ public sealed class EmojiComposer : UserControl
             };
 
             InsertInline(caret, container);
+            inline = container;
         }
 
-        UpdatePlaceholder();
-        DraftChanged?.Invoke(this, EventArgs.Empty);
+        // 5. Reposition the caret immediately after the inserted
+        // inline so the NEXT insertion (or keystroke) continues from
+        // the right spot — consecutive emoji chain in order.
+        _editor.CaretPosition = inline.ElementEnd;
+
+        // NOTE: no explicit DraftChanged here — the document mutation
+        // above raises TextChanged, whose handler already invokes
+        // UpdatePlaceholder + DraftChanged exactly once (M7-04 P0:
+        // invoking it twice produced duplicate draft notifications).
     }
 
-    private void InsertInline(TextPointer caret, Inline inline)
+    /// <summary>Inserts one inline at the given caret position using
+    /// only PUBLIC WPF APIs with correct sibling resolution.
+    ///
+    /// M7-04 P0 crash fix: the previous implementation called
+    /// <c>paragraph.Inlines.InsertBefore(inline, FirstInline)</c> —
+    /// (a) with the arguments SWAPPED (the signature is
+    /// InsertBefore(nextSibling, newItem)) and (b) with
+    /// <c>FirstInline == null</c> on an empty composer, which WPF's
+    /// TextElementCollection rejects with ArgumentNullException —
+    /// an unhandled dispatcher exception that terminated the client
+    /// on the first emoji picked into an empty draft.
+    ///
+    /// The corrected lifecycle:
+    /// 1. Resolve the paragraph that owns the caret (or the first
+    ///    paragraph; create one when the document has none).
+    /// 2. Normalize the caret to an insertion position.
+    /// 3. If the caret sits INSIDE a Run's text, split the Run so the
+    ///    insertion point lands between two Inlines (mid-word
+    ///    insertion keeps both halves intact).
+    /// 4. Otherwise insert after the Inline that ends immediately
+    ///    before the caret, before the first Inline, or append to the
+    ///    (possibly empty) paragraph — never passing null siblings.
+    /// 5. The caller repositions the caret after the inserted inline
+    ///    so consecutive insertions chain correctly.</summary>
+    private Inline InsertInline(TextPointer caret, Inline inline)
     {
-        if (caret.Paragraph is { } paragraph)
-        {
-            // The caret sits inside a paragraph. Find the inline the
-            // caret is adjacent to (the element just before the caret
-            // position) and insert after it; when the caret is at the
-            // paragraph start there is no such element — insert at
-            // the beginning.
-            if (caret.GetAdjacentElement(LogicalDirection.Backward)
-                    is Inline before)
-            {
-                paragraph.Inlines.InsertAfter(before, inline);
-            }
-            else
-            {
-                paragraph.Inlines.InsertBefore(inline,
-                    paragraph.Inlines.FirstInline);
-            }
+        // 1. The paragraph that owns the insertion point. The caret
+        // normally sits inside one; fall back to the first paragraph
+        // and create one when the document has none.
+        Paragraph paragraph = caret.Paragraph
+            ?? _document.Blocks.FirstBlock as Paragraph;
 
-            return;
+        if (paragraph is null)
+        {
+            paragraph = new Paragraph();
+            _document.Blocks.Add(paragraph);
         }
 
-        // Caret not inside a paragraph (empty-document edge): insert
-        // into the first paragraph, or create one when the document
-        // has none.
-        var first = _document.Blocks.FirstBlock as Paragraph;
-        if (first is null)
+        // 2. Normalize to a valid insertion position inside that
+        // paragraph (a stale or boundary caret falls back to the
+        // paragraph's end).
+        TextPointer insertion = caret.Paragraph is null
+            ? paragraph.ContentEnd
+            : caret.GetInsertionPosition(LogicalDirection.Forward);
+
+        // 3. Caret inside a Run's text: split the Run at the caret.
+        if (insertion.GetPointerContext(LogicalDirection.Backward)
+                == TextPointerContext.Text
+            && insertion.Parent is Run splitRun)
         {
-            first = new Paragraph(inline);
-            _document.Blocks.Add(first);
-            return;
+            string textBefore =
+                insertion.GetTextInRun(LogicalDirection.Backward);
+
+            if (textBefore.Length > 0)
+            {
+                // Keep the remainder in the existing (tree-attached)
+                // Run and move the preceding text into a new Run.
+                string remainder = splitRun.Text.Substring(textBefore.Length);
+                splitRun.Text = remainder;
+
+                var runBefore = new Run(textBefore);
+                paragraph.Inlines.InsertBefore(splitRun, runBefore);
+                paragraph.Inlines.InsertAfter(runBefore, inline);
+                return inline;
+            }
         }
 
-        first.Inlines.Add(inline);
+        // 4. Caret at a structural boundary: insert after the Inline
+        // that ends immediately before the caret, before the first
+        // Inline, or append when the paragraph is empty. Argument
+        // order is (sibling, newItem) and the sibling is never null.
+        Inline? beforeInline =
+            insertion.GetPointerContext(LogicalDirection.Backward)
+                == TextPointerContext.ElementEnd
+                ? insertion.GetAdjacentElement(LogicalDirection.Backward)
+                    as Inline
+                : null;
+
+        if (beforeInline is not null)
+        {
+            paragraph.Inlines.InsertAfter(beforeInline, inline);
+        }
+        else if (paragraph.Inlines.FirstInline is { } first)
+        {
+            paragraph.Inlines.InsertBefore(first, inline);
+        }
+        else
+        {
+            paragraph.Inlines.Add(inline);
+        }
+
+        return inline;
     }
 
     private string ExtractText()
