@@ -1,7 +1,8 @@
 <UserControl x:Class="Chat.Client.Wpf.ConversationView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             xmlns:local="clr-namespace:Chat.Client.Wpf">
+             xmlns:local="clr-namespace:Chat.Client.Wpf"
+             xmlns:wpf="clr-namespace:Chat.Client.Wpf">
     <UserControl.Resources>
         <!-- M7-01 (Twemoji): maps a reaction code (👍 ❤️ 😂 😮 😢 😡)
              to its embedded color PNG pack URI. Shared by the reaction
@@ -299,6 +300,21 @@
                                                     <Setter Property="HorizontalAlignment"
                                                             Value="Right"/>
                                                 </DataTrigger>
+                                                <!-- M7-04: emoji-only messages lose the
+                                                     blue bubble — transparent
+                                                     background so the color emoji
+                                                     float without an empty rectangle
+                                                     behind them. Padding/margins and
+                                                     alignment are unchanged; the
+                                                     container stays hit-testable
+                                                     (transparent brushes still hit-test)
+                                                     for reactions, deletion and
+                                                     selection. -->
+                                                <DataTrigger Binding="{Binding IsEmojiOnlyMessage}"
+                                                             Value="True">
+                                                    <Setter Property="Background"
+                                                            Value="Transparent"/>
+                                                </DataTrigger>
                                             </Style.Triggers>
                                         </Style>
                                     </Border.Style>
@@ -314,9 +330,89 @@
                                                    Margin="0,0,0,2"
                                                    Foreground="{DynamicResource AccentForegroundBrush}"/>
 
-                                        <TextBlock Text="{Binding Text}"
-                                                   TextWrapping="Wrap"
-                                                   Foreground="{DynamicResource AccentForegroundBrush}"/>
+                                        <!-- M7-04: message body. TWO presentations
+                                             from ONE shared template:
+                                             - Emoji-only (IsEmojiOnlyMessage): the
+                                               bubble Border's background is
+                                               transparent (style trigger below) and
+                                               the emoji render as scaled color
+                                               images (64/56/48/40 DIP by count) in a
+                                               wrapping horizontal flow.
+                                             - Mixed/ordinary: text runs render as
+                                               TextBlocks and recognized emoji as
+                                               inline 20 DIP color images — one
+                                               continuous message, normal wrapping.
+                                             The stored Text is never altered; the
+                                             segments come from the shared
+                                             EmojiSequences parser. -->
+                                        <ItemsControl ItemsSource="{Binding EmojiSegments}"
+                                                      IsTabStop="False"
+                                                      Focusable="False">
+                                            <ItemsControl.ItemsPanel>
+                                                <ItemsPanelTemplate>
+                                                    <WrapPanel Orientation="Horizontal"/>
+                                                </ItemsPanelTemplate>
+                                            </ItemsControl.ItemsPanel>
+                                            <ItemsControl.Resources>
+                                                <Style TargetType="ContentPresenter">
+                                                    <Setter Property="ContentTemplate">
+                                                        <Setter.Value>
+                                                            <DataTemplate>
+                                                                <!-- Default: ordinary text run
+                                                                     (exact Unicode, wrapping
+                                                                     handled by the WrapPanel's
+                                                                     line breaks between runs). -->
+                                                                <TextBlock Text="{Binding Text}"
+                                                                           TextWrapping="Wrap"
+                                                                           Foreground="{DynamicResource AccentForegroundBrush}"/>
+                                                            </DataTemplate>
+                                                        </Setter.Value>
+                                                    </Setter>
+                                                    <Style.Triggers>
+                                                        <!-- Recognized emoji: the color
+                                                             Twemoji PNG, 20 DIP inline
+                                                             (mixed content sizing). -->
+                                                        <DataTrigger Binding="{Binding IsEmoji}" Value="True">
+                                                            <Setter Property="ContentTemplate">
+                                                                <Setter.Value>
+                                                                    <DataTemplate>
+                                                                        <Image Source="{Binding Text, Converter={StaticResource ReactionEmojiToSource}}"
+                                                                               Width="20"
+                                                                               Height="20"
+                                                                               Stretch="Uniform"
+                                                                               VerticalAlignment="Center"
+                                                                               Margin="0,0,1,0"/>
+                                                                    </DataTemplate>
+                                                                </Setter.Value>
+                                                            </Setter>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </ItemsControl.Resources>
+                                            <ItemsControl.Style>
+                                                <Style TargetType="ItemsControl">
+                                                    <Style.Triggers>
+                                                        <!-- Emoji-only: images scale with the
+                                                             count (64/56/48/40 DIP) via the
+                                                             row's EmojiOnlyImageSize. -->
+                                                        <DataTrigger Binding="{Binding IsEmojiOnlyMessage}" Value="True">
+                                                            <Setter Property="ItemTemplate">
+                                                                <Setter.Value>
+                                                                    <DataTemplate>
+                                                                        <Image Source="{Binding Text, Converter={StaticResource ReactionEmojiToSource}}"
+                                                                               Width="{Binding DataContext.EmojiOnlyImageSize, RelativeSource={RelativeSource AncestorType=ContentControl}}"
+                                                                               Height="{Binding DataContext.EmojiOnlyImageSize, RelativeSource={RelativeSource AncestorType=ContentControl}}"
+                                                                               Stretch="Uniform"
+                                                                               VerticalAlignment="Center"
+                                                                               Margin="2,1"/>
+                                                                    </DataTemplate>
+                                                                </Setter.Value>
+                                                            </Setter>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </ItemsControl.Style>
+                                        </ItemsControl>
 
                                         <!-- Inline attachment preview (image thumbnail
                                              or file card; Round 3 removed media
@@ -602,17 +698,79 @@
                 <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
 
-            <TextBox x:Name="MessageTextBox"
-                     Grid.Column="0"
-                     MinHeight="44"
-                     MaxHeight="100"
-                     Padding="12"
-                     FontSize="14"
-                     AcceptsReturn="True"
-                     TextWrapping="Wrap"
-                     VerticalScrollBarVisibility="Auto"
-                     AutomationProperties.AutomationId="ConversationMessageTextBox"
-                     KeyDown="MessageTextBox_KeyDown"/>
+            <!-- M7-04 (composer fix): ONE shared rounded container
+                 (Messenger reference) holding the editable content and
+                 the embedded emoji button. Light mode: #F0F2F5
+                 background, 22 DIP corner radius, 42 DIP min height.
+                 Dark mode: the theme's InputBackgroundBrush. The
+                 editable control is an EmojiComposer (RichTextBox) so
+                 inserted emoji render as inline full-color Twemoji
+                 images; the placeholder "Aa" lives inside it and never
+                 enters the payload. -->
+            <Border Grid.Column="0"
+                    x:Name="ComposerContainer"
+                    CornerRadius="22"
+                    MinHeight="42"
+                    Background="{DynamicResource InputBackgroundBrush}"
+                    BorderBrush="{DynamicResource InputBorderBrush}"
+                    BorderThickness="1">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+
+                    <wpf:EmojiComposer x:Name="ComposerInput"
+                                       Grid.Column="0"
+                                       Margin="12,6,0,6"
+                                       VerticalAlignment="Center"
+                                       AutomationProperties.AutomationId="ConversationComposer"/>
+
+                    <!-- M7-04: embedded Messenger-style emoji button —
+                         filled blue circular smiley (vector geometry,
+                         white eyes + smile), 22 DIP inside a 32x32
+                         clickable area, hand cursor, subtle hover
+                         feedback, tooltip "Emoji". No Unicode glyph, no
+                         emoji font, no default button chrome. -->
+                    <Button x:Name="EmojiButton"
+                            Grid.Column="1"
+                            Width="32"
+                            Height="32"
+                            Margin="0,0,6,0"
+                            VerticalAlignment="Center"
+                            Cursor="Hand"
+                            Focusable="False"
+                            ToolTip="Emoji"
+                            AutomationProperties.Name="Emoji"
+                            AutomationProperties.AutomationId="ComposerEmojiButton"
+                            Click="EmojiButton_Click">
+                        <Button.Template>
+                            <ControlTemplate TargetType="Button">
+                                <Grid Background="Transparent">
+                                    <ContentPresenter x:Name="icon"
+                                                      HorizontalAlignment="Center"
+                                                      VerticalAlignment="Center"/>
+                                </Grid>
+                                <ControlTemplate.Triggers>
+                                    <Trigger Property="IsMouseOver" Value="True">
+                                        <Setter TargetName="icon"
+                                                Property="UIElement.Opacity"
+                                                Value="0.8"/>
+                                    </Trigger>
+                                </ControlTemplate.Triggers>
+                            </ControlTemplate>
+                        </Button.Template>
+                        <!-- Filled blue smiley: circle #0084FF (accent
+                             blue), white eyes, white smiling mouth —
+                             pure vector geometry, anti-aliased. -->
+                        <Path Width="22"
+                              Height="22"
+                              Stretch="Uniform"
+                              Fill="#0084FF"
+                              Data="M12,2 C6.48,2 2,6.48 2,12 C2,17.52 6.48,22 12,22 C17.52,22 22,17.52 22,12 C22,6.48 17.52,2 12,2 Z M8.5,10.6 C9.33,10.6 10,9.93 10,9.1 C10,8.27 9.33,7.6 8.5,7.6 C7.67,7.6 7,8.27 7,9.1 C7,9.93 7.67,10.6 8.5,10.6 Z M15.5,10.6 C16.33,10.6 17,9.93 17,9.1 C17,8.27 16.33,7.6 15.5,7.6 C14.67,7.6 14,8.27 14,9.1 C14,9.93 14.67,10.6 15.5,10.6 Z M12,17.8 C14.4,17.8 16.4,16.3 17.2,14.2 L6.8,14.2 C7.6,16.3 9.6,17.8 12,17.8 Z"/>
+                    </Button>
+                </Grid>
+            </Border>
 
             <Button x:Name="AttachButton"
                     Grid.Column="1"
