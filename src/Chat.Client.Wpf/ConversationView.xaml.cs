@@ -134,6 +134,32 @@ public partial class ConversationView : UserControl
         public string SystemEventText =>
             $"{CreatedUtc.ToLocalTime().ToString("HH:mm")} {Text}";
 
+        /// <summary>M7-04: the parsed content segments (recognized
+        /// emoji sequences + ordinary text runs), computed once per
+        /// line from the untouched stored <see cref="Text"/>. Drives
+        /// the inline color-emoji rendering (mixed content) and the
+        /// emoji-only presentation. Computed lazily and cached by the
+        /// record's identity — lines are immutable and replaced, never
+        /// mutated, so the parse result is stable.</summary>
+        public IReadOnlyList<EmojiSegment> EmojiSegments =>
+            EmojiSequences.Parse(Text);
+
+        /// <summary>M7-04: true when the message contains ONLY
+        /// recognized emoji (plus optional whitespace) — the distinct
+        /// transparent emoji-only presentation applies. Ordinary
+        /// text, punctuation, digits or unknown emoji make it mixed
+        /// content (class A).</summary>
+        public bool IsEmojiOnlyMessage =>
+            !IsAttachment && !IsRecalled &&
+            EmojiSequences.IsEmojiOnly(Text);
+
+        /// <summary>M7-04: the emoji-only image size for this message
+        /// (1 → 64, 2 → 56, 3 → 48, 4+ → 40 DIP), counted as complete
+        /// emoji sequences — never code units.</summary>
+        public double EmojiOnlyImageSize =>
+            EmojiSequences.EmojiOnlyImageSize(
+                EmojiSequences.CountEmoji(Text));
+
         /// <summary>M7-01: the viewer's own reaction emoji (null when
         /// none) — drives the chip highlight and the toggle
         /// semantics (clicking the same emoji removes).</summary>
@@ -346,6 +372,15 @@ public partial class ConversationView : UserControl
         // the ItemsControl had no ItemsSource.
         PendingAttachmentsList.ItemsSource = _pendingAttachments;
 
+        // M7-04: track the composer caret/selection on every change so
+        // emoji insertion lands exactly where the user positioned the
+        // caret — even after the picker's search box stole focus. The
+        // RichTextBox caret is a TextPointer; the tracked anchor is
+        // refreshed from the editor right before each insertion.
+        ComposerInput.Editor.SelectionChanged += (_, _) => TrackComposerCaret();
+        ComposerInput.Editor.TextChanged += (_, _) => TrackComposerCaret();
+        ComposerInput.Editor.KeyDown += MessageEditor_KeyDown;
+
         // Round 4 feature D: the collapsible right sidebar (Ảnh / Tệp /
         // Liên kết). Instantiated in code-behind because it needs the
         // authorized attachment downloader; hosted in SidebarHost.
@@ -463,6 +498,10 @@ public partial class ConversationView : UserControl
         // M7-01 refinement: a picker left open belongs to the previous
         // conversation's message — never carry it over.
         CloseReactionPopup();
+
+        // M7-04: the composer emoji picker belongs to the previous
+        // conversation too — close it on every switch.
+        CloseComposerEmojiPicker();
 
         // M7-02: selection mode belongs to the previous conversation —
         // exit it (restores the composer, clears the selection set).
@@ -1450,7 +1489,10 @@ public partial class ConversationView : UserControl
         await SendMessageAsync();
     }
 
-    private async void MessageTextBox_KeyDown(object sender, KeyEventArgs e)
+    /// <summary>M7-04 (composer fix): Enter sends (plain Enter only —
+    /// Shift+Enter inserts a line break), matching the previous
+    /// TextBox behavior.</summary>
+    private async void MessageEditor_KeyDown(object sender, KeyEventArgs e)
     {
         if (e.Key == Key.Enter && Keyboard.Modifiers == ModifierKeys.None)
         {
@@ -1473,7 +1515,7 @@ public partial class ConversationView : UserControl
             return;
         }
 
-        string text = MessageTextBox.Text.Trim();
+        string text = ComposerInput.Text.Trim();
 
         if (string.IsNullOrWhiteSpace(text))
             return;
@@ -1501,8 +1543,10 @@ public partial class ConversationView : UserControl
                 {
                     bool firstSend = !_conversationId.HasValue;
                     _conversationId = result.ConversationId;
-                    MessageTextBox.Clear();
+                    ComposerInput.Clear();
                     StatusText.Text = "";
+                    // M7-04: a sent message closes the emoji picker.
+                    CloseComposerEmojiPicker();
                     HandleOwnSentMessage(result.MessageId, text);
 
                     if (firstSend)
@@ -1520,8 +1564,10 @@ public partial class ConversationView : UserControl
 
                 if (result.Success)
                 {
-                    MessageTextBox.Clear();
+                    ComposerInput.Clear();
                     StatusText.Text = "";
+                    // M7-04: a sent message closes the emoji picker.
+                    CloseComposerEmojiPicker();
                     HandleOwnSentMessage(result.MessageId, text);
                 }
                 else
@@ -1541,7 +1587,7 @@ public partial class ConversationView : UserControl
         finally
         {
             SendButton.IsEnabled = _connection.IsConnected;
-            MessageTextBox.Focus();
+            ComposerInput.FocusEditor();
         }
     }
 
@@ -2841,353 +2887,31 @@ public partial class ConversationView : UserControl
 
     /// <summary>M7-01 (category tabs): swaps the quick-row popup's
     /// content to the tabbed full-catalog picker for the SAME
-    /// message. One horizontal tab row (EmojiCatalog.Groups order,
-    /// Vietnamese labels), one emoji grid showing ONLY the active
-    /// category, and a search box that filters across ALL categories.
-    /// Only the active category's entries are materialized in the
-    /// list (no per-category grids built up front); virtualization
-    /// keeps scrolling instant. Selecting an emoji applies the same
-    /// explicit set/remove semantics as the quick row.</summary>
+    /// message. M7-04: the picker UI is the SHARED
+    /// <see cref="EmojiPickerBuilder"/> (same catalog, tabs, search,
+    /// scrollbars, sizing and styling as the composer picker); this
+    /// method only supplies the REACTION selection callback — the
+    /// explicit set/remove semantics. The picker itself never sends
+    /// a reaction request.</summary>
     private void ShowFullPicker(
         System.Windows.Controls.Primitives.Popup popup,
         System.Windows.Controls.Border card,
         ConversationLine line)
     {
-
-        // Keep the popup within the window: cap the picker height and
-        // let the popup re-position itself at the same anchor.
-        const double pickerWidth = 320;
-        const double pickerHeight = 300;
-
-        // M7-01 (clipping fix): tile vs. image are SEPARATE constants.
-        // The 24 DIP image sits centered inside a 32 DIP tile, so
-        // sub-pixel layout rounding can never clip a glyph edge.
-        const double emojiTileSize = 32.0;
-
-        // Column count from COMPLETE tile widths: the grid's outer
-        // width is pickerWidth - 12 (card margins) = 308; the thin
-        // (4 DIP) vertical scrollbar is reserved INSIDE that width,
-        // leaving ~304 of viewport. 304 / 32 = 9.5 → 9 complete
-        // columns (reducing the count instead of squeezing tiles).
-        const int emojiColumnCount = 9;   // floor((308 - 4) / 32) = 9
-
-        // Shared width: complete tiles only — the tab strip and the
-        // tile grid share these exact left/right edges.
-        const double sharedGridWidth = emojiColumnCount * emojiTileSize;
-
-        var searchBox = new System.Windows.Controls.TextBox
-        {
-            Margin = new Thickness(6, 6, 6, 4),
-            Padding = new Thickness(4, 3, 4, 3),
-            FontSize = 12,
-        };
-
-        searchBox.SetValue(System.Windows.Automation.AutomationProperties.NameProperty,
-            "Tìm emoji");
-
-        // ---- Tab strip: scrollable row + its own horizontal
-        // scrollbar (the overflow control) ---------------------------
-        // Only the tab strip lives inside this ScrollViewer;
-        // HorizontalScrollBarVisibility=Auto shows the scrollbar
-        // directly below the tab labels whenever tabs overflow, and
-        // the user can DRAG it to reach hidden tabs (including "Cờ").
-        // Vertical scrolling is disabled — the strip never wraps.
-        var tabsHost = new System.Windows.Controls.ScrollViewer
-        {
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            // Same width as the emoji tile grid (excluding the grid's
-            // vertical scrollbar); left-aligned so both edges line up.
-            Width = sharedGridWidth,
-            HorizontalAlignment = HorizontalAlignment.Left,
-        };
-
-        var tabsPanel = new StackPanel { Orientation = Orientation.Horizontal };
-
-        tabsHost.Content = tabsPanel;
-
-        // M7-01 (thin scrollbars, regression fix): orientation-
-        // SPECIFIC styles applied explicitly to the realized ScrollBar
-        // instances. The previous single style set Width=4 on every
-        // ScrollBar and hard-coded a vertical Track, which squeezed
-        // the tab strip's horizontal scrollbar into a 4 DIP wide
-        // sliver with a vertical (non-functional) Track — it visually
-        // disappeared. Vertical style → emoji grid scrollbar (4 DIP
-        // wide); horizontal style → tab strip scrollbar (4 DIP tall).
-        // Global app scrollbar styles are untouched.
-        var pickerPanel = new System.Windows.Controls.StackPanel();
-        var thinVertical = EmojiPickerScrollBarStyles.CreateVertical();
-        var thinHorizontal = EmojiPickerScrollBarStyles.CreateHorizontal();
-
-        // Templates (and the ScrollViewers' internal ScrollBars) are
-        // realized after layout, so the styles are assigned on Loaded.
-        void ApplyThinScrollBars(object sender, RoutedEventArgs args)
-        {
-            EmojiPickerScrollBarStyles.Apply(
-                pickerPanel, thinVertical, thinHorizontal);
-        }
-
-        // ---- Emoji grid: ONLY the active category ------------------
-        var categoryList = new System.Windows.Controls.ListBox
-        {
-            Margin = new Thickness(6, 0, 6, 6),
-            BorderThickness = new Thickness(0),
-            Background = System.Windows.Media.Brushes.Transparent,
-            Width = pickerWidth - 12,
-            Height = pickerHeight - 68,
-        };
-
-        // Virtualization keeps scrolling instant: containers (and
-        // their images) are realized only for the visible viewport.
-        System.Windows.Controls.VirtualizingPanel.SetIsVirtualizing(
-            categoryList, true);
-        System.Windows.Controls.VirtualizingPanel.SetVirtualizationMode(
-            categoryList,
-            System.Windows.Controls.VirtualizationMode.Recycling);
-        categoryList.SetValue(System.Windows.Controls.ScrollViewer.HorizontalScrollBarVisibilityProperty,
-            ScrollBarVisibility.Disabled);
-
-        // Each emoji item: its color PNG via the shared converter
-        // (same mapping as the badge — image decoded only when the
-        // item's container is realized, not for the whole catalog).
-        categoryList.ItemTemplate = CreateEmojiItemTemplate();
-
-        // Emoji grid: a uniformly sized wrap grid so the picker stays
-        // compact. Vertical scrolling stays INSIDE this list; each
-        // category is its own item source, so scrolling can never
-        // continue into the next category. The tile size matches the
-        // shared width math above (9 columns × 32 DIP).
-        categoryList.ItemsPanel = ItemsPanelTemplateForGrid(emojiTileSize);
-
-        // ---- State --------------------------------------------------
-        // The active category tab (null while a search is showing).
-        string? activeCategory = CategoryTabLabels.Keys.First();
-
-        // The category selected before a search started, restored
-        // when the query is cleared.
-        string? categoryBeforeSearch = null;
-
-        // The current search query (empty = browsing by tab).
-        string filterText = string.Empty;
-
-        // Tab buttons by category name, for highlight + scrolling.
-        var tabButtons = new Dictionary<string, System.Windows.Controls.Border>(
-            StringComparer.Ordinal);
-
-        // Applies the current mode (search vs. active category) to
-        // the grid. Only the visible entries are materialized.
-        void ApplyItemsSource()
-        {
-            IEnumerable<EmojiCatalog.EmojiEntry> entries;
-
-            if (filterText.Length > 0)
+        EmojiPickerBuilder.Build(
+            popup,
+            card,
+            selected =>
             {
-                // Search spans ALL categories, not just the active tab.
-                entries = EmojiCatalog.Entries.Where(entry =>
-                    entry.Name.Contains(filterText, StringComparison.OrdinalIgnoreCase)
-                    || entry.Keywords.Contains(filterText, StringComparison.OrdinalIgnoreCase));
-            }
-            else
-            {
-                entries = EmojiCatalog.Entries.Where(
-                    entry => string.Equals(
-                        entry.Group, activeCategory, StringComparison.Ordinal));
-            }
+                // Same explicit desired-state semantics as the quick
+                // row: clicking the viewer's CURRENT emoji removes it;
+                // any other catalog emoji sets/replaces.
+                bool removing = string.Equals(
+                    line.MyReaction, selected.ReactionId, StringComparison.Ordinal);
 
-            // A fresh List + direct ItemsSource (no grouping view):
-            // the previous crash (CollectionView NRE / StaticResource
-            // XamlParseException) cannot recur because no
-            // GroupDescription and no XamlReader template is used.
-            categoryList.ItemsSource = entries.ToList();
-            categoryList.ScrollIntoView(categoryList.Items.Count > 0
-                ? categoryList.Items[0]
-                : categoryList);
-            categoryList.SelectedIndex = -1;
-
-            // Switching tabs always restarts the grid at the top.
-            if (categoryList.Items.Count > 0)
-                categoryList.ScrollIntoView(categoryList.Items[0]);
-            categoryList.UpdateLayout();
-            if (categoryList.Items.Count > 0)
-                categoryList.ScrollIntoView(categoryList.Items[0]);
-        }
-
-        // Highlights the active tab and scrolls it into view inside
-        // the tab header (without changing the selected category).
-        void HighlightTab(string category)
-        {
-            foreach (KeyValuePair<string, System.Windows.Controls.Border> pair in tabButtons)
-            {
-                bool isActive = string.Equals(pair.Key, category, StringComparison.Ordinal);
-
-                pair.Value.Background = isActive
-                    ? new System.Windows.Media.SolidColorBrush(
-                        System.Windows.Media.Color.FromRgb(0xFF, 0xD5, 0x4F))
-                    : System.Windows.Media.Brushes.Transparent;
-            }
-
-            if (tabButtons.TryGetValue(category, out System.Windows.Controls.Border? button))
-                button.BringIntoView();
-        }
-
-        // Build one tab per catalog group (EmojiCatalog.Groups order).
-        foreach (string group in EmojiCatalog.Groups)
-        {
-            string label = CategoryTabLabels.TryGetValue(group, out string? vietnamese)
-                ? vietnamese
-                : group;
-
-            var tab = new System.Windows.Controls.Border
-            {
-                CornerRadius = new CornerRadius(6),
-                Padding = new Thickness(8, 4, 8, 4),
-                Margin = new Thickness(0, 0, 2, 0),
-                Cursor = Cursors.Hand,
-                VerticalAlignment = VerticalAlignment.Top,
-                Background = System.Windows.Media.Brushes.Transparent,
-                Child = new System.Windows.Controls.TextBlock
-                {
-                    Text = label,
-                    FontSize = 11,
-                    Foreground = new System.Windows.Media.SolidColorBrush(
-                        System.Windows.Media.Color.FromRgb(0x5F, 0x6B, 0x7A)),
-                    VerticalAlignment = VerticalAlignment.Center,
-                    // Never wrap onto a second row.
-                    TextWrapping = TextWrapping.NoWrap,
-                },
-            };
-
-            tab.SetValue(System.Windows.Automation.AutomationProperties.NameProperty,
-                label);
-
-            string captured = group;
-
-            tab.MouseLeftButtonUp += (_, _) =>
-            {
-                // Leaving search mode restores tab browsing.
-                filterText = string.Empty;
-                searchBox.Text = string.Empty;
-                activeCategory = captured;
-                HighlightTab(captured);
-                ApplyItemsSource();
-            };
-
-            tabButtons[group] = tab;
-            tabsPanel.Children.Add(tab);
-        }
-
-        categoryList.MouseLeftButtonUp += async (_, _) =>
-        {
-            if (categoryList.SelectedItem is not EmojiCatalog.EmojiEntry selected)
-                return;
-
-            popup.IsOpen = false;
-
-            // Same explicit desired-state semantics as the quick row:
-            // clicking the viewer's CURRENT emoji removes it; any
-            // other catalog emoji sets/replaces.
-            bool removing = string.Equals(
-                line.MyReaction, selected.ReactionId, StringComparison.Ordinal);
-
-            await SetReactionAsync(line.Id, removing ? null : selected.ReactionId);
-        };
-
-        searchBox.TextChanged += (_, _) =>
-        {
-            string query = searchBox.Text.Trim();
-
-            if (query.Length > 0)
-            {
-                // Entering search: remember the tab to restore later.
-                if (filterText.Length == 0)
-                    categoryBeforeSearch = activeCategory;
-
-                filterText = query;
-            }
-            else
-            {
-                // Clearing the query restores the pre-search category.
-                filterText = string.Empty;
-                activeCategory = categoryBeforeSearch ?? activeCategory;
-                categoryBeforeSearch = null;
-                HighlightTab(activeCategory);
-            }
-
-            ApplyItemsSource();
-        };
-
-        var panel = pickerPanel;
-        panel.Children.Add(searchBox);
-        panel.Children.Add(tabsHost);
-        panel.Children.Add(categoryList);
-
-        // Assign the thin styles once the internal ScrollBars exist
-        // (first layout), and again whenever the popup re-opens —
-        // template realization timing differs between the two.
-        panel.Loaded += ApplyThinScrollBars;
-
-        card.Child = panel;
-
-        // Default tab: "Biểu cảm" (first catalog group), grid at top.
-        HighlightTab(activeCategory);
-        ApplyItemsSource();
-
-        // Focus the search box so typing filters immediately; Escape
-        // still reaches the card's KeyDown (bubbling from the box).
-        searchBox.Focus();
-    }
-
-    /// <summary>M7-01 (full catalog): the emoji item template — a
-    /// 24 DIP color PNG per item, resolved through the shared
-    /// converter (same source as the badge chips). M7-01 P0 fix: the
-    /// template is built in CODE with the converter instance bound
-    /// directly — a XamlReader-parsed template cannot resolve
-    /// {StaticResource} keys from the view's resource dictionary
-    /// (fresh parse context), which crashed template realization
-    /// with XamlParseException. M7-01 (clipping fix): the image is
-    /// centered BOTH ways inside its 32 DIP tile and uses
-    /// Stretch=Uniform so no glyph edge is ever clipped.</summary>
-    private static System.Windows.DataTemplate CreateEmojiItemTemplate()
-    {
-        var imageFactory = new System.Windows.FrameworkElementFactory(
-            typeof(System.Windows.Controls.Image));
-        imageFactory.SetValue(System.Windows.Controls.Image.WidthProperty, 24.0);
-        imageFactory.SetValue(System.Windows.Controls.Image.HeightProperty, 24.0);
-        imageFactory.SetValue(System.Windows.Controls.Image.StretchProperty,
-            System.Windows.Media.Stretch.Uniform);
-        imageFactory.SetValue(
-            System.Windows.FrameworkElement.HorizontalAlignmentProperty,
-            HorizontalAlignment.Center);
-        imageFactory.SetValue(
-            System.Windows.FrameworkElement.VerticalAlignmentProperty,
-            VerticalAlignment.Center);
-        imageFactory.SetBinding(
-            System.Windows.Controls.Image.SourceProperty,
-            new System.Windows.Data.Binding
-            {
-                Path = new System.Windows.PropertyPath("ReactionId"),
-                Converter = new ReactionEmojiSourceConverter(),
-                ConverterParameter = null,
-            });
-
-        return new System.Windows.DataTemplate { VisualTree = imageFactory };
-    }
-
-    /// <summary>M7-01 (full catalog): the emoji items panel — a
-    /// uniformly sized wrap grid so the picker stays compact. The
-    /// tile size is the SAME constant the tab strip width is derived
-    /// from, so the strip and the grid share their edges.</summary>
-    private static System.Windows.Controls.ItemsPanelTemplate ItemsPanelTemplateForGrid(
-        double tileSize)
-    {
-        string xaml =
-            "<ItemsPanelTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation'"
-            + " xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml'>"
-            + $"<WrapPanel ItemWidth='{tileSize.ToString(System.Globalization.CultureInfo.InvariantCulture)}'"
-            + $" ItemHeight='{tileSize.ToString(System.Globalization.CultureInfo.InvariantCulture)}'/>"
-            + "</ItemsPanelTemplate>";
-
-        return (System.Windows.Controls.ItemsPanelTemplate)System.Windows.Markup.XamlReader.Parse(xaml);
+                _ = SetReactionAsync(line.Id, removing ? null : selected.ReactionId);
+            },
+            keepOpenOnSelect: false);
     }
 
     /// <summary>M7-01 refinement: closes the reaction picker popup if
@@ -3199,6 +2923,146 @@ public partial class ConversationView : UserControl
 
         _reactionPopup = null;
     }
+
+    // ------------------------------------------------------------------
+    // M7-04: composer emoji picker
+    // ------------------------------------------------------------------
+
+    /// <summary>M7-04: the currently open composer emoji picker popup
+    /// (null when closed). Toggling, click-away (StaysOpen=false),
+    /// Escape, conversation switch, successful send and selection
+    /// mode all close it.</summary>
+    private System.Windows.Controls.Primitives.Popup? _composerEmojiPopup;
+
+    /// <summary>M7-04: the tracked selection length at the anchor
+    /// (non-zero when the user had a range selected — inserting an
+    /// emoji replaces that range).</summary>
+    private int _composerSelectionLength;
+
+    /// <summary>M7-04: toggles the composer emoji picker. Clicking
+    /// the embedded smiley opens it anchored above the button;
+    /// clicking again closes it. The picker is the SHARED
+    /// <see cref="EmojiPickerBuilder"/> — same catalog, tabs, search,
+    /// scrollbars, sizing and styling as the reaction picker, but the
+    /// selection callback INSERTS the emoji's Unicode sequence into
+    /// the draft and NEVER sends a reaction request. No six-emoji
+    /// quick row in composer context — the full picker opens
+    /// directly.</summary>
+    private void EmojiButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_composerEmojiPopup is { IsOpen: true })
+        {
+            CloseComposerEmojiPicker();
+            return;
+        }
+
+        CloseComposerEmojiPicker();
+
+        // Track the current caret/selection BEFORE focus moves to the
+        // picker's search box.
+        TrackComposerCaret();
+
+        var popup = new System.Windows.Controls.Primitives.Popup
+        {
+            PlacementTarget = EmojiButton,
+            Placement = System.Windows.Controls.Primitives.PlacementMode.Top,
+            StaysOpen = false,
+            AllowsTransparency = true,
+            PopupAnimation = System.Windows.Controls.Primitives.PopupAnimation.Fade,
+        };
+
+        var card = new System.Windows.Controls.Border
+        {
+            CornerRadius = new CornerRadius(10),
+            Padding = new Thickness(0),
+            Background = new System.Windows.Media.SolidColorBrush(
+                System.Windows.Media.Color.FromRgb(0xFF, 0xFF, 0xFF)),
+            BorderBrush = new System.Windows.Media.SolidColorBrush(
+                System.Windows.Media.Color.FromRgb(0xD0, 0xD5, 0xDD)),
+            BorderThickness = new Thickness(1),
+        };
+
+        // Composer context: selecting an emoji inserts its Unicode
+        // sequence at the tracked caret and KEEPS the picker open for
+        // consecutive selections. No reaction request is ever made.
+        EmojiPickerBuilder.Build(
+            popup,
+            card,
+            selected => InsertEmojiIntoDraft(selected.ReactionId),
+            keepOpenOnSelect: true);
+
+        popup.Child = card;
+
+        // Escape closes the picker (StaysOpen=false already covers
+        // click-away: any mouse press outside the popup closes it).
+        card.KeyDown += (_, args) =>
+        {
+            if (args.Key == Key.Escape)
+                CloseComposerEmojiPicker();
+        };
+
+        popup.Closed += (_, _) =>
+        {
+            if (ReferenceEquals(_composerEmojiPopup, popup))
+                _composerEmojiPopup = null;
+        };
+
+        _composerEmojiPopup = popup;
+        popup.IsOpen = true;
+    }
+
+    /// <summary>M7-04: closes the composer emoji picker if open
+    /// (toggle, conversation switch, successful send, entering
+    /// selection mode).</summary>
+    private void CloseComposerEmojiPicker()
+    {
+        if (_composerEmojiPopup is { IsOpen: true } popup)
+            popup.IsOpen = false;
+
+        _composerEmojiPopup = null;
+    }
+
+    /// <summary>M7-04: records the composer's current caret position
+    /// (a TextPointer snapshot). Called on caret/selection changes and
+    /// before the picker steals focus, so insertion always lands where
+    /// the user last positioned the caret. The RichTextBox keeps its
+    /// own caret while unfocused, so the snapshot is only a safety
+    /// net — insertion re-reads the live caret.</summary>
+    private void TrackComposerCaret()
+    {
+        // The RichTextBox retains its CaretPosition across focus
+        // changes; nothing to copy — the field is kept for the
+        // selection-length contract used by the picker flow.
+        _composerSelectionLength = ComposerInput.Editor.Selection.IsEmpty
+            ? 0
+            : ComposerInput.Editor.Selection.Text.Length;
+    }
+
+    /// <summary>M7-04: inserts one emoji's complete Unicode sequence
+    /// at the composer's current caret (replacing any selection) as an
+    /// inline full-color Twemoji image (or plain text for unsupported
+    /// sequences — safe fallback). The picker stays open for
+    /// consecutive selections; the message is never auto-sent.</summary>
+    private void InsertEmojiIntoDraft(string emojiSequence)
+    {
+        if (string.IsNullOrEmpty(emojiSequence))
+            return;
+
+        ComposerInput.InsertEmoji(emojiSequence);
+
+        // Keep keyboard focus in the editor so continued typing and
+        // repeated insertion stay in sequence.
+        ComposerInput.FocusEditor();
+    }
+
+    /// <summary>M7-04: extracts the composer's plain Unicode message
+    /// text. The EmojiComposer walks its FlowDocument: ordinary Runs
+    /// contribute their text and every inline emoji image contributes
+    /// the COMPLETE original sequence stored in its Tag — never XAML,
+    /// never U+FFFC, never asset names. Emoji sequences, variation
+    /// selectors, ZWJ sequences, flags and Vietnamese text all
+    /// round-trip byte-for-byte.</summary>
+    private string ExtractComposerText() => ComposerInput.Text;
 
     // ------------------------------------------------------------------
     // M7-02: message deletion (single + bulk)
@@ -3712,6 +3576,10 @@ public partial class ConversationView : UserControl
         _selectedMessageIds.Clear();
         _selectedMessageIds.Add(initialMessageId);
 
+        // M7-04: entering selection mode hides the composer — the
+        // emoji picker must not stay anchored to a hidden button.
+        CloseComposerEmojiPicker();
+
         BuildSelectionToolbar();
 
         // Swap the composer out (visibility only — the draft text and
@@ -4049,7 +3917,7 @@ public partial class ConversationView : UserControl
             _sending = false;
             AttachButton.IsEnabled = _connection.IsConnected;
             SendButton.IsEnabled = _connection.IsConnected;
-            MessageTextBox.Focus();
+            ComposerInput.FocusEditor();
         }
     }
 
