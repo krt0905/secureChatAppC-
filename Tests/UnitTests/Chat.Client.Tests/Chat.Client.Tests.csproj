@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFramework>net8.0</TargetFramework>
+    <TargetFramework>net8.0-windows</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
 
@@ -23,6 +23,9 @@
   <ItemGroup>
     <ProjectReference Include="..\..\..\src\Chat.Client.Core\Chat.Client.Core.csproj" />
     <ProjectReference Include="..\..\..\src\Chat.Client.Infrastructure\Chat.Client.Infrastructure.csproj" />
+    <!-- LAN deployment tests: CHATAPP_SERVER_HOST resolution lives in
+         MainWindow (Chat.Client.Wpf). -->
+    <ProjectReference Include="..\..\..\src\Chat.Client.Wpf\Chat.Client.Wpf.csproj" />
     <!-- M3-T4: the file-transfer loopback tests run the REAL server
          (FileTransferServer) against the REAL client
          (FileTransferClient) over an in-memory TLS loopback. -->
