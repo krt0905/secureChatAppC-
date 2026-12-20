@@ -3,7 +3,13 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 
-string outputDirectory = Path.GetFullPath("certs");
+// Optional output directory: first command-line argument. Defaults to
+// "certs" relative to the current working directory. An explicit
+// directory lets scripts/tests generate into isolated temporary paths
+// without touching the real certificate files.
+string outputDirectory = args.Length > 0
+    ? Path.GetFullPath(args[0])
+    : Path.GetFullPath("certs");
 Directory.CreateDirectory(outputDirectory);
 
 string pfxPath = Path.Combine(outputDirectory, "server.pfx");
