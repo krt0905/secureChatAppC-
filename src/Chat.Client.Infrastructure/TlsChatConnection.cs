@@ -78,9 +78,29 @@ public sealed class TlsChatConnection : IChatTransport
         int port = 5000,
         CancellationToken cancellationToken = default)
     {
+        await ConnectCoreAsync(host, port, cancellationToken, tlsHost: null);
+    }
+
+    /// <summary>
+    /// Opens the connection with an explicit TLS host override
+    /// (hosts-file style LAN deployments where the TCP dial targets an
+    /// IP but the certificate SAN covers a DNS name).
+    /// </summary>
+    public async Task ConnectCoreAsync(
+        string host,
+        int port,
+        CancellationToken cancellationToken,
+        string? tlsHost)
+    {
         ObjectDisposedException.ThrowIf(_disposed, this);
 
         await _client.ConnectAsync(host, port, cancellationToken);
+
+        // LAN deployment: tlsHost lets the TLS TargetHost (and the
+        // certificate hostname check) use a DNS name while the TCP
+        // dial targets an IP (hosts-file style deployments). When
+        // omitted, both use the dialed host — behavior unchanged.
+        string tlsTargetHost = tlsHost ?? host;
 
         // M3-T4.1: remember the chat host for transfer-endpoint
         // fallback (see ResolveTransferHostAsync).
@@ -92,7 +112,7 @@ public sealed class TlsChatConnection : IChatTransport
             !string.IsNullOrWhiteSpace(_pinnedFingerprint))
         {
             _pinning = new DevCertificatePinning(
-                expectedHost: host,
+                expectedHost: tlsTargetHost,
                 expectedFingerprint: _pinnedFingerprint);
         }
 
@@ -105,14 +125,14 @@ public sealed class TlsChatConnection : IChatTransport
             await tls.AuthenticateAsClientAsync(
                 new SslClientAuthenticationOptions
                 {
-                    TargetHost = host,
+                    TargetHost = tlsTargetHost,
                     EnabledSslProtocols =
                         SslProtocols.Tls12 | SslProtocols.Tls13,
                     RemoteCertificateValidationCallback =
                         _pinning is null
                             ? null
                             : (sender, cert, chain, errors) =>
-                                _pinning.Validate(cert, host, errors)
+                                _pinning.Validate(cert, tlsTargetHost, errors)
                                     == CertificatePinResult.Accepted
                 },
                 cancellationToken);
