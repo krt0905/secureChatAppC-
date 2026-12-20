@@ -41,16 +41,22 @@ public sealed class FileTransferClient : IAsyncDisposable
     public async Task ConnectAsync(
         string host,
         int port,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        string? tlsHost = null)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
 
         await _client.ConnectAsync(host, port, cancellationToken);
 
+        // LAN deployment: tlsHost lets the TLS TargetHost (and the
+        // certificate hostname check) use a DNS name while the TCP
+        // dial targets an IP. When omitted, both use the dialed host.
+        string tlsTargetHost = tlsHost ?? host;
+
         DevCertificatePinning? pinning = string.IsNullOrWhiteSpace(_pinnedFingerprint)
             ? null
             : new DevCertificatePinning(
-                expectedHost: host,
+                expectedHost: tlsTargetHost,
                 expectedFingerprint: _pinnedFingerprint);
 
         var tls = new SslStream(
@@ -62,14 +68,14 @@ public sealed class FileTransferClient : IAsyncDisposable
             await tls.AuthenticateAsClientAsync(
                 new SslClientAuthenticationOptions
                 {
-                    TargetHost = host,
+                    TargetHost = tlsTargetHost,
                     EnabledSslProtocols =
                         SslProtocols.Tls12 | SslProtocols.Tls13,
                     RemoteCertificateValidationCallback =
                         pinning is null
                             ? null
                             : (sender, cert, chain, errors) =>
-                                pinning.Validate(cert, host, errors)
+                                pinning.Validate(cert, tlsTargetHost, errors)
                                     == CertificatePinResult.Accepted
                 },
                 cancellationToken);
