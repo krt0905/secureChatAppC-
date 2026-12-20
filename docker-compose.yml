@@ -12,7 +12,12 @@ services:
       POSTGRES_USER: chatapp
       POSTGRES_PASSWORD: chatapp
     ports:
-      - "5432:5432"
+      # Loopback-only mapping: PostgreSQL stays reachable on the server
+      # machine (localhost:5432) but is NOT exposed to the LAN.
+      # Apply to an existing container with: docker compose up -d
+      # (recreates the container; the chatapp-pgdata volume is kept,
+      # so no database data is lost).
+      - "127.0.0.1:5432:5432"
     volumes:
       - chatapp-pgdata:/var/lib/postgresql/data
     healthcheck:
