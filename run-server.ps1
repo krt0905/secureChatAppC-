@@ -234,26 +234,45 @@ if (Test-Path $PfxPath) {
     }
 
     if ($missing.Count -gt 0) {
-        $certMissingSan = $true
-        Write-Host ''
-        Write-Host "The EXISTING certificate does not cover the requested SAN entries:" -ForegroundColor Red
-        Write-Host "  Missing: $($missing -join ', ')" -ForegroundColor Red
-        Write-Host "  Existing SAN: $($existingSan | ForEach-Object { "$($_.Kind):$($_.Value)" })" -ForegroundColor Yellow
-        Write-Host ''
-        Write-Host 'Regeneration is REQUIRED and is never done silently.' -ForegroundColor Red
-        Write-Host 'Run again with -NewCert to replace the certificate:' -ForegroundColor Yellow
-        Write-Host "  .\run-server.ps1 -ServerIP $ServerIP -NewCert" -ForegroundColor Yellow
-        Write-Host ''
-        Write-Host 'NOTE: regenerating changes the certificate fingerprint - every' -ForegroundColor Yellow
-        Write-Host 'client must be reconfigured with the NEW pin afterwards.' -ForegroundColor Yellow
-        throw 'Certificate lacks the requested SAN entries. Re-run with -NewCert to regenerate explicitly.'
+        if ($NewCert) {
+            # Case B: explicit regeneration was requested - do NOT throw.
+            # Proceed to the generation step below; the NEW certificate
+            # is validated against the requested SANs right after it is
+            # generated (never trusted blindly).
+            Write-Host ''
+            Write-Host "The EXISTING certificate does not cover the requested SAN entries:" -ForegroundColor Yellow
+            Write-Host "  Missing: $($missing -join ', ')" -ForegroundColor Yellow
+            Write-Host "  Existing SAN: $($existingSan | ForEach-Object { "$($_.Kind):$($_.Value)" })" -ForegroundColor Yellow
+            Write-Host '-NewCert was supplied - regenerating the certificate below.' -ForegroundColor Green
+            Write-Host 'NOTE: regenerating changes the certificate fingerprint - every' -ForegroundColor Yellow
+            Write-Host 'client must be reconfigured with the NEW pin afterwards.' -ForegroundColor Yellow
+        }
+        else {
+            # Case A: reject startup with clear regeneration instructions.
+            Write-Host ''
+            Write-Host "The EXISTING certificate does not cover the requested SAN entries:" -ForegroundColor Red
+            Write-Host "  Missing: $($missing -join ', ')" -ForegroundColor Red
+            Write-Host "  Existing SAN: $($existingSan | ForEach-Object { "$($_.Kind):$($_.Value)" })" -ForegroundColor Yellow
+            Write-Host ''
+            Write-Host 'Regeneration is REQUIRED and is never done silently.' -ForegroundColor Red
+            Write-Host 'Run again with -NewCert to replace the certificate:' -ForegroundColor Yellow
+            Write-Host "  .\run-server.ps1 -ServerIP $ServerIP -NewCert" -ForegroundColor Yellow
+            Write-Host ''
+            Write-Host 'NOTE: regenerating changes the certificate fingerprint - every' -ForegroundColor Yellow
+            Write-Host 'client must be reconfigured with the NEW pin afterwards.' -ForegroundColor Yellow
+            throw 'Certificate lacks the requested SAN entries. Re-run with -NewCert to regenerate explicitly.'
+        }
     }
     else {
         Write-Host "Existing certificate covers all requested SAN entries." -ForegroundColor Green
     }
 }
 else {
-    Write-Host 'No certificate found - it will be generated on first run (see step below).' -ForegroundColor Yellow
+    # Case D: no certificate yet.
+    if (-not $NewCert) {
+        throw "No certificate at $PfxPath. Run again with -NewCert to generate one explicitly."
+    }
+    Write-Host 'No certificate found - it will be generated (-NewCert supplied).' -ForegroundColor Yellow
 }
 
 if ($NewCert) {
@@ -267,10 +286,29 @@ if ($NewCert) {
     $env:CHATAPP_CERT_SAN_IPS = ($sanIps -join ',')
     $env:CHATAPP_CERT_SAN_DNS = ($sanDnsList -join ',')
 
-    dotnet run --project src/PfxDiagnostic --no-build | Tee-Object -Variable pfxOutput
+    dotnet run --project src/PfxDiagnostic --no-build -- $CertDir | Tee-Object -Variable pfxOutput
     Remove-Item Env:CHATAPP_CERT_SAN_IPS -ErrorAction SilentlyContinue
     Remove-Item Env:CHATAPP_CERT_SAN_DNS -ErrorAction SilentlyContinue
     if ($LASTEXITCODE -ne 0) { throw 'Certificate generation FAILED.' }
+
+    # Validate the NEW certificate before continuing: it must contain
+    # every requested SAN entry (loopback entries are always preserved
+    # by the generator). A failed regeneration never reaches startup.
+    $newSan = Get-CertSanEntries $CerPath
+    $newDns = @($newSan | Where-Object Kind -eq 'Dns' | ForEach-Object Value)
+    $newIp  = @($newSan | Where-Object Kind -eq 'Ip'  | ForEach-Object Value)
+    $stillMissing = @()
+    foreach ($ip in $sanIps) {
+        if ($newIp -notcontains $ip) { $stillMissing += "IP:$ip" }
+    }
+    foreach ($dns in $sanDnsList) {
+        if ($newDns -notcontains $dns) { $stillMissing += "DNS:$dns" }
+    }
+    if ($stillMissing.Count -gt 0) {
+        throw "Regenerated certificate still lacks requested SAN entries: $($stillMissing -join ', ')"
+    }
+    Write-Host 'Regenerated certificate covers all requested SAN entries:' -ForegroundColor Green
+    Write-Host "  $($newSan | ForEach-Object { "$($_.Kind):$($_.Value)" })" -ForegroundColor Green
 
     $pfxPasswordLine = ($pfxOutput | Select-String -Pattern 'PFX password:\s*(.+)$')
     if ($pfxPasswordLine) {
