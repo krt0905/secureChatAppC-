@@ -15,6 +15,12 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- LAN deployment tests: expose MainWindow.ResolveServerHost
+         (CHATAPP_SERVER_HOST resolution) to the client test project. -->
+    <InternalsVisibleTo Include="Chat.Client.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
     <!-- M7-01: Twemoji color reaction assets (CC BY 4.0, jdecked/twemoji
          v17.0.3). Embedded as WPF Resource items so they resolve from
          the built application via pack URIs
