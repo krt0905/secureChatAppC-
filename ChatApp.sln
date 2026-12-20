@@ -42,6 +42,10 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "DiagGroupVisibility", "Test
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "PackUriResolutionCheck", "Tests\ManualDiagnostics\PackUriResolutionCheck\PackUriResolutionCheck.csproj", "{2B717268-D046-4FFF-ABB8-EE1F0931F766}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "PickerScrollBarLayoutCheck", "Tests\ManualDiagnostics\PickerScrollBarLayoutCheck\PickerScrollBarLayoutCheck.csproj", "{7C39D126-C1F9-41FE-9ACE-A48530259062}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "ComposerInsertionCheck", "Tests\ManualDiagnostics\ComposerInsertionCheck\ComposerInsertionCheck.csproj", "{5F337740-A1A5-48A9-85FF-D39527AF9EAA}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -212,6 +216,30 @@ Global
 		{2B717268-D046-4FFF-ABB8-EE1F0931F766}.Release|x64.Build.0 = Release|Any CPU
 		{2B717268-D046-4FFF-ABB8-EE1F0931F766}.Release|x86.ActiveCfg = Release|Any CPU
 		{2B717268-D046-4FFF-ABB8-EE1F0931F766}.Release|x86.Build.0 = Release|Any CPU
+		{7C39D126-C1F9-41FE-9ACE-A48530259062}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{7C39D126-C1F9-41FE-9ACE-A48530259062}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{7C39D126-C1F9-41FE-9ACE-A48530259062}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{7C39D126-C1F9-41FE-9ACE-A48530259062}.Debug|x64.Build.0 = Debug|Any CPU
+		{7C39D126-C1F9-41FE-9ACE-A48530259062}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{7C39D126-C1F9-41FE-9ACE-A48530259062}.Debug|x86.Build.0 = Debug|Any CPU
+		{7C39D126-C1F9-41FE-9ACE-A48530259062}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{7C39D126-C1F9-41FE-9ACE-A48530259062}.Release|Any CPU.Build.0 = Release|Any CPU
+		{7C39D126-C1F9-41FE-9ACE-A48530259062}.Release|x64.ActiveCfg = Release|Any CPU
+		{7C39D126-C1F9-41FE-9ACE-A48530259062}.Release|x64.Build.0 = Release|Any CPU
+		{7C39D126-C1F9-41FE-9ACE-A48530259062}.Release|x86.ActiveCfg = Release|Any CPU
+		{7C39D126-C1F9-41FE-9ACE-A48530259062}.Release|x86.Build.0 = Release|Any CPU
+		{5F337740-A1A5-48A9-85FF-D39527AF9EAA}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{5F337740-A1A5-48A9-85FF-D39527AF9EAA}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{5F337740-A1A5-48A9-85FF-D39527AF9EAA}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{5F337740-A1A5-48A9-85FF-D39527AF9EAA}.Debug|x64.Build.0 = Debug|Any CPU
+		{5F337740-A1A5-48A9-85FF-D39527AF9EAA}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{5F337740-A1A5-48A9-85FF-D39527AF9EAA}.Debug|x86.Build.0 = Debug|Any CPU
+		{5F337740-A1A5-48A9-85FF-D39527AF9EAA}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{5F337740-A1A5-48A9-85FF-D39527AF9EAA}.Release|Any CPU.Build.0 = Release|Any CPU
+		{5F337740-A1A5-48A9-85FF-D39527AF9EAA}.Release|x64.ActiveCfg = Release|Any CPU
+		{5F337740-A1A5-48A9-85FF-D39527AF9EAA}.Release|x64.Build.0 = Release|Any CPU
+		{5F337740-A1A5-48A9-85FF-D39527AF9EAA}.Release|x86.ActiveCfg = Release|Any CPU
+		{5F337740-A1A5-48A9-85FF-D39527AF9EAA}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
@@ -220,6 +248,8 @@ Global
 		{2E2EF41A-BA31-606E-4A55-9C5B7A284CA6} = {0AB3BF05-4346-4AA6-1389-037BE0695223}
 		{098267BE-9162-4555-98DD-26A6BF707375} = {2E2EF41A-BA31-606E-4A55-9C5B7A284CA6}
 		{2B717268-D046-4FFF-ABB8-EE1F0931F766} = {2E2EF41A-BA31-606E-4A55-9C5B7A284CA6}
+		{7C39D126-C1F9-41FE-9ACE-A48530259062} = {2E2EF41A-BA31-606E-4A55-9C5B7A284CA6}
+		{5F337740-A1A5-48A9-85FF-D39527AF9EAA} = {2E2EF41A-BA31-606E-4A55-9C5B7A284CA6}
 	EndGlobalSection
 	GlobalSection(ExtensibilityGlobals) = postSolution
 		SolutionGuid = {2BA04E1A-1DC3-43D6-B49F-DC824A8D839F}
