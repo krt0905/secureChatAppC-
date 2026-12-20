@@ -2,7 +2,7 @@
 
 A secure real-time chat application in **C# / .NET 8**: a console server and a WPF desktop client communicating over **TLS-encrypted TCP** with a custom length-prefixed JSON protocol, backed by **PostgreSQL**.
 
-**Features:** account registration/login (PBKDF2-SHA256, 600k iterations) · global chat · private 1-1 chat with bidirectional blocking · group chat (invitations, admin approval, roles, max 3 admins / 50 members) · file & avatar attachments (SHA-256 integrity, chunked TLS transfer) · unread counters · conversation list · keyset-paginated history · TLS 1.2/1.3 with optional dev certificate pinning.
+**Features:** account registration/login (PBKDF2-SHA256, 600k iterations) · global chat · private 1-1 chat with bidirectional blocking · group chat (invitations, admin approval, roles, max 3 admins / 50 members, add/remove/leave/transfer-admin/ban/unban/dissolve with durable system-event messages) · file & avatar attachments (SHA-256 integrity, chunked TLS transfer) · image/file/link gallery sidebar · message reactions (Twemoji) · single & bulk message deletion (delete-for-me / recall-for-everyone) · emoji messaging (Messenger-style composer, full-color Twemoji catalog, picker) · system event messages with persisted timestamps · unread counters · conversation list · conversation hide · per-user history deletion boundary · keyset-paginated history · light/dark themes · TLS 1.2/1.3 with optional dev certificate pinning.
 
 ---
 
@@ -148,10 +148,14 @@ flowchart TB
     subgraph Client["Chat.Client.Wpf"]
         MW["MainWindow<br/>(login)"]
         CW["ChatWindow<br/>(global chat hub)"]
+        CV["ConversationView<br/>(embedded conversation workspace:<br/>history, gallery sidebar, reactions,<br/>deletion, system events)"]
+        EC["EmojiComposer +<br/>EmojiPickerBuilder<br/>(Twemoji catalog)"]
         PW["PrivateChatWindow /<br/>GroupChatWindow /<br/>FriendListWindow /<br/>ConversationListWindow"]
         CC["TlsChatConnection<br/>(TLS + framing + request correlation)"]
         FT["FileTransferClient<br/>(chunked upload/download)"]
         MW -->|"transfers live connection"| CW
+        CW --> CV
+        CV --> EC
         CW --> PW
         CW --> CC
         PW --> CC
@@ -199,14 +203,14 @@ flowchart TB
 
 | Component | Role |
 |---|---|
-| **MainWindow / ChatWindow** | WPF UI. `MainWindow` collects credentials; after a successful login it *transfers the live connection* to `ChatWindow` (no reconnect), which is the hub for opening private chats, groups, friends, and the conversation list. |
+| **MainWindow / ChatWindow** | WPF UI. `MainWindow` collects credentials; after a successful login it *transfers the live connection* to `ChatWindow` (no reconnect), which is the hub for opening private chats, groups, friends, and the conversation list. All conversation rendering (history, live pushes, reactions, deletion, system events, gallery sidebar) is hosted in the embedded `ConversationView` workspace. |
 | **TlsChatConnection** | Client-side network core: TLS handshake (with optional dev certificate pinning), one receive-loop task, a write lock, and a `requestId → TaskCompletionSource` map that turns async socket replies into `await`-able calls. |
 | **Chat.Protocol** | The only code shared by client and server — the message envelope, framing rules, and typed contracts. Sharing it guarantees both sides agree on the wire format. |
 | **TcpListener + SslStream** | Entry point. Accepts TCP connections on port 5000 and upgrades each to TLS 1.2/1.3 using a PFX certificate before any data is exchanged. |
 | **MessageDispatcher + IMessageHandler** | Routes each framed message to exactly one registered handler — one message type per handler (auth, global chat, private chat, groups, friends/blocking, files/avatars, unread counters, profiles). Handlers are DI-registered in `ServerServiceConfig.cs`. |
 | **ClientSession** | Represents one connected user: identity state (atomic, set-once) plus a bounded channel (100 messages) drained by a dedicated send-loop task. |
 | **ChatHub / SessionManager** | Registry of online users (`ConcurrentDictionary`, one connection per account). Delivers point-to-point pushes and presence changes; evicts clients whose queue is full. |
-| **GroupDeliveryCoordinator / GroupEventPublisher** | Fan-out of group messages to members and pushes of group-management events (invitations, approvals, role changes, removals). |
+| **GroupDeliveryCoordinator / GroupEventPublisher** | Fan-out of group messages to members and pushes of group-management events (invitations, approvals, role changes, removals, bans, admin transfers, dissolution). Durable events are persisted as SYSTEM message rows with a deterministic `operationId` in a separate post-commit transaction, so they replay via history on reconnect. |
 | **AttachmentTransferServer** | Second TLS listener on port 5001. Chunked attachment/avatar upload and download, authorized by one-time tokens issued over the chat channel; SHA-256 integrity verification; staging → promotion with compensation on failure. |
 | **AuthenticationService / AuthValidation / PasswordHasher** | Registration and login logic: input validation, PBKDF2-SHA256 hashing (600k iterations, per-user salt), constant-time verification, per-account login rate limiting. |
 | **Repositories (EF Core)** | `src/Chat.Server.Infrastructure` implements the `src/Chat.Server.Core` contracts over PostgreSQL. Authorization-sensitive writes (private text, group sends, attachment persists) run in ONE transaction with a `FOR SHARE` lock on the conversation row — COMMIT is the authorization linearization point; blocking operations take `FOR UPDATE` on the same row. Private sends are idempotent via `operationId`. |
@@ -322,11 +326,12 @@ flowchart TB
 |---|---|
 | `src/Chat.Protocol/chatMessage.cs` | Message envelope: `Type`, `RequestId`, `Payload` (raw JSON). |
 | `src/Chat.Protocol/MessageFraming.cs` | Reads/writes length-prefixed frames; size validation, partial-read handling. |
-| `src/Chat.Protocol/Contracts.cs` | Typed request/response records for every message family (auth, chat, private, groups, friends, files, unread). |
+| `src/Chat.Protocol/Contracts.cs` | Typed request/response records for every message family (auth, chat, private, groups, friends, files, unread, reactions, deletion, conversations). |
+| `src/Chat.Protocol/EmojiCatalogData.cs` / `EmojiSequences.cs` | Emoji catalog (1,906 Twemoji sequences, no skin-tone variants) and sequence lookup used by both the composer picker and message rendering. |
 | `src/Chat.Server/server.cs` | Entry point: config from env vars, TLS setup, accept loop, DI container wiring. |
 | `src/Chat.Server/ServerServiceConfig.cs` | DI registration: repositories, services, and one handler per message type. |
 | `src/Chat.Server/Handlers/MessageDispatcher.cs` | Routes each framed message to its registered `IMessageHandler`; enforces authentication requirements. |
-| `src/Chat.Server/Handlers/` | One handler per message type: auth (`AuthMessageHandler`, `RegisterMessageHandler`), global chat (`ChatMessageHandler`, `HistoryMessageHandler`), private chat (`PrivateMessageHandler`, `PrivateHistoryHandler`), groups (`GroupsCreateHandler`, `GroupInviteHandler`, `GroupSendMessageHandler`, `GroupHistoryHandler`, …), friends/blocking (`FriendRequestMessageHandler`, `BlockUserMessageHandler`, …), files/avatars (`FileUploadTokenMessageHandler`, `AvatarUploadTokenMessageHandler`, …), unread (`UnreadCountHandler`, `MarkReadHandler`, `ConversationsListHandler`), profiles (`UserProfileMessageHandler`, `UserSearchMessageHandler`). |
+| `src/Chat.Server/Handlers/` | One handler per message type: auth (`AuthMessageHandler`, `RegisterMessageHandler`), global chat (`ChatMessageHandler`, `HistoryMessageHandler`), private chat (`PrivateMessageHandler`, `PrivateHistoryHandler`), groups (`GroupsCreateHandler`, `GroupInviteHandler`, `GroupSendMessageHandler`, `GroupHistoryHandler`, …), friends/blocking (`FriendRequestMessageHandler`, `BlockUserMessageHandler`, …), files/avatars (`FileUploadTokenMessageHandler`, `AvatarUploadTokenMessageHandler`, …), unread (`UnreadCountHandler`, `MarkReadHandler`, `ConversationsListHandler`, `ConversationsHideHandler`), profiles (`UserProfileMessageHandler`, `UserSearchMessageHandler`), reactions/deletion (`ReactionMessageHandler`, `MessagesDeleteHandler`), gallery (`MessagesGalleryHandler`), group management (`GroupBanHandler`, `GroupUnbanHandler`, `GroupsTransferAdminHandler`, `GroupsListBansHandler`, `GroupReviewInvitationHandler`, `GroupRespondInvitationHandler`). |
 | `src/Chat.Server/ClientSession.cs` | One connected client: set-once identity, bounded send queue, send-loop task, disposal. |
 | `src/Chat.Server/ChatHub.cs` / `SessionManager.cs` | Online-user registry; join/leave, point-to-point delivery, presence list, slow-client eviction. |
 | `src/Chat.Server/GroupDeliveryCoordinator.cs` / `GroupEventPublisher.cs` | Group message fan-out and group-management event pushes (invitations, approvals, role changes). |
@@ -341,7 +346,10 @@ flowchart TB
 | `src/Chat.Server.Infrastructure/FileSystem*Storage.cs` | Attachment/avatar storage on disk (content-addressed, SHA-256 verified). |
 | `src/Chat.Server.Infrastructure/Migrations/` | EF Core migrations (schema is created/updated by `dotnet ef database update`, never by hand-edited SQL). |
 | `src/Chat.Client.Wpf/MainWindow.xaml.cs` | Login window: TLS connect (with dev pinning), register/login, transfers connection to chat window. |
-| `src/Chat.Client.Wpf/ChatWindow.xaml.cs` | Main chat hub: global chat, online-user list, opens private/group/friend windows, notification lines. |
+| `src/Chat.Client.Wpf/ChatWindow.xaml.cs` | Main chat hub: global chat, online-user list, opens private/group/friend windows, notification lines, unread badges, and the sole subscriber for server pushes (presence, private/group messages, group events, reaction/deletion updates). |
+| `src/Chat.Client.Wpf/ConversationView.xaml(.cs)` | Embedded conversation workspace shared by private and group chats: history rendering, live messages, system-event rows, reaction bar, message deletion/recall context menu, image/file/link gallery sidebar. |
+| `src/Chat.Client.Wpf/EmojiComposer.cs` / `EmojiPickerBuilder.cs` / `EmojiPickerScrollBarStyles.xaml` | Messenger-style composer: emoji insertion (Run splitting, `InlineUIContainer` with Twemoji images), full-catalog picker with categories and search, picker scrollbar styling. |
+| `src/Chat.Client.Wpf/Assets/Emoji/Catalog/` | 3,781 Twemoji PNG assets rendered inline in messages and used by the emoji picker. |
 | `src/Chat.Client.Wpf/ConversationListWindow.xaml.cs` | Conversation list with unread badges; opening a conversation marks it read. |
 | `src/Chat.Client.Wpf/PrivateChatWindow.xaml.cs` | Private 1-1 chat: live push, history, attachment lines (📎) with double-click download. |
 | `src/Chat.Client.Wpf/Group*.xaml.cs` | Group UI: creation, entry, chat (member list, roles, invite/approve/remove/promote), invitations, approvals. |
@@ -362,9 +370,9 @@ flowchart TB
 |---|---|---|
 | 1 | **Server sees all message content** — encryption is transport-only (TLS); no end-to-end encryption. | Evaluate **end-to-end encryption** for private rooms. |
 | 2 | **No liveness detection or resume** — a silently dead client (power loss, NAT timeout) holds its hub slot until a write fails; a reconnecting client must re-login and re-fetch everything. | Add a `ping`/`pong` heartbeat with idle timeouts, TCP keep-alive, and a reconnect/resume flow based on "last seen message id". |
-| 3 | **Group events are push-only** — offline members do not receive group-management events on reconnect (no event replay/persistence); membership state is recoverable via the conversation list. | Persist group events and replay them on reconnect. |
-| 4 | **No rate limiting on registration or login** (online brute-force is possible in principle). | Add per-IP/account throttling and lockout. |
-| 5 | **No CI** — the test suites (49 protocol / 99 client / 895 server) run locally only. | Add CI on every push. |
+| 3 | **No application-level notification inbox** — group/friend/invitation events are delivered as live pushes and durable SYSTEM messages, but there is no aggregated notification center; the actor is excluded from the push of its own group event (the event still appears via history), and friend/invitation state is poll-based. | Add a notification inbox aggregating system, friend, and invitation events. |
+| 4 | **Registration throttling is limited** — login is rate-limited per account (`LoginRateLimiter`), but registration has no equivalent per-IP/account throttle. | Add registration throttling and account lockout. |
+| 5 | **No CI** — the test suites (73 protocol / 118 client / ~1,072 server; the server integration suite requires `CHATAPP_TEST_DB`, otherwise those cases skip) run locally only. | Add CI on every push. |
 
 ### Additional known limitations
 
